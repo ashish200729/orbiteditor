@@ -181,6 +181,14 @@ export const BUNDLED_MARKETPLACE_CATALOG: MarketplaceItem[] = [
 		auth: 'none', mcp: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-memory@2026.7.4'] },
 	},
 
+	{
+		id: 'mcp-healthvietnam', kind: 'mcp', name: 'Health Vietnam', category: 'Community',
+		brandColor: '#0f766e', iconText: 'HV',
+		description: 'Search 8-language medical guides and run WHO Asia-Pacific clinical, lab, and nutrition calculators.',
+		tags: ['health', 'medical', 'calculators', 'nutrition'], homepage: 'https://github.com/healthvietnam/healthvietnam.com',
+		auth: 'none', mcp: { url: url('https://healthvietnam.com/mcp') },
+	},
+
 	// ─── Skills ──────────────────────────────────────────────────────────────────
 	{
 		id: 'skill-conventional-commits', kind: 'skill', name: 'Conventional Commits', category: 'Featured',
