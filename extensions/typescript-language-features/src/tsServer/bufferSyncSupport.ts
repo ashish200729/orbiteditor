@@ -474,6 +474,7 @@ export default class BufferSyncSupport extends Disposable {
 	private readonly synchronizer: BufferSynchronizer;
 
 	private readonly _tabResources: TabResourceTracker;
+	private readonly _validatedWithoutTab: ResourceMap<true>;
 
 	constructor(
 		client: ITypeScriptServiceClient,
@@ -492,6 +493,7 @@ export default class BufferSyncSupport extends Disposable {
 		this.synchronizer = new BufferSynchronizer(client, pathNormalizer, onCaseInsensitiveFileSystem);
 
 		this._tabResources = this._register(new TabResourceTracker(pathNormalizer, { onCaseInsensitiveFileSystem }));
+		this._validatedWithoutTab = new ResourceMap<true>(pathNormalizer, { onCaseInsensitiveFileSystem });
 		this._register(this._tabResources.onDidChange(e => {
 			if (this.client.configuration.enableProjectDiagnostics) {
 				return;
@@ -540,6 +542,18 @@ export default class BufferSyncSupport extends Disposable {
 			}
 		}, this, this._disposables);
 		vscode.workspace.textDocuments.forEach(this.openTextDocument, this);
+	}
+
+	/** Report diagnostics for a file even though no tab shows it. Applies until the file is closed for good. */
+	public validateWithoutTab(resource: vscode.Uri): void {
+		if (this._validatedWithoutTab.has(resource)) {
+			return;
+		}
+		this._validatedWithoutTab.set(resource, true);
+		const syncedBuffer = this.syncedBuffers.get(resource);
+		if (syncedBuffer) {
+			this.requestDiagnostic(syncedBuffer);
+		}
 	}
 
 	public handles(resource: vscode.Uri): boolean {
@@ -619,6 +633,7 @@ export default class BufferSyncSupport extends Disposable {
 
 		this.pendingDiagnostics.delete(resource);
 		this.pendingGetErr?.files.delete(resource);
+		this._validatedWithoutTab.delete(resource);
 		this.syncedBuffers.delete(resource);
 		const wasBufferOpen = syncedBuffer.close();
 		this._onDelete.fire(resource);
@@ -769,7 +784,7 @@ export default class BufferSyncSupport extends Disposable {
 			return false;
 		}
 
-		if (!this.client.configuration.enableProjectDiagnostics && !this._tabResources.has(buffer.resource)) { // Only validate resources that are showing to the user
+		if (!this.client.configuration.enableProjectDiagnostics && !this._tabResources.has(buffer.resource) && !this._validatedWithoutTab.has(buffer.resource)) { // Only validate resources that are showing to the user
 			return false;
 		}
 
