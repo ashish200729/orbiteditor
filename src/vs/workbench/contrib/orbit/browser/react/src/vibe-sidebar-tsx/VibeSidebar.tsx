@@ -5,6 +5,7 @@
 
 import { useTerminalVibeState, useAccessor } from '../util/services.js';
 import './vibe-sidebar.css';
+import { openNewTerminal } from './vibeSidebarUtils.js';
 import { VibeSidebarGroup } from './VibeSidebarGroup.js';
 import { VibeSidebarNewTerminal } from './VibeSidebarNewTerminal.js';
 import { useVibeSidebarMenus } from './useVibeSidebarMenus.js';
@@ -40,8 +41,8 @@ export const VibeSidebar = () => {
 
 	const focusInstance = useCallback((instance: Parameters<typeof terminalGroupService.setActiveInstance>[0]) => {
 		terminalGroupService.setActiveInstance(instance);
-		terminalService.showPanel(true);
-	}, [terminalGroupService, terminalService]);
+		void terminalGroupService.showPanel(true);
+	}, [terminalGroupService]);
 
 	// Auto-expand the active group when it has split panes
 	useEffect(() => {
@@ -110,9 +111,8 @@ export const VibeSidebar = () => {
 	}, [dragIndex]);
 
 	const handleCreateTerminal = useCallback(() => {
-		terminalService.createTerminal({ config: {} });
-		terminalService.showPanel(true);
-	}, [terminalService]);
+		void openNewTerminal(terminalService, terminalGroupService);
+	}, [terminalService, terminalGroupService]);
 
 	const setActiveItemRef = useCallback((el: HTMLDivElement | null, isActiveItem: boolean) => {
 		if (isActiveItem) {

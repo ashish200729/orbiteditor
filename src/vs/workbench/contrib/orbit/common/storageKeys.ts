@@ -16,7 +16,14 @@ export const VOID_SETTINGS_STORAGE_KEY = 'void.settingsServiceStorageII'
 // 'void.chatThreadStorageI' // 1.0.2
 
 // 1.0.3
+// Every chat in one value. Read once and split into one key per chat (see chatThreadStore.ts).
 export const THREAD_STORAGE_KEY = 'void.chatThreadStorageII'
+
+/** One chat per key: `orbit.chatThread.{threadId}`. APPLICATION scope. */
+export const CHAT_THREAD_STORAGE_PREFIX = 'orbit.chatThread.'
+
+/** Chats open as tabs in the IDE chat panel: `{ ids, activeId }`. WORKSPACE scope. */
+export const OPEN_CHAT_TABS_STORAGE_KEY = 'orbit.openChatTabs'
 
 
 export const OPT_OUT_KEY = 'void.app.optOutAll'

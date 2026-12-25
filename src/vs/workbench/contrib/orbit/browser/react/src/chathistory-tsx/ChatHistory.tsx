@@ -3,13 +3,12 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import { useState, useMemo, memo, useEffect, useRef, useCallback } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback, useDeferredValue } from 'react';
 import { useIsDark, useAccessor, useChatThreadsState, useRunningThreadIds, useIsChatHistoryVisible, useAgentWorkspaceState } from '../util/services.js';
 import '../styles.css';
 import ErrorBoundary from '../sidebar-tsx/ErrorBoundary.js';
-import { IconShell1 } from '../markdown/ApplyBlockHoverButtons.js';
-import { Check, Copy, FolderPlus, MessageSquarePlus, Trash2, X, MoreHorizontal, LayoutGrid, Search, ListFilter, ChevronDown } from 'lucide-react';
-import { IsRunningType, ThreadType } from '../../../chatThreadService.js';
+import { Archive, ChevronDown, ChevronLeft, FolderPlus, LayoutGrid, ListFilter, MessageSquarePlus, Search, X } from 'lucide-react';
+import { ThreadType } from '../../../chatThreadService.js';
 import { filterThreadsByWorkspaceId } from '../../../../common/agentWorkspaceHelpers.js';
 import {
 	AgentHistoryListPrefs,
@@ -18,12 +17,16 @@ import {
 	groupThreads,
 	parseAgentHistoryListPrefs,
 } from '../../../../common/agentHistoryListHelpers.js';
+import { searchChats } from '../../../../common/chatSearch.js';
 import { AGENT_HISTORY_LIST_PREFS_STORAGE_KEY } from '../../../../common/storageKeys.js';
 import { AgentChatHistoryFilterMenu } from '../agent-window-tsx/AgentChatHistoryFilterMenu.js';
 import { AgentWorkspacePicker } from '../agent-window-tsx/AgentWorkspacePicker.js';
-import { RunnerThreadCloudIcon } from '../sidebar-tsx/components/runner/RunnerThreadCloudIcon.js';
-import { ThreadStatusIcon } from '../util/ThreadStatusIcon.js';
 import { StorageScope, StorageTarget } from '../../../../../../../platform/storage/common/storage.js';
+import { ThreadRow } from './ThreadRow.js';
+import { useThreadActions } from './useThreadActions.js';
+
+/** Rows shown at first, and added by each "Show more". */
+const PAGE_SIZE = 40;
 
 export const ChatHistory = ({ className, isAgentWindow = false }: { className?: string; isAgentWindow?: boolean }) => {
 	const isDark = useIsDark();
@@ -50,17 +53,11 @@ export const ChatHistory = ({ className, isAgentWindow = false }: { className?: 
 	);
 };
 
-// A thread is a "draft" when the user has sent a message but no assistant response exists yet.
-const isDraftThread = (t: ThreadType): boolean => {
-	const hasUser = t.messages.some(m => m.role === 'user');
-	const hasAssistant = t.messages.some(m => m.role === 'assistant');
-	return hasUser && !hasAssistant;
-};
-
 const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
-	const [visibleCount, setVisibleCount] = useState(5);
+	const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 	const [searchQuery, setSearchQuery] = useState('');
-	const [isSearchFocused, setIsSearchFocused] = useState(false);
+	const query = useDeferredValue(searchQuery.trim());
+	const [isArchiveOpen, setIsArchiveOpen] = useState(false);
 	const [filterMenuOpen, setFilterMenuOpen] = useState(false);
 	const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
 	const [dismissedUnassignedBanner, setDismissedUnassignedBanner] = useState(false);
@@ -71,6 +68,8 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 	const accessor = useAccessor();
 	const chatThreadsService = accessor.get('IChatThreadService');
 	const workspaceService = accessor.get('IAgentProjectWorkspaceService');
+	const dialogService = accessor.get('IDialogService');
+	const actions = useThreadActions({ inAgentWindow });
 	const storageService = accessor.get('IStorageService');
 	const agentWorkspaceState = useAgentWorkspaceState();
 
@@ -86,7 +85,7 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 
 	const updateListPrefs = useCallback((next: AgentHistoryListPrefs) => {
 		setListPrefs(next);
-		setVisibleCount(5);
+		setVisibleCount(PAGE_SIZE);
 		try {
 			storageService.store(
 				AGENT_HISTORY_LIST_PREFS_STORAGE_KEY,
@@ -156,36 +155,55 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 		}
 	};
 
-	// Filtered and sorted threads with memoization for performance
-	const sortedThreads = useMemo<ThreadType[]>(() => {
-		if (!allThreads) {
-			return [];
-		}
-
-		let threads = (Object.values(allThreads) as ThreadType[]).filter(thread => thread?.sessionKind !== 'side-chat')
-			.filter((thread) => {
-				if (!thread || thread.messages.length === 0) return false;
-
-				if (searchQuery.trim()) {
-					const firstUserMsg = thread.messages.find((msg) => msg.role === 'user');
-					const content = (firstUserMsg?.role === 'user' && firstUserMsg.displayContent) || '';
-					return content.toLowerCase().includes(searchQuery.toLowerCase().trim());
-				}
-
-				return true;
-			});
-
+	// Every chat this window can show, newest first
+	const threadsInScope = useMemo<ThreadType[]>(() => {
+		let threads = Object.values(allThreads ?? {}).filter((t): t is ThreadType => !!t && t.sessionKind !== 'side-chat' && t.messages.length > 0);
 		// Agent window: scope by workspace (main IDE shows all threads unchanged)
 		if (inAgentWindow) {
-			threads = filterThreadsByWorkspaceId(
-				threads,
-				agentWorkspaceState.activeWorkspaceId,
-				filterMode,
-			);
+			threads = filterThreadsByWorkspaceId(threads, agentWorkspaceState.activeWorkspaceId, filterMode);
 		}
-
 		return threads.sort((a, b) => compareThreadsByOrdering(a, b, effectiveListPrefs.ordering));
-	}, [allThreads, searchQuery, inAgentWindow, agentWorkspaceState.activeWorkspaceId, filterMode, effectiveListPrefs.ordering]);
+	}, [allThreads, inAgentWindow, agentWorkspaceState.activeWorkspaceId, filterMode, effectiveListPrefs.ordering]);
+	const archivedCount = useMemo(() => threadsInScope.filter(t => t.archivedAt).length, [threadsInScope]);
+	const sortedThreads = useMemo(() => threadsInScope.filter(t => !!t.archivedAt === isArchiveOpen), [threadsInScope, isArchiveOpen]);
+	// A search covers archived chats too
+	const hits = useMemo(() => query ? searchChats(threadsInScope, query) : [], [threadsInScope, query]);
+
+	useEffect(() => {
+		if (archivedCount === 0) { setIsArchiveOpen(false); }
+	}, [archivedCount]);
+
+	const openThread = useCallback(async (thread: ThreadType) => {
+		try {
+			// Only the Agents (auxiliary) window should mutate its own workspace
+			// selection from a thread click. The main IDE sidebar must NOT silently
+			// switch the agent workspace behind the user's back — an IDE click is a
+			// browse action, not a workspace-switch command. S1/#13.
+			const current = workspaceService.getState().activeWorkspaceId;
+			const next = thread.agentWorkspaceId;
+			if (inAgentWindow && next !== undefined && current !== next) {
+				// Match AgentWorkspacePicker: confirm before leaving a workspace
+				// that still has a running (or background) agent.
+				if (chatThreadsService.hasRunningThreadInWorkspace(current)) {
+					const { confirmed } = await dialogService.confirm({
+						type: 'warning',
+						message: 'An agent is still running in this workspace.',
+						detail: 'Switching will leave it running in the background and open a new agent in the selected workspace.',
+						primaryButton: 'Switch Anyway',
+						cancelButton: 'Stay',
+					});
+					if (!confirmed) { return; }
+				}
+				workspaceService.setActiveWorkspace(next);
+			}
+			chatThreadsService.switchToThread(thread.id, {
+				inAgentWindow,
+				adoptWorkspaceId: inAgentWindow ? workspaceService.getState().activeWorkspaceId : undefined,
+			});
+		} catch (error) {
+			console.error('Error switching thread:', error);
+		}
+	}, [chatThreadsService, dialogService, inAgentWindow, workspaceService]);
 
 	const unassignedCount = useMemo(() => {
 		if (!inAgentWindow || !allThreads) {
@@ -340,62 +358,46 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 		return available > shown;
 	}, [groupOrder, groupedThreads, visibleGrouped, collapsedGroups, effectiveListPrefs.grouping]);
 
-	// Keep all hooks above this branch: thread state is populated asynchronously,
-	// so returning before the grouping hooks would change hook order on hydration.
-	if (!allThreads) {
-		return (
-			<div className="flex flex-col h-full">
-				<ChatHistoryTopBar inAgentWindow={inAgentWindow} />
-				<ChatHistoryHeader
-					onNewThread={handleNewThread}
-					searchQuery={searchQuery}
-					setSearchQuery={setSearchQuery}
-					isSearchFocused={isSearchFocused}
-					setIsSearchFocused={setIsSearchFocused}
-					threadCount={0}
-					inAgentWindow={inAgentWindow}
-				/>
-				{inAgentWindow && (
-					<div className="agent-history-section-toolbar agent-history-section-toolbar--empty">
-						{historyActions}
-					</div>
-				)}
-				<div className="flex-1 overflow-auto px-2">
-					<div className="flex flex-col items-center justify-center h-full text-void-fg-0">
-						<MessageSquarePlus size={48} className="opacity-50 mb-4" />
-						<p className="text-sm">Error accessing chat history.</p>
-					</div>
-				</div>
-				{historyOverlays}
-			</div>
-		);
-	}
-
-	const isSearching = searchQuery.trim().length > 0;
+	const isSearching = query.length > 0;
 	const showWorkspaceBadge = inAgentWindow && filterMode === 'all';
 
+	const badgeOf = (thread: ThreadType): string | undefined => isSearching && thread.archivedAt ? 'Archived'
+		: !showWorkspaceBadge ? undefined
+			: thread.agentWorkspaceId ? (agentWorkspaceState.workspaces[thread.agentWorkspaceId]?.name ?? 'Workspace')
+				: thread.agentWorkspaceId === null ? 'No Repo' : 'Unassigned';
+	const row = (thread: ThreadType, hit?: typeof hits[number]) => (
+		<ThreadRow
+			key={thread.id}
+			thread={thread}
+			isRunning={runningThreadIds[thread.id]}
+			isActive={currentThreadId === thread.id}
+			actions={actions}
+			onOpen={openThread}
+			query={hit?.inTitle ? query : undefined}
+			snippet={hit?.snippet}
+			badge={badgeOf(thread)}
+		/>
+	);
+
 	return (
-		<div className="flex flex-col h-full relative">
+		<div className="flex flex-col h-full relative" data-chat-list>
 			<ChatHistoryTopBar inAgentWindow={inAgentWindow} />
 			<ChatHistoryHeader
 				onNewThread={handleNewThread}
 				searchQuery={searchQuery}
-				setSearchQuery={setSearchQuery}
-				isSearchFocused={isSearchFocused}
-				setIsSearchFocused={setIsSearchFocused}
-				threadCount={sortedThreads.length}
+				setSearchQuery={query => { setSearchQuery(query); setVisibleCount(PAGE_SIZE); }}
 				inAgentWindow={inAgentWindow}
 			/>
 
 			{inAgentWindow && unassignedCount > 0 && !dismissedUnassignedBanner && filterMode !== 'unassigned' && (
 				<div className="agent-history-unassigned-banner">
-					These agents were created before workspace support.{' '}
+					{unassignedCount === 1 ? '1 chat belongs' : `${unassignedCount} chats belong`} to no workspace, such as chats from the editor.{' '}
 					<button
 						type="button"
 						className="underline opacity-90"
 						onClick={() => updateListPrefs({ ...listPrefs, filterMode: 'unassigned' })}
 					>
-						View unassigned
+						Show
 					</button>
 					{' · '}
 					<button
@@ -409,33 +411,31 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 			)}
 
 			<div className="flex-1 overflow-y-auto overflow-x-hidden">
-				{inAgentWindow && sortedThreads.length === 0 && (
+				{inAgentWindow && !isSearching && sortedThreads.length === 0 && (
 					<div className="agent-history-section-toolbar agent-history-section-toolbar--empty">
 						{historyActions}
 					</div>
 				)}
-				{sortedThreads.length === 0 ? (
-					isSearching ? (
-						<div className="flex flex-col items-center justify-center h-full text-void-fg-0 px-4 text-center">
-							<p className="text-[13px]">No agents match "{searchQuery}"</p>
-							<button
-								onClick={() => setSearchQuery('')}
-								className="mt-2 text-[10px] text-void-fg-0 hover:opacity-100 underline opacity-80"
-							>
-								Clear search
-							</button>
-						</div>
-					) : (
-						<div className="flex flex-col items-center justify-center h-full text-void-fg-0 px-4 text-center">
-							<p className="text-[13px] mb-1">No agents found</p>
-							<button
-								onClick={handleNewThread}
-								className="text-[10px] opacity-60 hover:opacity-100 hover:underline"
-							>
-								Create New Agent
-							</button>
-						</div>
-					)
+				{isArchiveOpen && !isSearching && (
+					<button type="button" className="@@orbit-chat-subhead" onClick={() => setIsArchiveOpen(false)}>
+						<ChevronLeft size={14} strokeWidth={1.75} aria-hidden />
+						<span>Archived</span>
+					</button>
+				)}
+				{isSearching ? (
+					<div className="flex flex-col w-full select-none pb-2">
+						{hits.slice(0, visibleCount).map(hit => row(hit.thread, hit))}
+						{hits.length > visibleCount && <button type="button" className="@@orbit-chat-more" onClick={() => setVisibleCount(n => n + PAGE_SIZE)}>Show more</button>}
+						{hits.length === 0 && <div className="@@orbit-chat-empty">
+							<p>No chats match “{query}”</p>
+							<button type="button" className="@@orbit-chat-link" onClick={() => setSearchQuery('')}>Clear search</button>
+						</div>}
+					</div>
+				) : sortedThreads.length === 0 ? (
+					<div className="@@orbit-chat-empty">
+						<p>No chats yet</p>
+						<button type="button" className="@@orbit-chat-link" onClick={handleNewThread}>Start a new agent</button>
+					</div>
 				) : (
 					<div className="flex flex-col w-full select-none pb-2">
 						{groupOrder.map((bucket, groupIdx) => {
@@ -457,7 +457,7 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 													type="button"
 													className={`
 														agent-history-bucket-toggle
-														text-[11px] font-medium text-void-fg-3 opacity-70
+														text-[12px] text-[var(--vscode-descriptionForeground)]
 														px-3 mx-1 pb-1 select-none
 														${isFirstActionsBucket ? 'pt-1' : groupIdx === 0 ? 'pt-2' : 'pt-4'}
 													`}
@@ -481,38 +481,23 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 											{isFirstActionsBucket ? historyActions : null}
 										</div>
 									)}
-									{threadsInBucket.map((thread) => (
-										<PastThreadElement
-											key={thread.id}
-											pastThread={thread}
-											isRunning={runningThreadIds[thread.id]}
-											isActive={currentThreadId === thread.id}
-											inAgentWindow={inAgentWindow}
-											workspaceBadge={showWorkspaceBadge
-												? (thread.agentWorkspaceId
-													? (agentWorkspaceState.workspaces[thread.agentWorkspaceId]?.name ?? 'Workspace')
-													: (thread.agentWorkspaceId === null ? 'No Repo' : 'Unassigned'))
-												: undefined}
-										/>
-									))}
+									{threadsInBucket.map(thread => row(thread))}
 								</div>
 							);
 						})}
 
-				{hasMoreThreads && (
-					<button
-						type="button"
-						className="agent-history-more-row flex items-center gap-2 py-1.5 px-2 mx-1 rounded-md text-[13px] cursor-pointer text-void-fg-0 hover:bg-zinc-700/5 dark:hover:bg-zinc-300/5 transition-all opacity-80 hover:opacity-100"
-						onClick={() => setVisibleCount((prev) => prev + 5)}
-						aria-label="Show more agents"
-					>
-						<MoreHorizontal size={14} className="flex-shrink-0 opacity-60" aria-hidden />
-						<span className="truncate">More</span>
-					</button>
-				)}
+						{hasMoreThreads && <button type="button" className="@@orbit-chat-more" onClick={() => setVisibleCount(n => n + PAGE_SIZE)}>Show more</button>}
 					</div>
 				)}
 			</div>
+			{archivedCount > 0 && !isArchiveOpen && !isSearching && (
+				<button type="button" className="@@orbit-chat-subhead" onClick={() => setIsArchiveOpen(true)}>
+					<Archive size={14} strokeWidth={1.75} aria-hidden />
+					<span>Archived</span>
+					<span className="@@orbit-chat-count">{archivedCount}</span>
+				</button>
+			)}
+			{actions.noticeBar}
 			{historyOverlays}
 		</div>
 	);
@@ -556,17 +541,11 @@ const ChatHistoryHeader = ({
 	onNewThread,
 	searchQuery,
 	setSearchQuery,
-	isSearchFocused,
-	setIsSearchFocused,
-	threadCount,
 	inAgentWindow,
 }: {
 	onNewThread: () => void;
 	searchQuery: string;
 	setSearchQuery: (query: string) => void;
-	isSearchFocused: boolean;
-	setIsSearchFocused: (focused: boolean) => void;
-	threadCount: number;
 	inAgentWindow: boolean;
 }) => {
 	const accessor = useAccessor();
@@ -582,32 +561,7 @@ const ChatHistoryHeader = ({
 
 	return (
 		<div className="flex flex-col gap-0.5 mb-1 flex-shrink-0 p-3 pb-2">
-			{/* Search Bar */}
-			<div
-				className={`
-					flex items-center gap-2 px-2 py-1.5 mb-1.5 rounded-md
-					bg-zinc-700/5 dark:bg-zinc-300/5
-				`}
-			>
-				<Search size={13} className="flex-shrink-0 text-void-fg-3 opacity-60" />
-			<input
-				type="text"
-				placeholder="Search Agents..."
-				value={searchQuery}
-				onChange={(e) => setSearchQuery(e.target.value)}
-				onKeyDown={(e) => {
-					// Escape clears the filter first (the usual search-box behavior).
-					if (e.key === 'Escape' && searchQuery) {
-						e.preventDefault();
-						setSearchQuery('');
-					}
-				}}
-				onFocus={() => setIsSearchFocused(true)}
-				onBlur={() => setIsSearchFocused(false)}
-				aria-label="Search agents"
-				className="@@chat-history-search-input flex-1 bg-transparent outline-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--vscode-focusBorder,#0078d4)] rounded text-[13px] text-void-fg-0 placeholder:text-void-fg-3 placeholder:opacity-50"
-			/>
-			</div>
+			<ChatSearchInput value={searchQuery} onChange={setSearchQuery} className="mb-1.5" />
 
 			{/* New Agent Row */}
 			<button
@@ -615,7 +569,7 @@ const ChatHistoryHeader = ({
 				onClick={onNewThread}
 				className={`
 					w-full py-1.5 px-2 rounded-md
-					hover:bg-zinc-700/5 dark:hover:bg-zinc-300/5
+					hover:bg-[var(--vscode-list-hoverBackground)]
 					text-[13px] text-void-fg-0 transition-colors
 					flex items-center gap-2 opacity-85 hover:opacity-100
 				`}
@@ -623,9 +577,7 @@ const ChatHistoryHeader = ({
 				<MessageSquarePlus size={14} className="flex-shrink-0" />
 				<span className="flex-1 text-left">New Agent</span>
 				{newThreadKeybindLabel && (
-					<span className="px-1 rounded bg-[var(--vscode-keybindingLabel-background)] text-[var(--vscode-keybindingLabel-foreground)] border border-[var(--vscode-keybindingLabel-border)] text-[10px] opacity-80">
-						{newThreadKeybindLabel}
-					</span>
+					<kbd className="@@orbit-chat-kbd">{newThreadKeybindLabel}</kbd>
 				)}
 			</button>
 
@@ -636,7 +588,7 @@ const ChatHistoryHeader = ({
 					className={`
 						chat-history-customize
 						w-full py-1.5 px-2 rounded-md
-						hover:bg-zinc-700/5 dark:hover:bg-zinc-300/5
+						hover:bg-[var(--vscode-list-hoverBackground)]
 						text-[13px] text-void-fg-0 transition-colors
 						flex items-center gap-2 opacity-85 hover:opacity-100
 					`}
@@ -649,228 +601,31 @@ const ChatHistoryHeader = ({
 	);
 };
 
-const DuplicateButton = ({ threadId }: { threadId: string }) => {
-	const accessor = useAccessor();
-	const chatThreadsService = accessor.get('IChatThreadService');
-
-	const handleDuplicate = (e: React.MouseEvent) => {
-		e.stopPropagation();
-		try {
-			chatThreadsService.duplicateThread(threadId);
-		} catch (error) {
-			console.error('Error duplicating thread:', error);
-		}
-	};
-
-	return (
-		<IconShell1
-			Icon={Copy}
-			className="size-[11px]"
-			onClick={handleDuplicate}
-			aria-label="Duplicate thread"
-			data-tooltip-id="void-tooltip"
-			data-tooltip-place="top"
-			data-tooltip-content="Duplicate thread"
+/** Escape clears it, Down moves into the results, Enter opens the first one. */
+export const ChatSearchInput = ({ value, onChange, className = '', inputRef }: { value: string; onChange: (value: string) => void; className?: string; inputRef?: React.Ref<HTMLInputElement> }) => (
+	<div className={`@@orbit-chat-search ${className}`}>
+		<Search size={14} strokeWidth={1.75} aria-hidden />
+		<input
+			ref={inputRef}
+			type="text"
+			placeholder="Search chats"
+			aria-label="Search chats"
+			className="@@chat-history-search-input"
+			value={value}
+			onChange={e => onChange(e.target.value)}
+			onKeyDown={e => {
+				const firstRow = () => e.currentTarget.closest('[data-chat-list]')?.querySelector<HTMLElement>('[data-chat-row]');
+				if (e.key === 'Escape' && value) { onChange(''); e.stopPropagation(); }
+				else if (e.key === 'ArrowDown') { firstRow()?.focus(); }
+				else if (e.key === 'Enter' && value && !e.nativeEvent.isComposing) { firstRow()?.click(); }
+				else { return; }
+				e.preventDefault();
+			}}
 		/>
-	);
-};
-
-const TrashButton = ({ threadId }: { threadId: string }) => {
-	const accessor = useAccessor();
-	const chatThreadsService = accessor.get('IChatThreadService');
-
-	const [isTrashPressed, setIsTrashPressed] = useState(false);
-
-	const handleTrashClick = (e: React.MouseEvent) => {
-		e.stopPropagation();
-		setIsTrashPressed(true);
-	};
-
-	const handleCancel = (e: React.MouseEvent) => {
-		e.stopPropagation();
-		setIsTrashPressed(false);
-	};
-
-	const handleConfirm = (e: React.MouseEvent) => {
-		e.stopPropagation();
-		try {
-			chatThreadsService.deleteThread(threadId);
-			setIsTrashPressed(false);
-		} catch (error) {
-			console.error('Error deleting thread:', error);
-			setIsTrashPressed(false);
-		}
-	};
-
-	return isTrashPressed ? (
-		<div className="flex flex-nowrap text-nowrap gap-1" onClick={(e) => e.stopPropagation()}>
-			<IconShell1
-				Icon={X}
-				className="size-[11px]"
-				onClick={handleCancel}
-				aria-label="Cancel delete"
-				data-tooltip-id="void-tooltip"
-				data-tooltip-place="top"
-				data-tooltip-content="Cancel"
-			/>
-			<IconShell1
-				Icon={Check}
-				className="size-[11px]"
-				onClick={handleConfirm}
-				aria-label="Confirm delete"
-				data-tooltip-id="void-tooltip"
-				data-tooltip-place="top"
-				data-tooltip-content="Confirm delete"
-			/>
-		</div>
-	) : (
-		<IconShell1
-			Icon={Trash2}
-			className="size-[11px]"
-			onClick={handleTrashClick}
-			aria-label="Delete thread"
-			data-tooltip-id="void-tooltip"
-			data-tooltip-place="top"
-			data-tooltip-content="Delete thread"
-		/>
-	);
-};
-
-const PastThreadElement = memo(({
-	pastThread,
-	isRunning,
-	isActive,
-	inAgentWindow,
-	workspaceBadge,
-}: {
-	pastThread: ThreadType;
-	isRunning: IsRunningType | undefined;
-	isActive?: boolean;
-	inAgentWindow: boolean;
-	workspaceBadge?: string;
-}) => {
-	const accessor = useAccessor();
-	const chatThreadsService = accessor.get('IChatThreadService');
-	const agentWorkspaceService = accessor.get('IAgentProjectWorkspaceService');
-	const agentWorkspaceState = useAgentWorkspaceState();
-	const dialogService = accessor.get('IDialogService');
-
-	const firstUserMsgIdx = pastThread.messages.findIndex((msg) => msg.role === 'user');
-	const firstMsg = firstUserMsgIdx !== -1
-		? (pastThread.messages[firstUserMsgIdx].role === 'user' && pastThread.messages[firstUserMsgIdx].displayContent) || ''
-		: 'New Chat';
-
-	const handleClick = async (e: React.MouseEvent) => {
-		// Prevent click if clicking on action buttons
-		if ((e.target as HTMLElement).closest('[data-action-button]')) {
-			return;
-		}
-		try {
-			// Only the Agents (auxiliary) window should mutate its own workspace
-			// selection from a thread click. The main IDE sidebar must NOT silently
-			// switch the agent workspace behind the user's back — an IDE click is a
-			// browse action, not a workspace-switch command. S1/#13.
-			if (inAgentWindow && pastThread.agentWorkspaceId !== undefined) {
-				const current = agentWorkspaceService.getState().activeWorkspaceId;
-				const next = pastThread.agentWorkspaceId;
-				if (current !== next) {
-					// Match AgentWorkspacePicker: confirm before leaving a workspace
-					// that still has a running (or background) agent.
-					if (chatThreadsService.hasRunningThreadInWorkspace(current)) {
-						const result = await dialogService.confirm({
-							type: 'warning',
-							message: 'An agent is still running in this workspace.',
-							detail: 'Switching will leave it running in the background and open a new agent in the selected workspace.',
-							primaryButton: 'Switch Anyway',
-							cancelButton: 'Stay',
-						});
-						if (!result.confirmed) {
-							return;
-						}
-					}
-					agentWorkspaceService.setActiveWorkspace(next);
-				}
-			}
-			chatThreadsService.switchToThread(pastThread.id, {
-				inAgentWindow,
-				adoptWorkspaceId: inAgentWindow ? agentWorkspaceService.getState().activeWorkspaceId : undefined,
-			});
-		} catch (error) {
-			console.error('Error switching thread:', error);
-		}
-	};
-
-	// Keyboard activation (a11y): the row is a div with onClick, so expose it
-	// as a button to AT and handle Enter/Space. Focus ring via :focus-visible
-	// in styles.css (.agent-history-thread-row).
-	const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-		if ((e.target as HTMLElement).closest('[data-action-button]')) {
-			return;
-		}
-		if (e.key === 'Enter' || e.key === ' ') {
-			e.preventDefault();
-			void handleClick(e as unknown as React.MouseEvent);
-		}
-	};
-
-	const threadAriaLabel = isRunning === 'awaiting_user'
-		? `${firstMsg}, awaiting approval`
-		: isRunning === 'LLM' || isRunning === 'tool' || isRunning === 'idle'
-			? `${firstMsg}, running`
-			: isDraftThread(pastThread)
-				? `${firstMsg}, draft`
-				: firstMsg;
-
-	return (
-		<div
-			className={`agent-history-thread-row group relative flex items-center justify-between py-1.5 px-2 mx-1 rounded-md text-[13px] cursor-pointer transition-all
-				${isActive
-					? 'bg-void-bg-3 text-void-fg-0'
-					: 'text-void-fg-0 hover:bg-zinc-700/5 dark:hover:bg-zinc-300/5'
-				}
-			`}
-			onClick={handleClick}
-			onKeyDown={handleKeyDown}
-			role="button"
-			tabIndex={0}
-			aria-current={isActive ? 'true' : undefined}
-			aria-label={threadAriaLabel}
-		>
-		<div className="flex items-center gap-2 min-w-0 overflow-hidden flex-1">
-			{/* Status indicator: same glyph as local (OrbitProgressIndicator when running) */}
-			<ThreadStatusIcon
-				isRunning={isRunning}
-				isDraft={isDraftThread(pastThread)}
-				idleDisplay="completed"
-				size="xs"
-			/>
-
-			{/* Self-hosted Runner badge — unified via RunnerThreadCloudIcon (U5) */}
-			{pastThread.runnerProfile?.hasRemoteTurns && (
-				<RunnerThreadCloudIcon
-					size={12}
-					title={pastThread.runnerProfile.lastRunnerName
-						? `Self-hosted Runner · ${pastThread.runnerProfile.lastRunnerName}`
-						: 'Self-hosted Runner'}
-				/>
-			)}
-			{/* Thread title */}
-			<span
-				className="truncate opacity-90"
-				title={firstMsg}
-			>
-				{firstMsg}
-			</span>
-				{workspaceBadge && (
-					<span className="agent-history-workspace-badge" title={workspaceBadge}>{workspaceBadge}</span>
-				)}
-			</div>
-
-			{/* Action buttons on hover (duplicate + delete) */}
-			<div className="flex items-center gap-1 pl-2 flex-shrink-0 h-4 opacity-0 group-hover:opacity-100 transition-opacity duration-150" data-action-button>
-				<DuplicateButton threadId={pastThread.id} />
-				<TrashButton threadId={pastThread.id} />
-			</div>
-		</div>
-	);
-});
+		{value && (
+			<button type="button" className="@@orbit-chat-icon-btn" aria-label="Clear search" onClick={() => onChange('')}>
+				<X size={14} strokeWidth={1.75} aria-hidden />
+			</button>
+		)}
+	</div>
+);

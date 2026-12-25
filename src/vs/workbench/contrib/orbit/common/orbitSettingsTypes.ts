@@ -505,6 +505,8 @@ export type GlobalSettings = {
 	autoAcceptLLMChanges: boolean;
 	enableAgentCompletionSound: boolean;
 	enableAgentCompletionNotification: boolean;
+	/** Name a chat with the chat model after its first exchange. */
+	autoGenerateChatTitles: boolean;
 	disabledSkills: string[];
 	disabledAgentTypes: string[];
 	mcpToolTimeoutMs: number;
@@ -552,6 +554,7 @@ export const defaultGlobalSettings: GlobalSettings = {
 	autoAcceptLLMChanges: false,
 	enableAgentCompletionSound: true, // enabled by default
 	enableAgentCompletionNotification: true, // enabled by default
+	autoGenerateChatTitles: true,
 	disabledSkills: [],
 	disabledAgentTypes: [],
 	mcpToolTimeoutMs: 60_000,

@@ -26,6 +26,9 @@ export const DEFAULT_AGENT_HISTORY_LIST_PREFS: AgentHistoryListPrefs = {
 	ordering: 'updated',
 };
 
+/** Pinned chats sit above every other group, whatever the grouping. */
+export const PINNED_BUCKET = 'Pinned';
+
 export const DATE_BUCKET_ORDER = ['Today', 'Yesterday', 'Last 7 Days', 'Older'] as const;
 
 export const WORKSPACE_BUCKET_NO_REPO = 'No Repo';
@@ -59,15 +62,20 @@ function isOrdering(v: unknown): v is AgentHistoryOrdering {
 	return v === 'updated' || v === 'created' || v === 'name';
 }
 
-export function getThreadTitle(thread: { messages: ReadonlyArray<{ role: string; displayContent?: string }> }): string {
+/** The given or generated title, else the first message on one line. */
+export function getThreadTitle(thread: { title?: string; messages: ReadonlyArray<{ role: string; displayContent?: string }> }): string {
+	if (thread.title?.trim()) {
+		return thread.title.trim();
+	}
 	const firstUser = thread.messages.find(m => m.role === 'user');
 	const content = firstUser && firstUser.role === 'user' ? (firstUser.displayContent || '') : '';
-	return content.trim() || 'New Chat';
+	return content.replace(/\s+/g, ' ').trim() || 'New Chat';
 }
 
 export function compareThreadsByOrdering<T extends {
 	lastModified?: string;
 	createdAt?: string;
+	title?: string;
 	messages: ReadonlyArray<{ role: string; displayContent?: string }>;
 }>(a: T, b: T, ordering: AgentHistoryOrdering): number {
 	if (ordering === 'name') {
@@ -109,11 +117,15 @@ export function getThreadGroupKey<T extends {
 	lastModified?: string;
 	createdAt?: string;
 	agentWorkspaceId?: string | null;
+	isPinned?: boolean;
 }>(
 	thread: T,
 	grouping: AgentHistoryGrouping,
 	workspaceNames: Readonly<Record<string, { name?: string } | undefined>>,
 ): string {
+	if (thread.isPinned) {
+		return PINNED_BUCKET;
+	}
 	if (grouping === 'none') {
 		return '';
 	}
@@ -130,7 +142,11 @@ export function getThreadGroupKey<T extends {
  * Date buckets use fixed chronology; workspace groups are A→Z with No Repo / Unassigned last.
  */
 export function orderGroupKeys(keys: Iterable<string>, grouping: AgentHistoryGrouping): string[] {
-	const unique = [...new Set(keys)].filter(k => k !== undefined && k !== null) as string[];
+	const all = [...new Set(keys)].filter(k => k !== undefined && k !== null) as string[];
+	if (all.includes(PINNED_BUCKET)) {
+		return [PINNED_BUCKET, ...orderGroupKeys(all.filter(k => k !== PINNED_BUCKET), grouping)];
+	}
+	const unique = all;
 	if (grouping === 'none') {
 		return unique.includes('') ? [''] : [];
 	}
@@ -156,6 +172,7 @@ export function groupThreads<T extends {
 	lastModified?: string;
 	createdAt?: string;
 	agentWorkspaceId?: string | null;
+	isPinned?: boolean;
 }>(
 	threads: T[],
 	grouping: AgentHistoryGrouping,

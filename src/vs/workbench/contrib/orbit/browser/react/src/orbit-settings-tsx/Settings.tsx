@@ -1634,6 +1634,18 @@ export const Settings = () => {
 														onChange={(newVal) => voidSettingsService.setGlobalSetting('showInlineSuggestions', newVal)}
 													/>
 												</SettingsCell>
+
+												<SettingsCell
+													label="Name Chats Automatically"
+													description="Ask the chat model for a short title after the first reply. When off, a chat is called after its first message."
+													showDivider
+												>
+													<VoidSwitch
+														size='xs'
+														value={settingsState.globalSettings.autoGenerateChatTitles}
+														onChange={(newVal) => voidSettingsService.setGlobalSetting('autoGenerateChatTitles', newVal)}
+													/>
+												</SettingsCell>
 											</SettingsSection>
 										</ErrorBoundary>
 

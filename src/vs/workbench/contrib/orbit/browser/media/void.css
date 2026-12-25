@@ -443,3 +443,19 @@
 .monaco-workbench .void-tooltip-container > * {
 	pointer-events: auto;
 }
+
+/* Chat tabs share the title bar of the chat panel with its buttons (ChatTabs.tsx). */
+.monaco-workbench .part.auxiliarybar > .composite.title.orbit-has-chat-tabs > .orbit-chat-tabs-host {
+	order: -1;
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+.monaco-workbench .part.auxiliarybar > .composite.title.orbit-has-chat-tabs > .title-actions {
+	flex: 0 0 auto;
+}
+
+/* outranks the thin scrollbar every React surface gets above */
+.monaco-workbench .void-scope .orbit-chat-tabs {
+	scrollbar-width: none !important;
+}
