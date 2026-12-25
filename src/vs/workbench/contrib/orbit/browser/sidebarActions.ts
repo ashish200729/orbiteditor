@@ -254,7 +254,9 @@ registerAction2(class extends Action2 {
 	constructor() {
 		super({
 			id: VOID_CMD_SHIFT_L_ACTION_ID,
-			title: 'New Chat',
+			title: localize2('orbitNewChat', 'New Chat'),
+			category: localize2('orbit', 'Orbit'),
+			f1: true,
 			keybinding: {
 				primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyL,
 				weight: KeybindingWeight.VoidExtension,
@@ -270,6 +272,7 @@ registerAction2(class extends Action2 {
 		const editorService = accessor.get(ICodeEditorService)
 		const agentWindowService = accessor.get(IAgentWindowService)
 		const agentProjectWorkspaceService = accessor.get(IAgentProjectWorkspaceService)
+		const viewsService = accessor.get(IViewsService)
 		metricsService.capture('Chat Navigation', { type: 'Start New Chat' })
 
 		// Scope to the agent workspace ONLY when the command was invoked from the Agents window itself
@@ -285,11 +288,11 @@ registerAction2(class extends Action2 {
 			: chatThreadsService.state.currentThreadId
 		const oldThread = oldThreadId ? chatThreadsService.state.allThreads[oldThreadId] : undefined
 
-		// In the Agents window a composer whose handshake never resolves (it was re-keyed or is not
-		// mounted) must not swallow the shortcut. The IDE path keeps its original unbounded wait.
-		const oldUI = invokedFromAgentWindow
-			? await awaitBriefly(oldThread?.state.mountedInfo?.whenMounted, 500)
-			: await oldThread?.state.mountedInfo?.whenMounted
+		if (!invokedFromAgentWindow && !viewsService.isViewContainerVisible(VOID_VIEW_CONTAINER_ID)) {
+			await viewsService.openViewContainer(VOID_VIEW_CONTAINER_ID)
+		}
+		// A composer whose handshake never resolves (it was re-keyed or is not mounted) must not swallow the shortcut.
+		const oldUI = await awaitBriefly(oldThread?.state.mountedInfo?.whenMounted, 500)
 
 		const oldSelns = oldThread?.state.stagingSelections
 		const oldVal = oldUI?.textAreaRef?.current?.value
@@ -315,9 +318,7 @@ registerAction2(class extends Action2 {
 		}
 		const newThread = chatThreadsService.state.allThreads[newThreadId]
 
-		const newUI = invokedFromAgentWindow
-			? await awaitBriefly(newThread?.state.mountedInfo?.whenMounted, 500)
-			: await newThread?.state.mountedInfo?.whenMounted
+		const newUI = await awaitBriefly(newThread?.state.mountedInfo?.whenMounted, 500)
 		if (oldSelns) {
 			chatThreadsService.setThreadState(newThreadId, { stagingSelections: oldSelns })
 		}

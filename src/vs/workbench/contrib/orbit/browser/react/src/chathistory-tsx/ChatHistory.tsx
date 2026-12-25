@@ -391,13 +391,13 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 
 			{inAgentWindow && unassignedCount > 0 && !dismissedUnassignedBanner && filterMode !== 'unassigned' && (
 				<div className="agent-history-unassigned-banner">
-					These agents were created before workspace support.{' '}
+					{unassignedCount === 1 ? '1 chat belongs' : `${unassignedCount} chats belong`} to no workspace, such as chats from the editor.{' '}
 					<button
 						type="button"
 						className="underline opacity-90"
 						onClick={() => updateListPrefs({ ...listPrefs, filterMode: 'unassigned' })}
 					>
-						View unassigned
+						Show
 					</button>
 					{' · '}
 					<button

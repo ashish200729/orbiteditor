@@ -51,7 +51,12 @@ const TabStrip = () => {
 	const { activeUnread, clear } = useUnreadTabs(openTabIds, currentThreadId, runningThreadIds);
 
 	useEffect(() => {
-		stripRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		const strip = stripRef.current;
+		if (!strip) { return; }
+		// observing also reports the size at once, and again when buttons beside the strip come and go
+		const observer = new ResizeObserver(() => strip.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+		observer.observe(strip);
+		return () => observer.disconnect();
 	}, [currentThreadId, openTabIds]);
 
 	const open = (id: string) => {

@@ -3658,9 +3658,11 @@ select:-webkit-autofill:focus {
 	.orbit-chat-tab,
 	.orbit-chat-row-actions { transition: none; }
 }
-@media (forced-colors: active) {
-	.orbit-chat-row-active,
-	.orbit-chat-tab-active { outline: 1px solid Highlight; outline-offset: -1px; }
+/* High contrast themes have no list backgrounds, but set this color. */
+.orbit-chat-row-active:not(:focus-visible),
+.orbit-chat-tab-active:not(:focus-visible) {
+	outline: 1px solid var(--vscode-contrastActiveBorder, transparent);
+	outline-offset: -1px;
 }
 
 /* ==== agents: Agents window React surfaces ==== */

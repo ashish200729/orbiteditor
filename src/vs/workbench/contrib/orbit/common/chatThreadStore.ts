@@ -18,6 +18,8 @@ export class ChatThreadStore<T extends StoredThread> extends Disposable {
 	/** The version of each chat that storage holds. Threads are immutable, so identity tells what changed. */
 	private readonly _stored = new Map<string, T>();
 	private readonly _savedAt = new Map<string, number>();
+	/** Deletes the main process has not reported back yet. */
+	private readonly _ownDeletes = new Set<string>();
 	private readonly _windowId = generateUuid();
 
 	private readonly _onDidChangeInOtherWindow = this._register(new Emitter<{ id: string; thread: T | undefined }>());
@@ -31,6 +33,7 @@ export class ChatThreadStore<T extends StoredThread> extends Disposable {
 			// The main process reports every write to every window, also to its author. By then this window may be a version ahead.
 			const author = authorOfStoredThread(this._storage.get(e.key, StorageScope.APPLICATION));
 			if (author?.windowId === this._windowId || (author && author.savedAt < (this._savedAt.get(id) ?? 0))) { return; }
+			if (!author && this._ownDeletes.delete(id)) { return; }
 			const thread = this._read(id);
 			if (thread) { this._stored.set(id, thread); } else { this._stored.delete(id); }
 			this._onDidChangeInOtherWindow.fire({ id, thread });
@@ -100,7 +103,7 @@ export class ChatThreadStore<T extends StoredThread> extends Disposable {
 	}
 
 	delete(id: string): void {
-		this._stored.delete(id);
+		if (this._stored.delete(id)) { this._ownDeletes.add(id); }
 		this._storage.remove(CHAT_THREAD_STORAGE_PREFIX + id, StorageScope.APPLICATION);
 	}
 }

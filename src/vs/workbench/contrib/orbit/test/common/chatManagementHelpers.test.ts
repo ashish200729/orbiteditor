@@ -37,7 +37,7 @@ suite('Chat management helpers', () => {
 		const b = { title: 'Query planner', messages: [user('x')] };
 		const hits = searchChats([a, b, { messages: [user('nothing')] }], ' QUERY ');
 		assert.deepStrictEqual(hits.map(h => h.thread), [b, a]);
-		assert.deepStrictEqual(hits[1].snippet, { before: 'We should escape the ', match: 'query', after: ' string here.' });
+		assert.deepStrictEqual(hits[1].snippet, { before: '…escape the ', match: 'query', after: ' string here.' });
 		assert.strictEqual(searchChats([a, b], '  ').length, 2);
 	});
 

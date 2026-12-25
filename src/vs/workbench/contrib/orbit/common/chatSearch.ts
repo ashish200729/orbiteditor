@@ -23,10 +23,10 @@ function lowered(m: ChatMessage): string {
 }
 
 function snippetAt(text: string, index: number, length: number): ChatSearchSnippet {
-	const oneLine = (s: string) => s.replace(/[*`#|]+/g, '').replace(/\s+/g, ' ');
+	const oneLine = (s: string) => s.replace(/[*`#|]+|(?<=^|\s)-(?=\s)/g, '').replace(/\s+/g, ' ');
 	const start = Math.max(0, index - SNIPPET_BEFORE);
 	return {
-		before: (start > 0 ? '…' : '') + oneLine(text.slice(start, index)).replace(/^ /, ''),
+		before: start > 0 ? '…' + oneLine(text.slice(start, index).replace(/^\S*\s+/, '')) : oneLine(text.slice(0, index)),
 		match: oneLine(text.slice(index, index + length)),
 		after: oneLine(text.slice(index + length, index + length + SNIPPET_AFTER)),
 	};

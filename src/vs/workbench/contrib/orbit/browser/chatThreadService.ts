@@ -3122,6 +3122,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 			this._ensureMountInfoForThread(threadId)
 			return
 		}
+		if (threadId === this.state.currentThreadId) return // a new mount handshake would never be answered
 		this._setState({ currentThreadId: threadId })
 	}
 

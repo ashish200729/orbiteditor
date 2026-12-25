@@ -107,7 +107,7 @@ suite('Chat storage', () => {
 	test('long tool output is shortened, checkpoint files are stored whole or not at all', () => {
 		const long = 'x'.repeat(100_000);
 		const checkpoint = (code: string): ChatMessage => ({ role: 'checkpoint', type: 'user_edit', voidFileSnapshotOfURI: { '/a': { snapshottedDiffAreaOfId: {}, entireFileCode: code } }, userModifications: { voidFileSnapshotOfURI: {} } });
-		const t = thread(1, { messages: [checkpoint(long), checkpoint('x'.repeat(2_000_000)), { role: 'tool', type: 'success', name: 'Grep', id: '1', content: long, result: long, params: {}, rawParams: {}, mcpServerName: undefined } as ChatMessage] });
+		const t = thread(1, { messages: [checkpoint(long), checkpoint('x'.repeat(2_000_000)), { role: 'tool', type: 'success', name: 'Grep', id: '1', content: long, result: long, params: {}, rawParams: {}, mcpServerName: undefined } as unknown as ChatMessage] });
 		const [small, huge, tool] = parseThread(serializeThread(t), t.id)!.messages;
 		assert.ok(small.role === 'checkpoint' && small.voidFileSnapshotOfURI['/a']?.entireFileCode === long);
 		assert.ok(huge.role === 'checkpoint' && !huge.voidFileSnapshotOfURI['/a']);

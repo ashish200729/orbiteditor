@@ -455,6 +455,7 @@
 	flex: 0 0 auto;
 }
 
-.monaco-workbench .orbit-chat-tabs::-webkit-scrollbar {
-	display: none;
+/* outranks the thin scrollbar every React surface gets above */
+.monaco-workbench .void-scope .orbit-chat-tabs {
+	scrollbar-width: none !important;
 }
