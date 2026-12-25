@@ -427,6 +427,8 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 				if (!s.ok) { notifyResult('Stage all', false, `${s.error ?? 'unknown error'}.${branchNote}`); return; }
 			}
 			const c = await gitService.commit(root, msg);
+			// Staging everything was part of the commit; undo it with it.
+			if (!c.ok && !anyStaged) { await gitService.unstageAll(root); }
 			if (!c.ok) { notifyResult('Commit', false, `${c.error ?? 'unknown error'}.${branchNote}`); return; }
 			// Only now: a failed commit (hook, missing identity) must not eat the message.
 			setMessage('');

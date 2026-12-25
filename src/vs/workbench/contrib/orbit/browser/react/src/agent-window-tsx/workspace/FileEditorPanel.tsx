@@ -423,7 +423,13 @@ export const FileEditorPanel = ({
 			return () => sub.dispose();
 		}
 		const sync = () => {
-			try { setDirty(textFileService.isDirty(uri)); } catch { /* ignore */ }
+			try {
+				const isDirty = textFileService.isDirty(uri);
+				setDirty(isDirty);
+				if (!isDirty) {
+					setError(null);
+				}
+			} catch { /* ignore */ }
 		};
 		sync();
 		const sub = textFileService.files.onDidChangeDirty(m => {
@@ -455,11 +461,8 @@ export const FileEditorPanel = ({
 			}
 			const saved = await textFileService.save(uri);
 			setDirty(textFileService.isDirty(uri));
-			if (!saved) {
-				setError('Save was cancelled or failed.');
-			} else {
-				setError(null);
-			}
+			// The workbench explains why in a notification, and offers Compare and Overwrite on a conflict.
+			setError(saved ? null : 'Not saved.');
 		} catch (e: unknown) {
 			if (e instanceof FileOperationError && e.fileOperationResult === FileOperationResult.FILE_MODIFIED_SINCE) {
 				setError('Save failed: the file changed on disk since it was opened. Use "Discard Changes" to reload it, or save again to overwrite.');

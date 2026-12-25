@@ -74,6 +74,7 @@ import { IExtensionManagementService } from '../../../../../../../platform/exten
 import { IMCPService } from '../../../../common/mcpService.js';
 import { IMarketplaceCatalogService } from '../../../../common/marketplaceCatalogTypes.js';
 import { IStorageService, StorageScope } from '../../../../../../../platform/storage/common/storage.js'
+import { IWorkingCopyFileService } from '../../../../../../services/workingCopy/common/workingCopyFileService.js'
 import { ITextFileService } from '../../../../../../services/textfile/common/textfiles.js'
 import { ITextModelService } from '../../../../../../../editor/common/services/resolverService.js'
 import { OPT_OUT_KEY } from '../../../../common/storageKeys.js'
@@ -423,6 +424,7 @@ const getReactAccessor = (accessor: ServicesAccessor) => {
 		ILanguageService: accessor.get(ILanguageService),
 		IVoidModelService: accessor.get(IVoidModelService),
 		ITextFileService: accessor.get(ITextFileService),
+		IWorkingCopyFileService: accessor.get(IWorkingCopyFileService),
 		ITextModelService: accessor.get(ITextModelService),
 		IWorkspaceContextService: accessor.get(IWorkspaceContextService),
 		IOpenAiCodexAuthService: accessor.get(IOpenAiCodexAuthService),

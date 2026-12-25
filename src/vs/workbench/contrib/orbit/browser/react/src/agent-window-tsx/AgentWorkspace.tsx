@@ -462,14 +462,12 @@ const AgentWorkspaceInner = () => {
 				if (t.kind !== 'files' || !t.resource) {
 					return t;
 				}
-				if (normalizeFileResource(t.resource) !== fromKey) {
-					return t;
+				const key = normalizeFileResource(t.resource);
+				if (key === fromKey) {
+					return { ...t, resource: toKey, title: basename(to.toString()) };
 				}
-				return {
-					...t,
-					resource: toKey,
-					title: basename(to.toString()),
-				};
+				// A renamed folder takes the open files inside it along.
+				return key.startsWith(`${fromKey}/`) ? { ...t, resource: toKey + key.slice(fromKey.length) } : t;
 			});
 			// The rename may have made two tabs point at the same file (a tab for
 			// `to` was already open) — collapse them onto the first occurrence so

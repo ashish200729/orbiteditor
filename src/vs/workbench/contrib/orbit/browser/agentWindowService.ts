@@ -36,6 +36,7 @@ import { BROWSER_AUTOMATION_IPC_CHANNELS } from '../../../../platform/browserVie
 import { AgentWindowCommand, AgentWindowFocusedContext, IAgentWindowService, type WorkspacePanelKind, type WorkspacePanelRequest } from './agentWindowService.interface.js';
 import { IContextKey, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
+import { showNotificationsInAgentWindow } from './agentWindowNotifications.js';
 import { agentWindowTitle } from '../common/agentAttention.js';
 import { compareThreadsByOrdering, groupThreads, parseAgentHistoryListPrefs } from '../common/agentHistoryListHelpers.js';
 import { filterThreadsByWorkspaceId, getProjectId } from '../common/agentWorkspaceHelpers.js';
@@ -430,6 +431,7 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 			try { aux.layout(); } catch { /* prime dimensions before shell mount */ }
 
 			await this.buildShellAndMount(aux, disposables);
+			disposables.add(this.instantiationService.invokeFunction(showNotificationsInAgentWindow, aux, () => void this.chatThreadService.focusSelectedChat(true)));
 
 			// Debounced: onDidLayout fires on every resize tick; a storage write per
 			// tick is wasteful. 500ms after the last layout is plenty.

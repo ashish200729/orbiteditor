@@ -178,7 +178,8 @@ export const GitDiffView = ({
 			prevOldEnd = hunk.oldStart + adv.old;
 			prevNewEnd = hunk.newStart + adv.new;
 		});
-		if (fileLines) {
+		// A deleted file has no lines after the hunk.
+		if (fileLines?.length) {
 			const total = fileLines.length;
 			const trailing = total - prevNewEnd + 1;
 			if (trailing > 0) {

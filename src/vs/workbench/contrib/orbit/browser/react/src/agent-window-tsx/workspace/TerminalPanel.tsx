@@ -66,6 +66,7 @@ export const TerminalPanel = ({ tab, isActive, setTitle, focusRequest = 0 }: Wor
 	const instanceRef = React.useRef<ITerminalInstance | null>(null);
 	const handleRef = React.useRef<{ setPtyId: (id: number) => void; setTitle: (t: string) => void; dispose: () => void } | null>(null);
 	const [error, setError] = React.useState<string | null>(null);
+	const [session, setSession] = React.useState(0);
 	const [exited, setExited] = React.useState<number | boolean | null>(null);
 	// True when this panel skipped spawning a shell because no agent workspace
 	// folder is selected (No Repo / empty state). Renders an actionable
@@ -331,7 +332,7 @@ export const TerminalPanel = ({ tab, isActive, setTitle, focusRequest = 0 }: Wor
 	// this runs once; if it bailed with noWorkspace=true and the retry effect
 	// below clears it, this re-runs and spawns the shell. M3.
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [noWorkspace]);
+	}, [noWorkspace, session]);
 
 	// Retry: when this panel bailed with `noWorkspace=true`, watch the workspace
 	// service and clear the flag the moment a folder becomes available so the
@@ -388,6 +389,7 @@ export const TerminalPanel = ({ tab, isActive, setTitle, focusRequest = 0 }: Wor
 					<SquareTerminal size={22} strokeWidth={1.5} className="agent-workspace-placeholder-icon" />
 					<div className="agent-workspace-placeholder-label">Terminal failed to start</div>
 					<div className="agent-workspace-placeholder-detail">{error}</div>
+					<button type="button" className="agent-git-btn" onClick={() => { setError(null); setSession(s => s + 1); }}>Retry</button>
 				</div>
 			) : exited !== null ? (
 				<div className="agent-workspace-placeholder">
@@ -400,16 +402,16 @@ export const TerminalPanel = ({ tab, isActive, setTitle, focusRequest = 0 }: Wor
 			) : noWorkspace ? (
 				<div className="agent-workspace-placeholder">
 					<SquareTerminal size={22} strokeWidth={1.5} className="agent-workspace-placeholder-icon" />
-					<div className="agent-workspace-placeholder-label">No workspace selected</div>
+					<div className="agent-workspace-placeholder-label">No project selected</div>
 					<div className="agent-workspace-placeholder-detail">
-						Select a workspace to start a terminal.
+						Select a project to start a terminal in it.
 					</div>
 					<button
 						type="button"
-						className="agent-workspace-placeholder-action"
+						className="agent-git-btn"
 						onClick={() => agentProjectWorkspaceService.requestOpenPicker()}
 					>
-						Open Workspace
+						Select Project
 					</button>
 				</div>
 			) : (

@@ -30,7 +30,51 @@ const HOME_URL = 'https://www.google.com';
 
 type ConnectedWindow = Window & typeof globalThis & { vscodeWindowId?: number };
 
-export const BrowserPanel = ({ tab, isActive, overlayOpen = false, setTitle, close, lastUrlRef }: WorkspacePanelProps & {
+/**
+ * True while a dialog, menu, picker or notification lies over `hostRef`. The native page view paints above
+ * all HTML, so it has to hide for the duration. They are all direct children of the workbench container.
+ */
+const useCoveredByOverlay = (hostRef: React.RefObject<HTMLElement | null>, enabled: boolean): boolean => {
+	const [covered, setCovered] = React.useState(false);
+	React.useEffect(() => {
+		const host = hostRef.current;
+		const container = host?.closest('.monaco-workbench');
+		if (!host || !container || !enabled) {
+			setCovered(false);
+			return;
+		}
+		const win = getConnectedWindow(host) as Window & typeof globalThis;
+		const check = () => {
+			const area = host.getBoundingClientRect();
+			setCovered(Array.from(container.children).some(el => {
+				// Tooltips share the context view with menus; blanking the page for each of them would flicker.
+				if (el.contains(host) || (el.classList.contains('context-view') && el.querySelector('.monaco-hover'))) {
+					return false;
+				}
+				const rect = el.getBoundingClientRect();
+				return rect.width > 0 && rect.height > 0 && win.getComputedStyle(el).visibility !== 'hidden'
+					&& rect.left < area.right && rect.right > area.left && rect.top < area.bottom && rect.bottom > area.top;
+			}));
+		};
+		const attributes = new win.MutationObserver(check);
+		const watchChildren = () => {
+			attributes.disconnect();
+			for (const el of Array.from(container.children)) {
+				if (!el.contains(host)) {
+					attributes.observe(el, { attributes: true, attributeFilter: ['class', 'style'], childList: true });
+				}
+			}
+			check();
+		};
+		const children = new win.MutationObserver(watchChildren);
+		children.observe(container, { childList: true });
+		watchChildren();
+		return () => { children.disconnect(); attributes.disconnect(); };
+	}, [hostRef, enabled]);
+	return covered;
+};
+
+export const BrowserPanel = ({ tab, isActive, overlayOpen: menuOpen = false, setTitle, close, lastUrlRef }: WorkspacePanelProps & {
 	/** Survives switching to another project and back, which unmounts the panel. */
 	lastUrlRef: { current: string | undefined };
 }) => {
@@ -44,6 +88,8 @@ export const BrowserPanel = ({ tab, isActive, overlayOpen = false, setTitle, clo
 	const agentWindowService = accessor.get('IAgentWindowService');
 
 	const hostRef = React.useRef<HTMLDivElement | null>(null);
+	const covered = useCoveredByOverlay(hostRef, isActive);
+	const overlayOpen = menuOpen || covered;
 	const urlInputRef = React.useRef<HTMLInputElement | null>(null);
 	const findInputRef = React.useRef<HTMLInputElement | null>(null);
 	const proxyRef = React.useRef<IBrowserViewService | null>(null);
@@ -74,6 +120,7 @@ export const BrowserPanel = ({ tab, isActive, overlayOpen = false, setTitle, clo
 	const [automationLocked, setAutomationLocked] = React.useState(false);
 	const [pickerActive, setPickerActive] = React.useState(false);
 	const [error, setError] = React.useState<string | null>(null);
+	const [session, setSession] = React.useState(0);
 
 	// Mirror state into refs AFTER the useState declarations above so the
 	// effect-internal helpers always read the current value. (Assigning before
@@ -527,7 +574,7 @@ export const BrowserPanel = ({ tab, isActive, overlayOpen = false, setTitle, clo
 			inst?.close(id).catch(() => { });
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
+	}, [session]);
 
 	// Show/hide + reposition when this tab becomes active/inactive, or when an
 	// HTML overlay (e.g. the "+" menu) opens/closes over the native browser view.
@@ -670,6 +717,7 @@ export const BrowserPanel = ({ tab, isActive, overlayOpen = false, setTitle, clo
 				<Globe size={22} strokeWidth={1.5} className="agent-workspace-placeholder-icon" />
 				<div className="agent-workspace-placeholder-label">Browser unavailable</div>
 				<div className="agent-workspace-placeholder-detail">{error}</div>
+				<button type="button" className="agent-git-btn" onClick={() => { setError(null); setSession(s => s + 1); }}>Retry</button>
 			</div>
 		);
 	}
