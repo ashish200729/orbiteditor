@@ -3,32 +3,29 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import React, { forwardRef, ForwardRefExoticComponent, MutableRefObject, RefAttributes, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { IInputBoxStyles, InputBox } from '../../../../../../../base/browser/ui/inputbox/inputBox.js';
-import { defaultCheckboxStyles, defaultInputBoxStyles, defaultSelectBoxStyles } from '../../../../../../../platform/theme/browser/defaultStyles.js';
-import { SelectBox } from '../../../../../../../base/browser/ui/selectBox/selectBox.js';
+import React, { forwardRef, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { IDisposable } from '../../../../../../../base/common/lifecycle.js';
-import { Checkbox } from '../../../../../../../base/browser/ui/toggle/toggle.js';
 
 import { CodeEditorWidget } from '../../../../../../../editor/browser/widget/codeEditor/codeEditorWidget.js'
 import { useAccessor } from './services.js';
 import { ITextModel } from '../../../../../../../editor/common/model.js';
+import { CodeDataTransfers, containsDragType, extractEditorsDropData } from '../../../../../../../platform/dnd/browser/dnd.js';
+import { DataTransfers } from '../../../../../../../base/browser/dnd.js';
 import { asCssVariable } from '../../../../../../../platform/theme/common/colorUtils.js';
 import { inputBackground, inputForeground } from '../../../../../../../platform/theme/common/colorRegistry.js';
-import { useFloating, autoUpdate, offset, flip, shift, size, autoPlacement } from '@floating-ui/react';
 import { URI } from '../../../../../../../base/common/uri.js';
-import { getBasename, getFolderName } from '../sidebar-tsx/SidebarChat.js';
-import { Check, ChevronRight, File, Folder, FolderClosed, LucideIcon, LucideProps } from 'lucide-react';
+import { Check, ChevronDown, LucideIcon } from 'lucide-react';
 import { StagingSelectionItem } from '../../../../common/chatThreadServiceTypes.js';
 import { DiffEditorWidget } from '../../../../../../../editor/browser/widget/diffEditor/diffEditorWidget.js';
 import { extractSearchReplaceBlocks, ExtractedSearchReplaceBlock } from '../../../../common/helpers/extractCodeFromResult.js';
-import { IAccessibilitySignalService } from '../../../../../../../platform/accessibilitySignal/browser/accessibilitySignalService.js';
-import { IEditorProgressService } from '../../../../../../../platform/progress/common/progress.js';
 import { detectLanguage } from '../../../../common/helpers/languageHelpers.js';
-import { toFilenameSearchGlobPattern } from '../../../../common/globToolHelpers.js';
-import { UnifiedDiffView } from '../sidebar-tsx/components/editTool/UnifiedDiffView.js';
-import { isSubsequence, scoreSubsequence } from './fuzzy.js';
-import { getConnectedDocument, getConnectedWindow, focusInConnectedWindow } from './helpers.js';
+import { mentionTriggerIndex, scoreMention } from '../../../../common/mentionSearch.js';
+import { slashTokenRegex } from '../../../../common/slashCommands/slashTokens.js';
+import { focusInConnectedWindow, getConnectedDocument } from './helpers.js';
+import { useAnchoredMenu, useScrollIntoView } from './anchoredMenu.js';
+import { replaceTextareaRange } from './textareaEdit.js';
+import { useMentionMenu } from './mentionMenu/useMentionMenu.js';
+import { MentionMenuPopup } from './mentionMenu/MentionMenuPopup.js';
 import { useSlashMenu } from './slashMenu/useSlashMenu.js';
 import { SlashMenuPopup } from './slashMenu/SlashMenuPopup.js';
 import { HighlightOverlay } from './slashMenu/HighlightOverlay.js';
@@ -66,222 +63,7 @@ export const WidgetComponent = <CtorParams extends any[], Instance>({ ctor, prop
 	return <div ref={containerRef} className={className === undefined ? `w-full` : className}>{children}</div>
 }
 
-type GenerateNextOptions = (optionText: string) => Promise<Option[]>
-
-type Option = {
-	fullName: string,
-	abbreviatedName: string,
-	iconInMenu: ForwardRefExoticComponent<Omit<LucideProps, "ref"> & RefAttributes<SVGSVGElement>>, // type for lucide-react components
-} & (
-		| { leafNodeType?: undefined, nextOptions: Option[], generateNextOptions?: undefined, }
-		| { leafNodeType?: undefined, nextOptions?: undefined, generateNextOptions: GenerateNextOptions, }
-		| { leafNodeType: 'File' | 'Folder', uri: URI, nextOptions?: undefined, generateNextOptions?: undefined, }
-	)
-
-
-function getRelativeWorkspacePath(accessor: ReturnType<typeof useAccessor>, uri: URI): string {
-	const workspaceService = accessor.get('IWorkspaceContextService');
-	const workspaceFolders = workspaceService.getWorkspace().folders;
-
-	if (!workspaceFolders.length) {
-		return uri.fsPath; // No workspace folders, return original path
-	}
-
-	// Sort workspace folders by path length (descending) to match the most specific folder first
-	const sortedFolders = [...workspaceFolders].sort((a, b) =>
-		b.uri.fsPath.length - a.uri.fsPath.length
-	);
-
-	// Add trailing slash to paths for exact matching
-	const uriPath = uri.fsPath.endsWith('/') ? uri.fsPath : uri.fsPath + '/';
-
-	// Check if the URI is inside any workspace folder
-	for (const folder of sortedFolders) {
-
-
-		const folderPath = folder.uri.fsPath.endsWith('/') ? folder.uri.fsPath : folder.uri.fsPath + '/';
-		if (uriPath.startsWith(folderPath)) {
-			// Calculate the relative path by removing the workspace folder path
-			let relativePath = uri.fsPath.slice(folder.uri.fsPath.length);
-			// Remove leading slash if present
-			if (relativePath.startsWith('/')) {
-				relativePath = relativePath.slice(1);
-			}
-			// console.log({ folderPath, relativePath, uriPath });
-
-			return relativePath;
-		}
-	}
-
-	// URI is not in any workspace folder, return original path
-	return uri.fsPath;
-}
-
-
-
-const numOptionsToShow = 100
-
-
-
-// TODO make this unique based on other options
-const getAbbreviatedName = (relativePath: string) => {
-	return getBasename(relativePath, 1)
-}
-
-const getOptionsAtPath = async (accessor: ReturnType<typeof useAccessor>, path: string[], optionText: string): Promise<Option[]> => {
-
-	const toolsService = accessor.get('IToolsService')
-
-
-
-	const searchForFilesOrFolders = async (t: string, searchFor: 'files' | 'folders') => {
-		try {
-
-			const searchResults = (await (await toolsService.callTool.Glob({
-				globPattern: toFilenameSearchGlobPattern(t),
-				targetDirectory: null,
-			})).result).uris
-
-			if (searchFor === 'files') {
-				const res: Option[] = searchResults.map(uri => {
-					const relativePath = getRelativeWorkspacePath(accessor, uri)
-					return {
-						leafNodeType: 'File',
-						uri: uri,
-						iconInMenu: File,
-						fullName: relativePath,
-						abbreviatedName: getAbbreviatedName(relativePath),
-					}
-				})
-				return res
-			}
-
-			else if (searchFor === 'folders') {
-				// Extract unique directory paths from the results
-				const directoryMap = new Map<string, URI>();
-
-				for (const uri of searchResults) {
-					if (!uri) continue;
-
-					// Get the full path and extract directories
-					const relativePath = getRelativeWorkspacePath(accessor, uri)
-					const pathParts = relativePath.split('/');
-
-					// Get workspace info
-					const workspaceService = accessor.get('IWorkspaceContextService');
-					const workspaceFolders = workspaceService.getWorkspace().folders;
-
-					// Find the workspace folder containing this URI
-					let workspaceFolderUri: URI | undefined;
-					if (workspaceFolders.length) {
-						// Sort workspace folders by path length (descending) to match the most specific folder first
-						const sortedFolders = [...workspaceFolders].sort((a, b) =>
-							b.uri.fsPath.length - a.uri.fsPath.length
-						);
-
-						// Find the containing workspace folder
-						for (const folder of sortedFolders) {
-							const folderPath = folder.uri.fsPath.endsWith('/') ? folder.uri.fsPath : folder.uri.fsPath + '/';
-							const uriPath = uri.fsPath.endsWith('/') ? uri.fsPath : uri.fsPath + '/';
-
-							if (uriPath.startsWith(folderPath)) {
-								workspaceFolderUri = folder.uri;
-								break;
-							}
-						}
-					}
-
-					if (workspaceFolderUri) {
-						// Add each directory and its parents to the map
-						let currentPath = '';
-						for (let i = 0; i < pathParts.length - 1; i++) {
-							currentPath = i === 0 ? `/${pathParts[i]}` : `${currentPath}/${pathParts[i]}`;
-
-
-							// Create a proper directory URI
-							const directoryUri = URI.joinPath(
-								workspaceFolderUri,
-								currentPath.startsWith('/') ? currentPath.substring(1) : currentPath
-							);
-
-							directoryMap.set(currentPath, directoryUri);
-						}
-					}
-				}
-				// Convert map to array
-				return Array.from(directoryMap.entries()).map(([relativePath, uri]) => ({
-					leafNodeType: 'Folder',
-					uri: uri,
-					iconInMenu: Folder, // Folder
-					fullName: relativePath,
-					abbreviatedName: getAbbreviatedName(relativePath),
-				})) satisfies Option[];
-			}
-		} catch (error) {
-			console.error('Error fetching directories:', error);
-			return [];
-		}
-	};
-
-
-	const allOptions: Option[] = [
-		{
-			fullName: 'files',
-			abbreviatedName: 'files',
-			iconInMenu: File,
-			generateNextOptions: async (t) => (await searchForFilesOrFolders(t, 'files')) || [],
-		},
-		{
-			fullName: 'folders',
-			abbreviatedName: 'folders',
-			iconInMenu: Folder,
-			generateNextOptions: async (t) => (await searchForFilesOrFolders(t, 'folders')) || [],
-		},
-	]
-
-	// follow the path in the optionsTree (until the last path element)
-
-	let nextOptionsAtPath = allOptions
-	let generateNextOptionsAtPath: GenerateNextOptions | undefined = undefined
-
-	for (const pn of path) {
-
-		const selectedOption = nextOptionsAtPath.find(o => o.fullName.toLowerCase() === pn.toLowerCase())
-
-		if (!selectedOption) return [];
-
-		nextOptionsAtPath = selectedOption.nextOptions! // assume nextOptions exists until we hit the very last option (the path will never contain the last possible option)
-		generateNextOptionsAtPath = selectedOption.generateNextOptions
-
-	}
-
-
-	if (generateNextOptionsAtPath) {
-
-		nextOptionsAtPath = await generateNextOptionsAtPath(optionText)
-	}
-	else if (path.length === 0 && optionText.trim().length > 0) { // (special case): directly search for both files and folders if optionsPath is empty and there's a search term
-		const filesResults = await searchForFilesOrFolders(optionText, 'files') || [];
-		const foldersResults = await searchForFilesOrFolders(optionText, 'folders') || [];
-		nextOptionsAtPath = [...foldersResults, ...filesResults,]
-	}
-
-	const optionsAtPath = nextOptionsAtPath
-		.filter(o => isSubsequence(o.fullName, optionText))
-		.sort((a, b) => { // this is a hack but good for now
-			const scoreA = scoreSubsequence(a.fullName, optionText);
-			const scoreB = scoreSubsequence(b.fullName, optionText);
-			return scoreB - scoreA;
-		})
-		.slice(0, numOptionsToShow) // should go last because sorting/filtering should happen on all datapoints
-
-	return optionsAtPath
-
-}
-
-
-
-export type TextAreaFns = { setValue: (v: string) => void, enable: () => void, disable: () => void }
+export type TextAreaFns = { setValue: (v: string) => void, insertText: (v: string) => void, enable: () => void, disable: () => void }
 type InputBox2Props = {
 	initValue?: string | null;
 	placeholder: string;
@@ -299,743 +81,183 @@ type InputBox2Props = {
 	onDragOver?: (e: React.DragEvent<HTMLTextAreaElement>) => void;
 	onDragLeave?: (e: React.DragEvent<HTMLTextAreaElement>) => void;
 	onDrop?: (e: React.DragEvent<HTMLTextAreaElement>) => void;
-	onChangeHeight?: (newHeight: number) => void;
+	ariaLabel?: string;
 	/** Identifies the primary thread composer across independently mounted chat surfaces. */
 	isThreadComposer?: boolean;
 	threadId?: string;
 	composerSurface?: 'ide' | 'agent-main' | 'agent-side';
 }
-export const VoidInputBox2 = forwardRef<HTMLTextAreaElement, InputBox2Props>(function X({ initValue, placeholder, multiline, enableAtToMention, enableSlashCommands, fnsRef, className, onKeyDown, onFocus, onBlur, onChangeText, onPaste, onDragEnter, onDragOver, onDragLeave, onDrop, isThreadComposer, threadId, composerSurface }, ref) {
 
+/** Dragged text is left to the browser, which drops it at the caret. */
+const isFileDrag = (e: React.DragEvent) => containsDragType(e.nativeEvent, DataTransfers.FILES, DataTransfers.RESOURCES, CodeDataTransfers.EDITORS, CodeDataTransfers.FILES)
 
-	// mirrors whatever is in ref
+export const VoidInputBox2 = forwardRef<HTMLTextAreaElement, InputBox2Props>(function VoidInputBox2(props, forwardedRef) {
+	const { initValue, placeholder, multiline, enableAtToMention, enableSlashCommands, className, isThreadComposer, threadId, composerSurface } = props
+
 	const accessor = useAccessor()
-
 	const chatThreadService = accessor.get('IChatThreadService')
-	const languageService = accessor.get('ILanguageService')
-	const addStagingSelection = useCallback((selection: StagingSelectionItem) => {
-		if (!threadId) return chatThreadService.addNewStagingSelection(selection)
-		chatThreadService.addThreadStagingSelection(threadId, selection)
-	}, [chatThreadService, threadId])
-	const popStagingSelection = useCallback((count: number) => {
-		if (!threadId) return chatThreadService.popStagingSelections(count)
-		chatThreadService.popThreadStagingSelections(threadId, count)
-	}, [chatThreadService, threadId])
-
 	const textAreaRef = useRef<HTMLTextAreaElement | null>(null)
-	/** Keeps liveText / parent callbacks in sync when the DOM value changes outside onChange. */
-	const syncTextFromTextareaRef = useRef<(v: string) => void>(() => { });
-	const selectedOptionRef = useRef<HTMLDivElement>(null);
-	const [isMenuOpen, _setIsMenuOpen] = useState(false); // the @ to mention menu
-	const setIsMenuOpen: typeof _setIsMenuOpen = (value) => {
-		if (!enableAtToMention) { return; } // never open menu if not enabled
-		_setIsMenuOpen(value);
-	}
-
-	// logic for @ to mention vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
-	const [optionPath, setOptionPath] = useState<string[]>([]);
-	const [optionIdx, setOptionIdx] = useState<number>(0);
-	const [options, setOptions] = useState<Option[]>([]);
-	const [optionText, setOptionText] = useState<string>('');
-	const [didLoadInitialOptions, setDidLoadInitialOptions] = useState(false);
-
-	const currentPathRef = useRef<string>(JSON.stringify([]));
-
-	// dont show breadcrums if first page and user hasnt typed anything
-	const isTypingEnabled = true
-	const isBreadcrumbsShowing = optionPath.length === 0 && !optionText ? false : true
-
-	const insertTextAtCursor = (text: string) => {
-		const textarea = textAreaRef.current;
-		if (!textarea) return;
-
-		// Focus the textarea first (keep the pop-out frontmost when hosted there)
-		focusInConnectedWindow(textarea);
-
-		// delete the @ and set the cursor position
-		// Get cursor position
-		const startPos = textarea.selectionStart;
-		const endPos = textarea.selectionEnd;
-
-		// Get the text before the cursor, excluding the @ symbol that triggered the menu.
-		// Clamp at 0: if the cursor is at position 0 there is no preceding "@" to remove, and
-		// substring(0, -1) would silently swallow characters instead of being a no-op.
-		const textBeforeCursor = textarea.value.substring(0, Math.max(0, startPos - 1));
-		const textAfterCursor = textarea.value.substring(endPos);
-
-		// Replace the text including the @ symbol with the selected option
-		textarea.value = textBeforeCursor + textAfterCursor;
-
-		// Set cursor position after the inserted text
-		const newCursorPos = textBeforeCursor.length;
-		textarea.setSelectionRange(newCursorPos, newCursorPos);
-
-		// React's onChange relies on a SyntheticEvent system
-		// The best way to ensure it runs is to call callbacks directly
-		syncTextFromTextareaRef.current(textarea.value);
-		adjustHeight();
-	};
-
-
-	const onSelectOption = async () => {
-
-		if (!options.length) { return; }
-
-		const option = options[optionIdx];
-		const newPath = [...optionPath, option.fullName]
-		const isLastOption = !option.generateNextOptions && !option.nextOptions
-		setDidLoadInitialOptions(false)
-		if (isLastOption) {
-			setIsMenuOpen(false)
-			insertTextAtCursor(option.abbreviatedName)
-
-			let newSelection: StagingSelectionItem
-			if (option.leafNodeType === 'File') newSelection = {
-				type: 'File',
-				uri: option.uri,
-				language: languageService.guessLanguageIdByFilepathOrFirstLine(option.uri) || '',
-				state: { wasAddedAsCurrentFile: false },
-			}
-			else if (option.leafNodeType === 'Folder') newSelection = {
-				type: 'Folder',
-				uri: option.uri,
-				language: undefined,
-				state: undefined,
-			}
-			else throw new Error(`Unexpected leafNodeType ${option.leafNodeType}`)
-
-			addStagingSelection(newSelection)
-		}
-		else {
-
-
-			currentPathRef.current = JSON.stringify(newPath);
-			const newOpts = await getOptionsAtPath(accessor, newPath, '') || []
-			if (currentPathRef.current !== JSON.stringify(newPath)) { return; }
-			setOptionPath(newPath)
-			setOptionText('')
-			setOptionIdx(0)
-			setOptions(newOpts)
-			setDidLoadInitialOptions(true)
-		}
-	}
-
-	const onRemoveOption = async () => {
-		const newPath = [...optionPath.slice(0, optionPath.length - 1)]
-		currentPathRef.current = JSON.stringify(newPath);
-		const newOpts = await getOptionsAtPath(accessor, newPath, '') || []
-		if (currentPathRef.current !== JSON.stringify(newPath)) { return; }
-		setOptionPath(newPath)
-		setOptionText('')
-		setOptionIdx(0)
-		setOptions(newOpts)
-	}
-
-	const onOpenOptionMenu = async () => {
-		const newPath: [] = []
-		currentPathRef.current = JSON.stringify([]);
-		const newOpts = await getOptionsAtPath(accessor, [], '') || []
-		if (currentPathRef.current !== JSON.stringify([])) { return; }
-		setOptionPath(newPath)
-		setOptionText('')
-		setIsMenuOpen(true);
-		setOptionIdx(0);
-		setOptions(newOpts);
-	}
-	const onCloseOptionMenu = () => {
-		setIsMenuOpen(false);
-	}
-
-	const onNavigateUp = (step = 1, periodic = true) => {
-		if (options.length === 0) return;
-		setOptionIdx((prevIdx) => {
-			const newIdx = prevIdx - step;
-			return periodic ? (newIdx + options.length) % options.length : Math.max(0, newIdx);
-		});
-	}
-	const onNavigateDown = (step = 1, periodic = true) => {
-		if (options.length === 0) return;
-		setOptionIdx((prevIdx) => {
-			const newIdx = prevIdx + step;
-			return periodic ? newIdx % options.length : Math.min(options.length - 1, newIdx);
-		});
-	}
-
-	const onNavigateToTop = () => {
-		if (options.length === 0) return;
-		setOptionIdx(0);
-	}
-	const onNavigateToBottom = () => {
-		if (options.length === 0) return;
-		setOptionIdx(options.length - 1);
-	}
-
-	const debounceTimerRef = useRef<number | null>(null);
-	// Monotonic token: an in-flight getOptionsAtPath may resolve out of order (a debounced fetch
-	// still awaiting when a newer keystroke fires its own). Only the newest request may commit.
-	const pathRequestSeqRef = useRef(0);
-
-	useEffect(() => {
-		// Cleanup function to cancel any pending timeouts when unmounting
-		return () => {
-			if (debounceTimerRef.current !== null) {
-				window.clearTimeout(debounceTimerRef.current);
-				debounceTimerRef.current = null;
-			}
-		};
-	}, []);
-
-	// debounced, but immediate if text is empty
-	const onPathTextChange = useCallback((newStr: string) => {
-
-
-		setOptionText(newStr);
-
-		if (debounceTimerRef.current !== null) {
-			window.clearTimeout(debounceTimerRef.current);
-		}
-
-		currentPathRef.current = JSON.stringify(optionPath);
-		const seq = ++pathRequestSeqRef.current;
-
-		const fetchOptions = async () => {
-			const newOpts = await getOptionsAtPath(accessor, optionPath, newStr) || [];
-			if (seq !== pathRequestSeqRef.current) { return; } // superseded by a newer query
-			if (currentPathRef.current !== JSON.stringify(optionPath)) { return; }
-			setOptions(newOpts);
-			setOptionIdx(0);
-			debounceTimerRef.current = null;
-		};
-
-		// If text is empty, run immediately without debouncing
-		if (newStr.trim() === '') {
-			fetchOptions();
-		} else {
-			// Otherwise, set a new timeout to fetch options after a delay
-			debounceTimerRef.current = window.setTimeout(fetchOptions, 300);
-		}
-	}, [optionPath, accessor]);
-
-
-	const onMenuKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-
-		const isCommandKeyPressed = e.altKey || e.ctrlKey || e.metaKey;
-
-		if (e.key === 'ArrowUp') {
-			if (isCommandKeyPressed) {
-				onNavigateToTop()
-			} else {
-				if (e.altKey) {
-					onNavigateUp(10, false);
-				} else {
-					onNavigateUp();
-				}
-			}
-		} else if (e.key === 'ArrowDown') {
-			if (isCommandKeyPressed) {
-				onNavigateToBottom()
-			} else {
-				if (e.altKey) {
-					onNavigateDown(10, false);
-				} else {
-					onNavigateDown();
-				}
-			}
-		} else if (e.key === 'ArrowLeft') {
-			onRemoveOption();
-		} else if (e.key === 'ArrowRight') {
-			onSelectOption();
-		} else if (e.key === 'Enter') {
-			onSelectOption();
-		} else if (e.key === 'Escape') {
-			onCloseOptionMenu()
-		} else if (e.key === 'Backspace') {
-
-			if (!optionText) { // No text remaining
-				if (optionPath.length === 0) {
-					onCloseOptionMenu()
-					return; // don't prevent defaults (backspaces the @ symbol)
-				} else {
-					onRemoveOption();
-				}
-			}
-			else if (isCommandKeyPressed) { // Ctrl+Backspace
-				onPathTextChange('')
-			}
-			else { // Backspace
-				onPathTextChange(optionText.slice(0, -1))
-			}
-		} else if (e.key.length === 1) {
-			if (isCommandKeyPressed) { // Ctrl+letter
-				// do nothing
-			}
-			else { // letter
-				if (isTypingEnabled) {
-					onPathTextChange(optionText + e.key)
-				}
-			}
-		}
-
-		e.preventDefault();
-		e.stopPropagation();
-
-	};
-
-	// scroll the selected optionIdx into view on optionIdx and optionText changes
-	useEffect(() => {
-		if (isMenuOpen && selectedOptionRef.current) {
-			selectedOptionRef.current.scrollIntoView({
-				behavior: 'instant',
-				block: 'nearest',
-				inline: 'nearest',
-			});
-		}
-	}, [optionIdx, isMenuOpen, optionText, selectedOptionRef]);
-
-	const measureRef = useRef<HTMLDivElement>(null);
-	const gapPx = 2
-	const offsetPx = 2
-	const {
-		x,
-		y,
-		strategy,
-		refs,
-		middlewareData,
-		update
-	} = useFloating({
-		open: isMenuOpen,
-		onOpenChange: setIsMenuOpen,
-		placement: 'bottom',
-
-		middleware: [
-			offset({ mainAxis: gapPx, crossAxis: offsetPx }),
-			flip({
-				boundary: getConnectedDocument(measureRef.current).body,
-				padding: 8
-			}),
-			shift({
-				boundary: getConnectedDocument(measureRef.current).body,
-				padding: 8,
-			}),
-			size({
-				apply({ elements, rects }) {
-					// Just set width on the floating element and let content handle scrolling
-					Object.assign(elements.floating.style, {
-						width: `${Math.max(
-							rects.reference.width,
-							measureRef.current?.offsetWidth ?? 0
-						)}px`
-					});
-				},
-				padding: 8,
-				// Use viewport as boundary instead of any parent element
-				boundary: getConnectedDocument(measureRef.current).body,
-			}),
-		],
-		whileElementsMounted: autoUpdate,
-		strategy: 'fixed',
-	});
-	useEffect(() => {
-		if (!isMenuOpen) return;
-
-		const handleClickOutside = (event: MouseEvent) => {
-			const target = event.target as Node;
-			const floating = refs.floating.current;
-			const reference = refs.reference.current;
-
-			// Check if reference is an HTML element before using contains
-			const isReferenceHTMLElement = reference && 'contains' in reference;
-
-			if (
-				floating &&
-				(!isReferenceHTMLElement || !reference.contains(target)) &&
-				!floating.contains(target)
-			) {
-				setIsMenuOpen(false);
-			}
-		};
-
-		const menuDoc = getConnectedDocument(textAreaRef.current);
-		menuDoc.addEventListener('mousedown', handleClickOutside);
-		return () => menuDoc.removeEventListener('mousedown', handleClickOutside);
-	}, [isMenuOpen, refs.floating, refs.reference]);
-	// logic for @ to mention ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-
 	const [isEnabled, setEnabled] = useState(true)
 
-	// Live mirror of the textarea text (the textarea itself is uncontrolled). Only tracked
-	// when slash commands are on, since only the highlight overlay consumes it — avoids a
-	// per-keystroke re-render in every other VoidInputBox2 caller.
-	const [liveText, setLiveText] = useState<string>(initValue ?? '')
-	const handleTextChanged = useCallback((v: string) => {
-		if (enableSlashCommands) setLiveText(v)
-		onChangeText?.(v)
-	}, [onChangeText, enableSlashCommands])
-	syncTextFromTextareaRef.current = handleTextChanged
+	// The callbacks below are called with the newest props without being rebuilt, so the text box keeps its ref and its focus.
+	const latest = useRef({ props, forwardedRef })
+	latest.current = { props, forwardedRef }
 
-	// Mirror overlay + transparent textarea glyphs only when there is content — keeps the
-	// native placeholder visible when the field is empty (transparent fill hides it otherwise).
-	const slashMirrorActive = !!enableSlashCommands && liveText.length > 0
-	const textareaPlaceholder = slashMirrorActive ? '' : placeholder
+	const addStagingSelection = useCallback((selection: StagingSelectionItem) => {
+		if (threadId) chatThreadService.addThreadStagingSelection(threadId, selection)
+		else chatThreadService.addNewStagingSelection(selection)
+	}, [chatThreadService, threadId])
+	const isStaged = useCallback((selection: StagingSelectionItem) => {
+		const thread = threadId ? chatThreadService.getThread(threadId) : chatThreadService.getCurrentThread()
+		if (!thread) return false
+		const idx = thread.state.focusedMessageIdx
+		const staged = idx === undefined ? thread.state.stagingSelections : chatThreadService.getThreadMessageState(thread.id, idx).stagingSelections
+		return staged.includes(selection)
+	}, [chatThreadService, threadId])
 
-	const adjustHeight = useCallback(() => {
+	const mention = useMentionMenu({ accessor, enabled: !!enableAtToMention, textAreaRef, threadId, addSelection: addStagingSelection, isStaged })
+	const slash = useSlashMenu({ accessor, enabled: !!enableSlashCommands, textAreaRef, threadId, composerSurface })
+
+	// The text box owns its text. Only text with a `/token` needs the painted overlay, so ordinary typing renders nothing.
+	const mirrorOf = (text: string) => enableSlashCommands && text.includes('/') && slashTokenRegex().test(text) ? text : null
+	const [mirrorText, setMirrorText] = useState<string | null>(() => mirrorOf(initValue ?? ''))
+	/** What we last told the parent, to recognize our own text when it comes back as `initValue`. */
+	const reported = useRef<string[]>([])
+	const textChanged = (text: string) => {
+		setMirrorText(mirrorOf(text))
+		reported.current = [...reported.current.slice(-20), text]
+		latest.current.props.onChangeText?.(text)
+	}
+	const textChangedRef = useRef(textChanged)
+	textChangedRef.current = textChanged
+
+	const setValue = useCallback((text: string) => {
 		const r = textAreaRef.current
-		if (!r) return
-
-		r.style.height = 'auto' // set to auto to reset height, then set to new height
-
-		if (r.scrollHeight === 0) return requestAnimationFrame(adjustHeight)
-		const h = r.scrollHeight
-		const newHeight = Math.min(h + 1, 500) // plus one to avoid scrollbar appearing when it shouldn't
-		r.style.height = `${newHeight}px`
-	}, []);
-
-
+		if (!r || r.value === text) return
+		r.value = text
+		textChangedRef.current(text)
+	}, [])
 
 	const fns: TextAreaFns = useMemo(() => ({
-		setValue: (val) => {
+		setValue,
+		insertText: text => {
 			const r = textAreaRef.current
-			if (!r) return
-			r.value = val
-			handleTextChanged(r.value)
-			adjustHeight()
+			if (r) replaceTextareaRange(r, r.selectionStart, r.selectionEnd, text)
 		},
 		enable: () => { setEnabled(true) },
 		disable: () => { setEnabled(false) },
-	}), [handleTextChanged, adjustHeight])
+	}), [setValue])
 
-	// Slash-command menu ("/"). Self-contained; coexists with the "@" mention menu above.
-	const slash = useSlashMenu({
-		accessor,
-		enabled: !!enableSlashCommands,
-		textAreaRef,
-		onChangeText: handleTextChanged,
-		adjustHeight,
-		threadId,
-		composerSurface,
-	})
+	const setTextArea = useCallback((r: HTMLTextAreaElement | null) => {
+		textAreaRef.current = r
+		const { props: { fnsRef }, forwardedRef } = latest.current
+		if (fnsRef) fnsRef.current = r ? fns : null
+		if (typeof forwardedRef === 'function') forwardedRef(r)
+		else if (forwardedRef) forwardedRef.current = r
+	}, [fns])
 
-	// Apply `initValue` only when the prop itself changes — never re-run because `fns` /
-	// `handleTextChanged` identity changed (edit mode passes an inline onChangeText).
-	const lastAppliedInitValueRef = useRef<string | null | undefined>(undefined)
+	// Settings pass their saved value back as `initValue` a moment after each keystroke. Applying that echo
+	// would undo whatever was typed in between, so only a value that did not come from here is applied.
+	const appliedInitValue = useRef(initValue)
 	useEffect(() => {
-		if (initValue == null || initValue === '') {
-			lastAppliedInitValueRef.current = initValue
+		const r = textAreaRef.current
+		if (appliedInitValue.current === initValue || !r) return
+		appliedInitValue.current = initValue
+		const text = initValue ?? ''
+		if (r.value === text || (getConnectedDocument(r).activeElement === r && reported.current.includes(text))) return
+		r.value = text
+		setMirrorText(enableSlashCommands && slashTokenRegex().test(text) ? text : null)
+	}, [initValue, enableSlashCommands])
+
+	const onInput = (e: React.FormEvent<HTMLTextAreaElement>) => {
+		const { value, selectionStart: caret, selectionEnd } = e.currentTarget
+		if (mention.isOpen) { mention.sync(); return }
+		if (slash.isOpen) { slash.syncFromTextarea(); return }
+		const { isComposing, inputType } = e.nativeEvent as InputEvent
+		if (isComposing || caret !== selectionEnd || caret === 0 || inputType?.startsWith('delete') || inputType?.startsWith('history')) return
+		if (enableSlashCommands && value[caret - 1] === '/' && slash.canTriggerAtCaret(value, caret)) slash.open(caret - 1)
+		else if (enableAtToMention && value[caret - 1] === '@' && mentionTriggerIndex(value, caret) === caret - 1) mention.open(caret - 1)
+	}
+
+	const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+		// While an input method is composing, every key belongs to it. Enter accepts a candidate; it must not send.
+		if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+		if (slash.isOpen && slash.onMenuKeyDown(e)) return
+		if (mention.isOpen && mention.onKeyDown(e)) return
+
+		// Backspace at the very start takes away attachments, last one first.
+		if (e.key === 'Backspace' && enableAtToMention && e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0) {
+			const count = e.metaKey || e.ctrlKey ? Number.MAX_SAFE_INTEGER : 1
+			if (threadId) chatThreadService.popThreadStagingSelections(threadId, count)
+			else chatThreadService.popStagingSelections(count)
 			return
 		}
-		if (lastAppliedInitValueRef.current === initValue) return
-		lastAppliedInitValueRef.current = initValue
-		const r = textAreaRef.current
-		if (!r) return
-		r.value = initValue
-		syncTextFromTextareaRef.current(initValue)
-		adjustHeight()
-	}, [initValue, adjustHeight])
+		if (e.key === 'Enter' && !(e.shiftKey && multiline)) e.preventDefault()
+		props.onKeyDown?.(e)
+	}
 
+	const onDrop = (e: React.DragEvent<HTMLTextAreaElement>) => {
+		if (!isFileDrag(e)) return
+		e.preventDefault()
+		e.stopPropagation()
+		const fileService = accessor.get('IFileService')
+		const languageService = accessor.get('ILanguageService')
+		for (const { resource: uri } of extractEditorsDropData(e.nativeEvent)) {
+			// Dropped pictures become image attachments, which the owner of this box handles.
+			if (!uri || (e.dataTransfer.files.length > 0 && /\.(png|jpe?g|gif|webp|bmp)$/i.test(uri.path))) continue
+			fileService.stat(uri).then(stat => addStagingSelection(stat.isDirectory
+				? { type: 'Folder', uri }
+				: { type: 'File', uri, language: languageService.guessLanguageIdByFilepathOrFirstLine(uri) || '', state: { wasAddedAsCurrentFile: false } }
+			), () => { /* gone, or not a file: nothing to attach */ })
+		}
+		props.onDrop?.(e)
+	}
 
+	const onDrag = (handler: ((e: React.DragEvent<HTMLTextAreaElement>) => void) | undefined) => (e: React.DragEvent<HTMLTextAreaElement>) => {
+		if (!isFileDrag(e)) return
+		e.preventDefault()
+		e.stopPropagation()
+		handler?.(e)
+	}
 
-
+	const isMirrored = mirrorText !== null
+	const isMenuOpen = mention.isOpen || slash.isOpen
 	return <>
-		{/* When slash commands are off, `contents` makes this wrapper layout-invisible so
-		    every other VoidInputBox2 caller keeps its exact original DOM/layout. When on, the
-		    wrapper holds the input background and the overlay paints the visible text (textarea
-		    glyphs are transparent; caret stays on the textarea). */}
-		<div
-			className={enableSlashCommands ? 'relative w-full' : 'contents'}
-			style={enableSlashCommands ? { background: asCssVariable(inputBackground) } : undefined}
-		>
-		{enableSlashCommands && slashMirrorActive && (
-			<HighlightOverlay
-				textareaRef={textAreaRef}
-				text={liveText}
-				/* Sizing/padding come from textarea computed styles — do not mirror
-				   layout utility classes or wrap width will diverge (selection/scroll desync). */
-				mirrorClassName="text-void-fg-1"
-			/>
-		)}
-		<textarea
-			autoFocus={false}
-			data-orbit-thread-composer={isThreadComposer ? 'true' : undefined}
-			data-orbit-thread-id={threadId}
-			ref={useCallback((r: HTMLTextAreaElement | null) => {
-				if (fnsRef)
-					fnsRef.current = fns
-
-				refs.setReference(r)
-				slash.floating.refs.setReference(r)
-
-				textAreaRef.current = r
-				if (r) {
-					// Seed the DOM value on mount (effects can run before the ref exists).
-					if (initValue && !r.value) {
-						r.value = initValue
-						syncTextFromTextareaRef.current(initValue)
-					} else if (enableSlashCommands && r.value) {
-						setLiveText(r.value)
-					}
-					adjustHeight()
-				}
-				if (typeof ref === 'function') ref(r)
-				else if (ref) ref.current = r
-			}, [fnsRef, fns, adjustHeight, ref, refs, slash.floating.refs, enableSlashCommands, initValue])}
-
-			onFocus={onFocus}
-			onBlur={onBlur}
-			onPaste={onPaste}
-			onDragLeave={onDragLeave}
-
-			disabled={!isEnabled}
-
-			className={`void-chat-textarea w-full resize-none max-h-[500px] overflow-y-auto placeholder:text-void-fg-4/35 placeholder:transition-colors !outline-none !border-0 !shadow-none !ring-0 focus:!outline-none focus:!border-0 focus:!shadow-none focus:!ring-0 focus-visible:!outline-none focus-visible:!border-0 focus-visible:!shadow-none focus-visible:!ring-0 ${slashMirrorActive ? `${VOID_CHAT_TEXTAREA_SLASH_MIRROR} relative z-[1]` : 'text-void-fg-1'} ${className}`}
-			style={{
-				background: enableSlashCommands ? 'transparent' : asCssVariable(inputBackground),
-				...(slashMirrorActive
-					? { color: 'transparent', WebkitTextFillColor: 'transparent' as any }
-					: { color: asCssVariable(inputForeground) }),
-				caretColor: asCssVariable(inputForeground),
-				outline: 'none',
-				border: 'none',
-				boxShadow: 'none',
-			}}
-
-			onInput={useCallback((event: React.FormEvent<HTMLTextAreaElement>) => {
-				const nativeEvent = event.nativeEvent as InputEvent;
-				const latestChange = nativeEvent.data;
-
-				if (latestChange === '@' && !slash.isOpen) {
-					slash.close()
-					onOpenOptionMenu()
-					return;
-				}
-
-				const target = event.currentTarget;
-				const caret = target.selectionStart;
-
-				// "/" command trigger — only at a token boundary (start or after whitespace),
-				// and never while the "@" menu is open. Handles direct typing AND IME-committed /
-				// pasted "/" (data is null or multi-char then) by checking the char before caret.
-				if (enableSlashCommands && !isMenuOpen) {
-					if (slash.isOpen) {
-						slash.syncFromTextarea()
-					} else if (!nativeEvent.isComposing && typeof caret === 'number' && caret > 0
-						&& target.value[caret - 1] === '/' && slash.canTriggerAtCaret(target.value, caret)) {
-						setIsMenuOpen(false)
-						slash.open(caret - 1)
-						return;
-					}
-				}
-
-				// Also handle IME-committed and pasted '@' (data is null or multi-char in those cases):
-				// detect '@' immediately before the caret, but not mid-composition.
-				if (nativeEvent.isComposing) return;
-				if (!slash.isOpen && typeof caret === 'number' && caret > 0 && target.value[caret - 1] === '@') {
-					slash.close()
-					onOpenOptionMenu()
-				}
-
-			}, [onOpenOptionMenu, accessor, enableSlashCommands, isMenuOpen, slash])}
-
-			onChange={useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
-				const r = textAreaRef.current
-				if (!r) return
-				handleTextChanged(r.value)
-				adjustHeight()
-				if (slash.isOpen) slash.syncFromTextarea()
-			}, [handleTextChanged, adjustHeight, slash])}
-
-			onKeyDown={useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-
-				// Slash menu gets first crack at navigation keys; non-nav keys fall through so
-				// the user keeps typing the /query into the textarea normally.
-				if (slash.isOpen) {
-					if (slash.onMenuKeyDown(e)) return;
-				}
-
-				if (isMenuOpen) {
-					onMenuKeyDown(e)
-					return;
-				}
-
-				// Ignore Backspace mid-IME-composition: the committed `value` is stale during composition,
-				// so acting on it here would pop staging selections while the user is only editing the
-				// in-progress composition buffer. Let the IME consume the key.
-				if (e.key === 'Backspace' && !e.nativeEvent.isComposing) { // TODO allow user to undo this.
-					if (!e.currentTarget.value || (e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0)) { // if there is no text or cursor is at position 0, remove a selection
-						if (e.metaKey || e.ctrlKey) { // Ctrl+Backspace = remove all
-							popStagingSelection(Number.MAX_SAFE_INTEGER)
-						} else { // Backspace = pop 1 selection
-							popStagingSelection(1)
-						}
-						return;
-					}
-				}
-				if (e.key === 'Enter') {
-					// Shift + Enter when multiline = newline
-					const shouldAddNewline = e.shiftKey && multiline
-					if (!shouldAddNewline) e.preventDefault(); // prevent newline from being created
-				}
-				onKeyDown?.(e)
-			}, [onKeyDown, onMenuKeyDown, multiline, slash])}
-
-			onDragEnter={useCallback((e: React.DragEvent<HTMLTextAreaElement>) => {
-				e.preventDefault();
-				e.stopPropagation();
-				onDragEnter?.(e);
-			}, [onDragEnter])}
-
-			onDragOver={useCallback((e: React.DragEvent<HTMLTextAreaElement>) => {
-				e.preventDefault();
-				e.stopPropagation();
-				onDragOver?.(e);
-			}, [onDragOver])}
-
-			onDrop={useCallback((e: React.DragEvent<HTMLTextAreaElement>) => {
-				e.preventDefault();
-				e.stopPropagation();
-
-				const dataTransfer = e.dataTransfer;
-				if (!dataTransfer) return;
-
-				// Extract file/folder URIs from the drag event
-				const uriListData = dataTransfer.getData('text/uri-list');
-				const resourcesData = dataTransfer.getData('application/vnd.code.tree.explorerviewlet');
-
-				let uris: string[] = [];
-
-				// Try to parse URIs from different data formats
-				if (uriListData) {
-					uris = uriListData.split('\n').filter(uri => uri.trim().length > 0);
-				} else if (resourcesData) {
-					try {
-						const parsedData = JSON.parse(resourcesData);
-						if (Array.isArray(parsedData)) {
-							uris = parsedData.map((item: any) => item.uri || item).filter(Boolean);
-						}
-					} catch (error) {
-						console.error('Failed to parse dropped resources:', error);
-					}
-				}
-
-				// Process each dropped URI
-				for (const uriString of uris) {
-					try {
-						// Parse the URI string to create a proper URI object
-						const uri = URI.parse(uriString);
-
-						// Determine if it's a file or folder by checking if it has an extension
-						// This is a simple heuristic; VSCode's file service would be more accurate
-						const pathSegments = uri.path.split('/');
-						const lastSegment = pathSegments[pathSegments.length - 1] || '';
-						const isFolder = !lastSegment.includes('.');
-
-						let newSelection: StagingSelectionItem;
-						if (isFolder) {
-							newSelection = {
-								type: 'Folder',
-								uri: uri,
-								language: undefined,
-								state: undefined,
-							};
-						} else {
-							newSelection = {
-								type: 'File',
-								uri: uri,
-								language: languageService.guessLanguageIdByFilepathOrFirstLine(uri) || '',
-								state: { wasAddedAsCurrentFile: false },
-							};
-						}
-
-						addStagingSelection(newSelection);
-					} catch (error) {
-						console.error('Failed to process dropped item:', error);
-					}
-				}
-
-				onDrop?.(e);
-			}, [addStagingSelection, languageService, onDrop])}
-
-			rows={1}
-			defaultValue={initValue ?? undefined}
-			placeholder={textareaPlaceholder}
-		/>
-		</div>
-		{/* <div>{`idx ${optionIdx}`}</div> */}
-		{slash.isOpen && <SlashMenuPopup slash={slash} />}
-		{isMenuOpen && (
-			<div
-				ref={refs.setFloating}
-				className="z-[100] border-void-border-2 bg-void-bg-1 border rounded-lg shadow-xl shadow-black/20 flex flex-col overflow-hidden"
+		{/* `contents` keeps the wrapper out of the layout when there is no overlay to position. */}
+		<div className={enableSlashCommands ? 'relative w-full' : 'contents'}>
+			{isMirrored && <HighlightOverlay textareaRef={textAreaRef} text={mirrorText} mirrorClassName='text-void-fg-1' />}
+			<textarea
+				ref={setTextArea}
+				data-orbit-thread-composer={isThreadComposer ? 'true' : undefined}
+				data-orbit-thread-id={threadId}
+				className={`@@void-chat-textarea w-full resize-none overflow-y-auto placeholder:text-void-fg-3 ${enableSlashCommands ? '@@orbit-composer-textarea' : ''} ${isMirrored ? `${VOID_CHAT_TEXTAREA_SLASH_MIRROR} relative z-[1]` : 'text-void-fg-1'} ${className ?? ''}`}
 				style={{
-					position: strategy,
-					top: y ?? 0,
-					left: x ?? 0,
-					width: refs.reference.current instanceof HTMLElement ? refs.reference.current.offsetWidth : 0
+					background: enableSlashCommands ? 'transparent' : asCssVariable(inputBackground),
+					...(isMirrored ? { color: 'transparent', WebkitTextFillColor: 'transparent' } : { color: asCssVariable(inputForeground) }),
+					caretColor: asCssVariable(inputForeground),
 				}}
-				onWheel={(e) => e.stopPropagation()}
-			>
-				{/* Breadcrumbs Header */}
-				{isBreadcrumbsShowing && <div className="px-2 py-1 text-void-fg-1 bg-void-bg-1 border-b border-void-border-3 sticky top-0 z-10 select-none pointer-events-none">
-					{optionText ?
-						<div className="flex items-center">
-							{/* {optionPath.map((path, index) => (
-								<React.Fragment key={index}>
-									<span>{path}</span>
-									<ChevronRight size={12} className="mx-1" />
-								</React.Fragment>
-							))} */}
-							<span>{optionText}</span>
-						</div>
-						: <div className='opacity-50'>Enter text to filter...</div>
-					}
-				</div>}
-
-
-				{/* Options list */}
-				<div className='max-h-[400px] w-full overflow-y-auto overflow-x-hidden'>
-					<div className="w-full flex flex-col gap-0">
-						{options.length === 0 ?
-							<div className="text-void-fg-3 px-3 py-0.5">No results found</div>
-							: options.map((o, oIdx) => {
-
-								return (
-									// Option
-									<div
-										ref={oIdx === optionIdx ? selectedOptionRef : null}
-										key={o.fullName}
-										className={`
-											flex items-center gap-2
-											px-3 py-1.5 cursor-pointer
-											min-w-0
-											${oIdx === optionIdx ? 'bg-[var(--void-dropdown-active-bg)] text-void-fg-1' : 'bg-transparent text-void-fg-1 hover:bg-[var(--void-dropdown-hover-bg)]'}
-										`}
-										onClick={() => { onSelectOption(); }}
-										onMouseMove={() => { setOptionIdx(oIdx) }}
-									>
-										<div className="flex-shrink-0">
-											{<o.iconInMenu size={12} />}
-										</div>
-
-										<span className="truncate flex-shrink" title={o.abbreviatedName}>{o.abbreviatedName}</span>
-
-										{o.fullName && o.fullName !== o.abbreviatedName && <span className="opacity-60 text-sm truncate flex-shrink" title={o.fullName}>{o.fullName}</span>}
-
-										{o.nextOptions || o.generateNextOptions ? (
-											<div className="flex-shrink-0">
-												<ChevronRight size={12} />
-											</div>
-										) : null}
-
-									</div>
-								)
-							})
-						}
-					</div>
-				</div>
-			</div>
-		)}
+				rows={1}
+				defaultValue={initValue ?? undefined}
+				placeholder={placeholder}
+				aria-label={props.ariaLabel ?? placeholder}
+				aria-expanded={enableAtToMention || enableSlashCommands ? isMenuOpen : undefined}
+				disabled={!isEnabled}
+				onFocus={props.onFocus}
+				onBlur={props.onBlur}
+				onPaste={props.onPaste}
+				onInput={onInput}
+				onChange={e => { textChanged(e.currentTarget.value) }}
+				onSelect={() => { if (mention.isOpen) mention.sync(); else if (slash.isOpen) slash.syncFromTextarea() }}
+				onKeyDown={onKeyDown}
+				onDragEnter={onDrag(props.onDragEnter)}
+				onDragOver={onDrag(props.onDragOver)}
+				onDragLeave={props.onDragLeave}
+				onDrop={onDrop}
+			/>
+		</div>
+		{slash.isOpen && <SlashMenuPopup slash={slash} />}
+		{mention.isOpen && <MentionMenuPopup menu={mention} />}
 	</>
-
 })
 
 
@@ -1107,231 +329,6 @@ export const VoidSimpleInputBox = ({ value, onChangeValue, placeholder, classNam
 };
 
 
-export const VoidInputBox = ({ onChangeText, onCreateInstance, inputBoxRef, placeholder, isPasswordField, multiline }: {
-	onChangeText: (value: string) => void;
-	styles?: Partial<IInputBoxStyles>,
-	onCreateInstance?: (instance: InputBox) => void | IDisposable[];
-	inputBoxRef?: { current: InputBox | null };
-	placeholder: string;
-	isPasswordField?: boolean;
-	multiline: boolean;
-}) => {
-
-	const accessor = useAccessor()
-
-	const contextViewProvider = accessor.get('IContextViewService')
-	return <WidgetComponent
-		className='
-			bg-void-bg-1
-			@@void-force-child-placeholder-void-fg-1
-		'
-		ctor={InputBox}
-		propsFn={useCallback((container) => [
-			container,
-			contextViewProvider,
-			{
-				inputBoxStyles: {
-					...defaultInputBoxStyles,
-					inputForeground: "var(--vscode-foreground)",
-					// inputBackground: 'transparent',
-					// inputBorder: 'none',
-				},
-				placeholder,
-				tooltip: '',
-				type: isPasswordField ? 'password' : undefined,
-				flexibleHeight: multiline,
-				flexibleMaxHeight: 500,
-				flexibleWidth: false,
-			}
-		] as const, [contextViewProvider, placeholder, multiline])}
-		dispose={useCallback((instance: InputBox) => {
-			instance.dispose()
-			instance.element.remove()
-		}, [])}
-		onCreateInstance={useCallback((instance: InputBox) => {
-			const disposables: IDisposable[] = []
-			disposables.push(
-				instance.onDidChange((newText) => onChangeText(newText))
-			)
-			if (onCreateInstance) {
-				const ds = onCreateInstance(instance) ?? []
-				disposables.push(...ds)
-			}
-			if (inputBoxRef)
-				inputBoxRef.current = instance;
-
-			return disposables
-		}, [onChangeText, onCreateInstance, inputBoxRef])}
-	/>
-};
-
-
-
-
-
-export const VoidSlider = ({
-	value,
-	onChange,
-	size = 'md',
-	disabled = false,
-	min = 0,
-	max = 7,
-	step = 1,
-	className = '',
-	width = 200,
-}: {
-	value: number;
-	onChange: (value: number) => void;
-	disabled?: boolean;
-	size?: 'xxs' | 'xs' | 'sm' | 'sm+' | 'md';
-	min?: number;
-	max?: number;
-	step?: number;
-	className?: string;
-	width?: number;
-}) => {
-	// Calculate percentage for position
-	const percentage = ((value - min) / (max - min)) * 100;
-
-	// Handle track click
-	const handleTrackClick = (e: React.MouseEvent<HTMLDivElement>) => {
-		if (disabled) return;
-
-		const rect = e.currentTarget.getBoundingClientRect();
-		const clickPosition = e.clientX - rect.left;
-		const trackWidth = rect.width;
-
-		// Calculate new value
-		const newPercentage = Math.max(0, Math.min(1, clickPosition / trackWidth));
-		const rawValue = min + newPercentage * (max - min);
-
-		// Special handling to ensure max value is always reachable
-		if (rawValue >= max - step / 2) {
-			onChange(max);
-			return;
-		}
-
-		// Normal step calculation
-		const steppedValue = Math.round((rawValue - min) / step) * step + min;
-		const clampedValue = Math.max(min, Math.min(max, steppedValue));
-
-		onChange(clampedValue);
-	};
-
-	// Helper function to handle thumb dragging that respects steps and max
-	const handleThumbDrag = (moveEvent: MouseEvent, track: Element) => {
-		if (!track) return;
-
-		const rect = (track as HTMLElement).getBoundingClientRect();
-		const movePosition = moveEvent.clientX - rect.left;
-		const trackWidth = rect.width;
-
-		// Calculate new value
-		const newPercentage = Math.max(0, Math.min(1, movePosition / trackWidth));
-		const rawValue = min + newPercentage * (max - min);
-
-		// Special handling to ensure max value is always reachable
-		if (rawValue >= max - step / 2) {
-			onChange(max);
-			return;
-		}
-
-		// Normal step calculation
-		const steppedValue = Math.round((rawValue - min) / step) * step + min;
-		const clampedValue = Math.max(min, Math.min(max, steppedValue));
-
-		onChange(clampedValue);
-	};
-
-	return (
-		<div className={`inline-flex items-center flex-shrink-0 ${className}`}>
-			{/* Outer container with padding to account for thumb overhang */}
-			<div className={`relative flex-shrink-0 ${disabled ? 'opacity-25' : ''}`}
-				style={{
-					width,
-					// Add horizontal padding equal to half the thumb width
-					// paddingLeft: thumbSizePx / 2,
-					// paddingRight: thumbSizePx / 2
-				}}>
-				{/* Track container with adjusted width */}
-				<div className="relative w-full">
-					{/* Invisible wider clickable area that sits above the track */}
-					<div
-						className="absolute w-full cursor-pointer"
-						style={{
-							height: '16px',
-							top: '50%',
-							transform: 'translateY(-50%)',
-							zIndex: 1
-						}}
-						onClick={handleTrackClick}
-					/>
-
-					{/* Track */}
-					<div
-						className={`relative ${size === 'xxs' ? 'h-0.5' :
-							size === 'xs' ? 'h-1' :
-								size === 'sm' ? 'h-1.5' :
-									size === 'sm+' ? 'h-2' : 'h-2.5'
-							} bg-void-bg-2 rounded-full cursor-pointer`}
-						onClick={handleTrackClick}
-					>
-						{/* Filled part of track */}
-						<div
-							className={`absolute left-0 ${size === 'xxs' ? 'h-0.5' :
-								size === 'xs' ? 'h-1' :
-									size === 'sm' ? 'h-1.5' :
-										size === 'sm+' ? 'h-2' : 'h-2.5'
-								} bg-void-fg-1 rounded-full`}
-							style={{ width: `${percentage}%` }}
-						/>
-					</div>
-
-					{/* Thumb */}
-					<div
-						className={`absolute top-1/2 transform -translate-x-1/2 -translate-y-1/2
-							${size === 'xxs' ? 'h-2 w-2' :
-								size === 'xs' ? 'h-2.5 w-2.5' :
-									size === 'sm' ? 'h-3 w-3' :
-										size === 'sm+' ? 'h-3.5 w-3.5' : 'h-4 w-4'
-							}
-							bg-void-fg-1 rounded-full shadow-md ${disabled ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'}
-							border border-void-fg-1`}
-						style={{ left: `${percentage}%`, zIndex: 2 }}  // Ensure thumb is above the invisible clickable area
-						onMouseDown={(e) => {
-							if (disabled) return;
-
-							const track = e.currentTarget.previousElementSibling;
-								// Bind drag listeners to the document the slider is painted in (pop-out-safe).
-								const dragDoc = getConnectedDocument(e.currentTarget);
-
-							const handleMouseMove = (moveEvent: MouseEvent) => {
-								handleThumbDrag(moveEvent, track as Element);
-							};
-
-							const handleMouseUp = () => {
-								dragDoc.removeEventListener('mousemove', handleMouseMove);
-								dragDoc.removeEventListener('mouseup', handleMouseUp);
-								dragDoc.body.style.cursor = '';
-								dragDoc.body.style.userSelect = '';
-							};
-
-							dragDoc.body.style.userSelect = 'none';
-							dragDoc.body.style.cursor = 'grabbing';
-							dragDoc.addEventListener('mousemove', handleMouseMove);
-							dragDoc.addEventListener('mouseup', handleMouseUp);
-
-							e.preventDefault();
-						}}
-					/>
-				</div>
-			</div>
-		</div>
-	);
-};
-
-
-
 export const VoidSwitch = ({
 	value,
 	onChange,
@@ -1343,78 +340,24 @@ export const VoidSwitch = ({
 	onChange: (value: boolean) => void;
 	disabled?: boolean;
 	size?: 'xxs' | 'xs' | 'sm' | 'sm+' | 'md';
+	'aria-label'?: string;
+	'aria-labelledby'?: string;
 }) => {
-	return (
-		<label className="inline-flex items-center" {...props}>
-			<div
-				onClick={() => !disabled && onChange(!value)}
-				className={`
-			cursor-pointer
-			relative inline-flex items-center rounded-full transition-colors duration-200 ease-in-out
-			${value ? 'bg-emerald-500' : 'bg-zinc-500 dark:bg-zinc-600'}
-			${disabled ? 'opacity-25' : ''}
-			${size === 'xxs' ? 'h-3 w-5' : ''}
-			${size === 'xs' ? 'h-4 w-7' : ''}
-			${size === 'sm' ? 'h-5 w-9' : ''}
-			${size === 'sm+' ? 'h-5 w-10' : ''}
-			${size === 'md' ? 'h-6 w-11' : ''}
-		  `}
-			>
-				<span
-					className={`
-			  inline-block transform rounded-full bg-white shadow transition-transform duration-200 ease-in-out
-			  ${size === 'xxs' ? 'h-2 w-2' : ''}
-			  ${size === 'xs' ? 'h-2.5 w-2.5' : ''}
-			  ${size === 'sm' ? 'h-3 w-3' : ''}
-			  ${size === 'sm+' ? 'h-3.5 w-3.5' : ''}
-			  ${size === 'md' ? 'h-4 w-4' : ''}
-			  ${size === 'xxs' ? (value ? 'translate-x-2.5' : 'translate-x-0.5') : ''}
-			  ${size === 'xs' ? (value ? 'translate-x-3.5' : 'translate-x-0.5') : ''}
-			  ${size === 'sm' ? (value ? 'translate-x-5' : 'translate-x-1') : ''}
-			  ${size === 'sm+' ? (value ? 'translate-x-6' : 'translate-x-1') : ''}
-			  ${size === 'md' ? (value ? 'translate-x-6' : 'translate-x-1') : ''}
-			`}
-				/>
-			</div>
-		</label>
-	);
+	const [trackHeight, trackWidth] = { xxs: [12, 20], xs: [16, 28], sm: [20, 36], 'sm+': [20, 40], md: [24, 44] }[size]
+	const thumb = trackHeight - 4
+	return <button
+		type='button'
+		role='switch'
+		aria-checked={value}
+		disabled={disabled}
+		{...props}
+		className={`@@orbit-switch ${value ? '@@orbit-switch--on' : ''}`}
+		style={{ width: trackWidth, height: trackHeight }}
+		onClick={() => onChange(!value)}
+	>
+		<span style={{ width: thumb, height: thumb, transform: value ? `translateX(${trackWidth - thumb - 4}px)` : undefined }} />
+	</button>
 };
-
-
-
-
-
-export const VoidCheckBox = ({ label, value, onClick, className }: { label: string, value: boolean, onClick: (checked: boolean) => void, className?: string }) => {
-	const divRef = useRef<HTMLDivElement | null>(null)
-	const instanceRef = useRef<Checkbox | null>(null)
-
-	useEffect(() => {
-		if (!instanceRef.current) return
-		instanceRef.current.checked = value
-	}, [value])
-
-
-	return <WidgetComponent
-		className={className ?? ''}
-		ctor={Checkbox}
-		propsFn={useCallback((container: HTMLDivElement) => {
-			divRef.current = container
-			return [label, value, defaultCheckboxStyles] as const
-		}, [label, value])}
-		onCreateInstance={useCallback((instance: Checkbox) => {
-			instanceRef.current = instance;
-			divRef.current?.append(instance.domNode)
-			const d = instance.onChange(() => onClick(instance.checked))
-			return [d]
-		}, [onClick])}
-		dispose={useCallback((instance: Checkbox) => {
-			instance.dispose()
-			instance.domNode.remove()
-		}, [])}
-	/>
-
-}
-
 
 
 export const VoidCustomDropdownBox = <T extends NonNullable<any>>({
@@ -1428,8 +371,7 @@ export const VoidCustomDropdownBox = <T extends NonNullable<any>>({
 	className,
 	arrowTouchesText = true,
 	matchInputWidth = false,
-	gapPx = 0,
-	offsetPx = -6,
+	gapPx = 4,
 	renderOption,
 	opacity = 70,
 	getOptionIcon,
@@ -1439,11 +381,14 @@ export const VoidCustomDropdownBox = <T extends NonNullable<any>>({
 	searchPlaceholder = 'Search…',
 	searchEmptyLabel = 'No matches',
 	isOptionDisabled,
+	ariaLabel,
+	hint,
 }: {
 	options: T[];
 	selectedOption: T | undefined;
 	onChangeOption: (newValue: T) => void;
 	getOptionDropdownName: (option: T) => string;
+	/** One line under the name. */
 	getOptionDropdownDetail?: (option: T) => string;
 	getOptionDisplayName: (option: T) => string;
 	getOptionsEqual: (a: T, b: T) => boolean;
@@ -1451,6 +396,7 @@ export const VoidCustomDropdownBox = <T extends NonNullable<any>>({
 	arrowTouchesText?: boolean;
 	matchInputWidth?: boolean;
 	gapPx?: number;
+	/** @deprecated Menus line up with their button. */
 	offsetPx?: number;
 	renderOption?: (option: T, isSelected: boolean) => React.ReactNode;
 	opacity?: number;
@@ -1462,93 +408,32 @@ export const VoidCustomDropdownBox = <T extends NonNullable<any>>({
 	/** Shown when the search filter matches nothing. Defaults to a generic label — set it per dropdown. */
 	searchEmptyLabel?: string;
 	isOptionDisabled?: (option: T) => boolean;
+	ariaLabel?: string;
+	/** Shown at the bottom of the menu, e.g. a keyboard shortcut. */
+	hint?: React.ReactNode;
 }) => {
 	const [isOpen, setIsOpen] = useState(false);
-	const [hoveredOption, setHoveredOption] = useState<T | null>(null);
-	const [hoverItemRef, setHoverItemRef] = useState<HTMLDivElement | null>(null);
 	const [searchQuery, setSearchQuery] = useState('');
-	const measureRef = useRef<HTMLDivElement>(null);
+	const [activeIdx, setActiveIdx] = useState(0);
+	const buttonRef = useRef<HTMLButtonElement | null>(null);
+	const listRef = useRef<HTMLDivElement | null>(null);
+	const listId = useId();
 
-	// Reset the search box each time the dropdown closes so it starts fresh next open.
-	useEffect(() => {
-		if (!isOpen) setSearchQuery('');
-	}, [isOpen]);
+	const close = useCallback((refocus = false) => {
+		setIsOpen(false);
+		if (refocus) focusInConnectedWindow(buttonRef.current);
+	}, []);
+	const placement = useAnchoredMenu({ isOpen, anchor: buttonRef, onClose: close, maxHeight: 360, gap: gapPx, width: matchInputWidth ? w => w : undefined });
 
-	const visibleOptions = useMemo(() => {
-		if (!searchable || !searchQuery.trim()) return options;
-		const query = searchQuery.trim();
-		return options
-			.filter((option) => isSubsequence(getOptionDropdownName(option), query))
-			.sort((a, b) => scoreSubsequence(getOptionDropdownName(b), query) - scoreSubsequence(getOptionDropdownName(a), query));
-	}, [options, searchable, searchQuery, getOptionDropdownName]);
-
-	// Replace manual positioning with floating-ui
-	const {
-		x,
-		y,
-		strategy,
-		refs,
-		middlewareData,
-		update
-	} = useFloating({
-		open: isOpen,
-		onOpenChange: setIsOpen,
-		placement: 'bottom-start',
-
-		middleware: [
-			offset({ mainAxis: gapPx, crossAxis: offsetPx }),
-			flip({
-				boundary: getConnectedDocument(measureRef.current).body,
-				padding: 8
-			}),
-			shift({
-				boundary: getConnectedDocument(measureRef.current).body,
-				padding: 8,
-			}),
-			size({
-				apply({ availableHeight, elements, rects }) {
-					const maxHeight = Math.min(availableHeight)
-
-					Object.assign(elements.floating.style, {
-						maxHeight: `${maxHeight}px`,
-						overflowY: 'auto',
-						// Ensure the width isn't constrained by the parent
-						width: `${Math.max(
-							rects.reference.width,
-							measureRef.current?.offsetWidth ?? 0
-						)}px`
-					});
-				},
-				padding: 8,
-				// Use viewport as boundary instead of any parent element
-				boundary: getConnectedDocument(measureRef.current).body,
-			}),
-		],
-		whileElementsMounted: autoUpdate,
-		strategy: 'fixed',
-	});
-
-	// Hover panel positioning
-	const hoverPanelFloating = useFloating({
-		open: hoveredOption !== null && isOpen,
-		placement: 'right-start',
-		middleware: [
-			offset({ mainAxis: 8 }),
-			flip({
-				boundary: getConnectedDocument(measureRef.current).body,
-				padding: 8
-			}),
-			shift({
-				boundary: getConnectedDocument(measureRef.current).body,
-				padding: 8,
-			}),
-		],
-		whileElementsMounted: autoUpdate,
-		strategy: 'fixed',
-		elements: {
-			reference: hoverItemRef,
-		}
-	});
+	const query = searchable ? searchQuery.trim() : '';
+	const visibleOptions = useMemo(() => !query ? options : options
+		.map(option => ({ option, score: scoreMention(query, getOptionDropdownName(option)) }))
+		.filter(({ score }) => score > 0)
+		.sort((a, b) => b.score - a.score)
+		.map(({ option }) => option),
+		[options, query, getOptionDropdownName]);
+	const active = Math.min(activeIdx, Math.max(0, visibleOptions.length - 1));
+	const activeRef = useScrollIntoView([active, visibleOptions, isOpen]);
 
 	// if the selected option is null, set the selection to the 0th option
 	useEffect(() => {
@@ -1557,266 +442,142 @@ export const VoidCustomDropdownBox = <T extends NonNullable<any>>({
 		onChangeOption(options[0])
 	}, [selectedOption, onChangeOption, options])
 
-	// Handle clicks outside
+	const open = () => {
+		setSearchQuery('');
+		setActiveIdx(Math.max(0, options.findIndex(option => selectedOption !== undefined && getOptionsEqual(option, selectedOption))));
+		setIsOpen(true);
+	};
+
+	// The menu takes focus so arrow keys work. With a search box, that box takes it.
 	useEffect(() => {
-		if (!isOpen) return;
-
-		const handleClickOutside = (event: MouseEvent) => {
-			const target = event.target as Node;
-			const floating = refs.floating.current;
-			const reference = refs.reference.current;
-
-			// Check if reference is an HTML element before using contains
-			const isReferenceHTMLElement = reference && 'contains' in reference;
-
-			if (
-				floating &&
-				(!isReferenceHTMLElement || !reference.contains(target)) &&
-				!floating.contains(target)
-			) {
-				setIsOpen(false);
-			}
-		};
-
-		const menuDoc = getConnectedDocument(measureRef.current);
-		menuDoc.addEventListener('mousedown', handleClickOutside);
-		return () => menuDoc.removeEventListener('mousedown', handleClickOutside);
-	}, [isOpen, refs.floating, refs.reference]);
+		if (isOpen && !searchable) focusInConnectedWindow(listRef.current);
+	}, [isOpen, searchable]);
 
 	if (selectedOption === undefined)
 		return null
 
+	const choose = (option: T | undefined) => {
+		if (option === undefined || isOptionDisabled?.(option)) return;
+		onChangeOption(option);
+		close(true);
+	};
+
+	const move = (from: number, step: number) => {
+		const n = visibleOptions.length;
+		for (let k = 1, i = from; k <= n; k++) {
+			i = (i + step + n) % n;
+			if (!isOptionDisabled?.(visibleOptions[i])) { setActiveIdx(i); return; }
+		}
+	};
+
+	const onMenuKeyDown = (e: React.KeyboardEvent) => {
+		if (e.nativeEvent.isComposing) return;
+		switch (e.key) {
+			case 'ArrowDown': move(active, 1); break;
+			case 'ArrowUp': move(active, -1); break;
+			case 'Home': if (searchable) return; move(-1, 1); break;
+			case 'End': if (searchable) return; move(0, -1); break;
+			case 'Enter': choose(visibleOptions[active]); break;
+			case ' ': if (searchable) return; choose(visibleOptions[active]); break;
+			case 'Escape': close(true); break;
+			case 'Tab': close(true); break;
+			default: {
+				if (searchable || e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) return;
+				const letter = e.key.toLowerCase();
+				const n = visibleOptions.length;
+				for (let k = 1; k <= n; k++) {
+					const i = (active + k) % n;
+					if (getOptionDropdownName(visibleOptions[i]).toLowerCase().startsWith(letter)) { setActiveIdx(i); break; }
+				}
+			}
+		}
+		e.preventDefault();
+		e.stopPropagation();
+	};
+
+	const SelectedIcon = getOptionIcon?.(selectedOption);
 	return (
-		<div className={`inline-block relative ${className}`}>
-			{/* Hidden measurement div */}
-			<div
-				ref={measureRef}
-				className="opacity-0 pointer-events-none absolute -left-[999999px] -top-[999999px] flex flex-col"
-				aria-hidden="true"
-			>
-				{options.map((option) => {
-					const optionName = getOptionDropdownName(option);
-					const optionDetail = getOptionDropdownDetail?.(option) || '';
-
-					return (
-						<div key={optionName + optionDetail} className="flex items-center whitespace-nowrap">
-							<div className="w-4" />
-							<span className="flex justify-between w-full">
-								<span>{optionName}</span>
-								<span>{optionDetail}</span>
-								<span>______</span>
-							</span>
-						</div>
-					)
-				})}
-			</div>
-
-			{/* Select Button */}
+		<div className={`inline-block relative ${className ?? ''}`}>
 			<button
 				type='button'
-				ref={refs.setReference}
-				className="flex flex-row items-center h-4 bg-transparent whitespace-nowrap hover:brightness-90 w-full text-void-fg-1"
+				ref={buttonRef}
+				className='flex flex-row items-center h-4 bg-transparent whitespace-nowrap w-full min-w-0 text-void-fg-1'
 				style={{ opacity: opacity / 100 }}
-				onClick={() => setIsOpen(!isOpen)}
+				onClick={() => isOpen ? close() : open()}
+				onKeyDown={e => { if (!isOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); open(); } }}
+				aria-haspopup='listbox'
+				aria-expanded={isOpen}
+				aria-label={ariaLabel ? `${ariaLabel}: ${getOptionDisplayName(selectedOption)}` : undefined}
 			>
-				{getOptionIcon && (() => {
-					const Icon = getOptionIcon(selectedOption);
-					return <Icon size={13} className="flex-shrink-0 mr-1" />;
-				})()}
-				<span className={`truncate ${arrowTouchesText ? 'mr-1' : ''}`}>
-					{getOptionDisplayName(selectedOption)}
-				</span>
-				<svg
-					className={`size-3 flex-shrink-0 ${arrowTouchesText ? '' : 'ml-auto'}`}
-					viewBox="0 0 12 12"
-					fill="none"
-				>
-					<path
-						d="M2.5 4.5L6 8L9.5 4.5"
-						stroke="currentColor"
-						strokeWidth="1.5"
-						strokeLinecap="round"
-						strokeLinejoin="round"
-					/>
-				</svg>
+				{SelectedIcon && <SelectedIcon size={14} className='flex-shrink-0 mr-1' aria-hidden />}
+				<span className={`truncate ${arrowTouchesText ? 'mr-1' : ''}`}>{getOptionDisplayName(selectedOption)}</span>
+				<ChevronDown size={12} className={`flex-shrink-0 ${arrowTouchesText ? '' : 'ml-auto'}`} aria-hidden />
 			</button>
 
-			{/* Dropdown Menu */}
-			{isOpen && (
+			{isOpen && <div
+				ref={placement.menuRef}
+				style={placement.style}
+				className='@@orbit-menu'
+				onWheel={(e) => e.stopPropagation()}
+				onKeyDown={onMenuKeyDown}
+			>
+				{searchable && <input
+					type='text'
+					autoFocus
+					value={searchQuery}
+					onChange={(e) => { setSearchQuery(e.target.value); setActiveIdx(0); }}
+					placeholder={searchPlaceholder}
+					aria-label={searchPlaceholder}
+					aria-controls={listId}
+					aria-activedescendant={visibleOptions.length ? `${listId}-${active}` : undefined}
+					className='@@orbit-menu-search'
+				/>}
 				<div
-					ref={refs.setFloating}
-					className="@@void-dropdown-surface z-[100] rounded-lg border shadow-lg overflow-hidden"
-					style={{
-						position: strategy,
-						top: y ?? 0,
-						left: x ?? 0,
-						width: matchInputWidth
-							? (refs.reference.current instanceof HTMLElement ? refs.reference.current.offsetWidth : 'auto')
-							: 'max-content',
-						minWidth: refs.reference.current instanceof HTMLElement ? refs.reference.current.offsetWidth : 'auto',
-						maxWidth: '260px',
-					}}
-					onWheel={(e) => e.stopPropagation()}
+					ref={listRef}
+					id={listId}
+					role='listbox'
+					tabIndex={-1}
+					aria-label={ariaLabel}
+					aria-activedescendant={visibleOptions.length ? `${listId}-${active}` : undefined}
+					className='@@orbit-menu-list'
 				>
-					{searchable && (
-						<input
-							type="text"
-							autoFocus
-							value={searchQuery}
-							onChange={(e) => setSearchQuery(e.target.value)}
-							placeholder={searchPlaceholder}
-							className="@@void-dropdown-search-input w-full px-2.5 py-1 bg-transparent outline-none text-[12px] text-void-fg-1 placeholder:text-void-fg-3 border-b border-void-border-2"
-						/>
-					)}
-					<div className="overflow-auto max-h-80 py-1 px-1">
-						{visibleOptions.length === 0 ? (
-							<div className="px-2 py-1 text-[12px] text-void-fg-3">{searchEmptyLabel}</div>
-						) : visibleOptions.map((option) => {
-							const thisOptionIsSelected = getOptionsEqual(option, selectedOption);
-							const optionName = getOptionDropdownName(option);
-							const Icon = getOptionIcon?.(option);
-							const disabled = !!isOptionDisabled?.(option);
-
-							return (
-								<div
-									key={optionName}
-									ref={(el) => {
-										if (hoveredOption && getOptionsEqual(option, hoveredOption)) {
-											setHoverItemRef(el);
-										}
-									}}
-									className={`
-						flex items-center px-2 py-1 rounded-md
-						transition-colors text-xs
-						${disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}
-						${thisOptionIsSelected && highlightSelectedBg && !disabled
-											? "bg-[var(--void-dropdown-active-bg)]"
-											: disabled ? "" : "hover:bg-[var(--void-dropdown-hover-bg)]"
-										}
-						`}
-									onClick={() => {
-										if (disabled) { return; }
-										onChangeOption(option);
-										setIsOpen(false);
-									}}
-									onMouseEnter={() => { if (!disabled) { setHoveredOption(option); } }}
-									onMouseLeave={() => setHoveredOption(null)}
-									aria-disabled={disabled || undefined}
-								>
-									{/* Custom option rendering or default */}
-									{renderOption ? (
-										renderOption(option, thisOptionIsSelected)
-									) : (
-										<>
-											{Icon && <Icon size={12} className="flex-shrink-0 mr-2 opacity-80" />}
-											<span
-												className={`truncate flex-1 ${thisOptionIsSelected ? "text-void-fg-1" : "text-void-fg-2"
-													}`}
-											>
-												{optionName}
-											</span>
-											{showCheckmarkOnSelected && thisOptionIsSelected && (
-												<Check size={12} className="flex-shrink-0 ml-2 text-void-fg-1" />
-											)}
-										</>
-									)}
-								</div>
-							);
-						})}
-					</div>
+					{visibleOptions.length === 0 && <div className='@@orbit-menu-note'>{searchEmptyLabel}</div>}
+					{visibleOptions.map((option, i) => {
+						const isSelected = getOptionsEqual(option, selectedOption);
+						const name = getOptionDropdownName(option);
+						const detail = getOptionDropdownDetail?.(option);
+						const Icon = getOptionIcon?.(option);
+						const disabled = !!isOptionDisabled?.(option);
+						return <div
+							key={`${name}:${i}`}
+							id={`${listId}-${i}`}
+							ref={i === active ? el => { activeRef.current = el; } : undefined}
+							role='option'
+							aria-selected={isSelected}
+							aria-disabled={disabled || undefined}
+							data-active={i === active || undefined}
+							className={`@@orbit-menu-row ${detail ? '@@orbit-menu-row--tall' : ''} ${isSelected && highlightSelectedBg ? '@@orbit-menu-row--selected' : ''}`}
+							title={name}
+							onMouseMove={() => { if (i !== active && !disabled) setActiveIdx(i); }}
+							onClick={() => choose(option)}
+						>
+							{renderOption ? renderOption(option, isSelected) : <>
+								{Icon && <Icon size={14} className='@@orbit-menu-icon' aria-hidden />}
+								<span className='@@orbit-menu-text'>
+									<span className='@@orbit-menu-label'>{name}</span>
+									{detail && <span className='@@orbit-menu-sub'>{detail}</span>}
+								</span>
+								{showCheckmarkOnSelected && isSelected && <Check size={14} className='@@orbit-menu-icon @@orbit-menu-end' aria-hidden />}
+							</>}
+						</div>;
+					})}
 				</div>
-			)}
-
-			{/* Hover Info Panel */}
-			{hoveredOption && isOpen && getOptionDropdownDetail && (
-				<div
-					ref={hoverPanelFloating.refs.setFloating}
-					className="@@void-dropdown-surface z-[101] rounded border shadow-lg p-3 w-max max-w-[280px]"
-					style={{
-						position: hoverPanelFloating.strategy,
-						top: hoverPanelFloating.y ?? 0,
-						left: hoverPanelFloating.x ?? 0,
-					}}
-				>
-					<div className="space-y-1.5">
-						<div className="font-medium text-void-fg-1 text-sm pb-1.5 border-b border-void-border-2">
-							{getOptionDropdownName(hoveredOption)}
-						</div>
-						<div className="text-xs text-void-fg-3 whitespace-pre-wrap leading-relaxed">
-							{getOptionDropdownDetail(hoveredOption)}
-						</div>
-					</div>
-				</div>
-			)}
+				{hint && <div className='@@orbit-menu-footer'>{hint}</div>}
+			</div>}
 		</div>
 	);
 };
 
-
-
-
-
-export const _VoidSelectBox = <T,>({ onChangeSelection, onCreateInstance, selectBoxRef, options, className }: {
-	onChangeSelection: (value: T) => void;
-	onCreateInstance?: ((instance: SelectBox) => void | IDisposable[]);
-	selectBoxRef?: React.MutableRefObject<SelectBox | null>;
-	options: readonly { text: string, value: T }[];
-	className?: string;
-}) => {
-	const accessor = useAccessor()
-	const contextViewProvider = accessor.get('IContextViewService')
-
-	let containerRef = useRef<HTMLDivElement | null>(null);
-
-	return <WidgetComponent
-		className={`
-			@@select-child-restyle
-			@@[&_select]:!void-text-void-fg-3
-			@@[&_select]:!void-text-xs
-			!text-void-fg-3
-			${className ?? ''}
-		`}
-		ctor={SelectBox}
-		propsFn={useCallback((container) => {
-			containerRef.current = container
-			const defaultIndex = 0;
-			return [
-				options.map(opt => ({ text: opt.text })),
-				defaultIndex,
-				contextViewProvider,
-				defaultSelectBoxStyles,
-			] as const;
-		}, [containerRef, options])}
-
-		dispose={useCallback((instance: SelectBox) => {
-			instance.dispose();
-			containerRef.current?.childNodes.forEach(child => {
-				containerRef.current?.removeChild(child)
-			})
-		}, [containerRef])}
-
-		onCreateInstance={useCallback((instance: SelectBox) => {
-			const disposables: IDisposable[] = []
-
-			if (containerRef.current)
-				instance.render(containerRef.current)
-
-			disposables.push(
-				instance.onDidSelect(e => { onChangeSelection(options[e.index].value); })
-			)
-
-			if (onCreateInstance) {
-				const ds = onCreateInstance(instance) ?? []
-				disposables.push(...ds)
-			}
-			if (selectBoxRef)
-				selectBoxRef.current = instance;
-
-			return disposables;
-		}, [containerRef, onChangeSelection, options, onCreateInstance, selectBoxRef])}
-
-	/>;
-};
 
 // makes it so that code in the sidebar isnt too tabbed out
 const normalizeIndentation = (code: string): string => {
@@ -1998,130 +759,6 @@ export const VoidButtonBgDarken = ({ children, disabled, onClick, className }: {
 	>{children}</button>
 }
 
-// export const VoidScrollableElt = ({ options, children }: { options: ScrollableElementCreationOptions, children: React.ReactNode }) => {
-// 	const instanceRef = useRef<DomScrollableElement | null>(null);
-// 	const [childrenPortal, setChildrenPortal] = useState<React.ReactNode | null>(null)
-
-// 	return <>
-// 		<WidgetComponent
-// 			ctor={DomScrollableElement}
-// 			propsFn={useCallback((container) => {
-// 				return [container, options] as const;
-// 			}, [options])}
-// 			onCreateInstance={useCallback((instance: DomScrollableElement) => {
-// 				instanceRef.current = instance;
-// 				setChildrenPortal(createPortal(children, instance.getDomNode()))
-// 				return []
-// 			}, [setChildrenPortal, children])}
-// 			dispose={useCallback((instance: DomScrollableElement) => {
-// 				console.log('calling dispose!!!!')
-// 				// instance.dispose();
-// 				// instance.getDomNode().remove()
-// 			}, [])}
-// 		>{children}</WidgetComponent>
-
-// 		{childrenPortal}
-
-// 	</>
-// }
-
-// export const VoidSelectBox = <T,>({ onChangeSelection, initVal, selectBoxRef, options }: {
-// 	initVal: T;
-// 	selectBoxRef: React.MutableRefObject<SelectBox | null>;
-// 	options: readonly { text: string, value: T }[];
-// 	onChangeSelection: (value: T) => void;
-// }) => {
-
-
-// 	return <WidgetComponent
-// 		ctor={DropdownMenu}
-// 		propsFn={useCallback((container) => {
-// 			return [
-// 				container, {
-// 					contextMenuProvider,
-// 					actions: options.map(({ text, value }, i) => ({
-// 						id: i + '',
-// 						label: text,
-// 						tooltip: text,
-// 						class: undefined,
-// 						enabled: true,
-// 						run: () => {
-// 							onChangeSelection(value);
-// 						},
-// 					}))
-
-// 				}] as const;
-// 		}, [options, initVal, contextViewProvider])}
-
-// 		dispose={useCallback((instance: DropdownMenu) => {
-// 			instance.dispose();
-// 			// instance.element.remove()
-// 		}, [])}
-
-// 		onCreateInstance={useCallback((instance: DropdownMenu) => {
-// 			return []
-// 		}, [])}
-
-// 	/>;
-// };
-
-
-
-
-// export const VoidCheckBox = ({ onChangeChecked, initVal, label, checkboxRef, }: {
-// 	onChangeChecked: (checked: boolean) => void;
-// 	initVal: boolean;
-// 	checkboxRef: React.MutableRefObject<ObjectSettingCheckboxWidget | null>;
-// 	label: string;
-// }) => {
-// 	const containerRef = useRef<HTMLDivElement>(null);
-
-
-// 	useEffect(() => {
-// 		if (!containerRef.current) return;
-
-// 		// Create and mount the Checkbox using VSCode's implementation
-
-// 		checkboxRef.current = new ObjectSettingCheckboxWidget(
-// 			containerRef.current,
-// 			themeService,
-// 			contextViewService,
-// 			hoverService,
-// 		);
-
-
-// 		checkboxRef.current.setValue([{
-// 			key: { type: 'string', data: label },
-// 			value: { type: 'boolean', data: initVal },
-// 			removable: false,
-// 			resetable: true,
-// 		}])
-
-// 		checkboxRef.current.onDidChangeList((list) => {
-// 			onChangeChecked(!!list);
-// 		})
-
-
-// 		// cleanup
-// 		return () => {
-// 			if (checkboxRef.current) {
-// 				checkboxRef.current.dispose();
-// 				if (containerRef.current) {
-// 					while (containerRef.current.firstChild) {
-// 						containerRef.current.removeChild(containerRef.current.firstChild);
-// 					}
-// 				}
-// 				checkboxRef.current = null;
-// 			}
-// 		};
-// 	}, [checkboxRef, label, initVal, onChangeChecked]);
-
-// 	return <div ref={containerRef} className="w-full" />;
-// };
-
-
-
-
 const SingleDiffEditor = ({ block, lang }: { block: ExtractedSearchReplaceBlock, lang: string | undefined }) => {
 	const accessor = useAccessor();
 	const modelService = accessor.get('IModelService');
@@ -2227,21 +864,6 @@ const SingleDiffEditor = ({ block, lang }: { block: ExtractedSearchReplaceBlock,
 
 
 
-
-/**
- * ToolDiffEditor mounts a native VSCode DiffEditorWidget to show a diff between original and modified code blocks.
- * Props:
- *   - uri: URI of the file (for language detection, etc)
- *   - searchReplaceBlocks: string in search/replace format (from LLM)
- *   - language?: string (optional, fallback to 'plaintext')
- */
-export const StrReplaceDiffEditor = ({ uri, oldString, newString, language }: { uri?: URI, oldString: string, newString: string, language?: string }) => {
-	return (
-		<UnifiedDiffView uri={uri} oldString={oldString} newString={newString} language={language} />
-	);
-};
-
-export const UnifiedDiffEditor = StrReplaceDiffEditor;
 
 export const VoidDiffEditor = ({ uri, searchReplaceBlocks, language }: { uri?: any, searchReplaceBlocks: string, language?: string }) => {
 	const accessor = useAccessor();

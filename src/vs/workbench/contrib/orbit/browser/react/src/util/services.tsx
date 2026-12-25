@@ -78,6 +78,8 @@ import { IWorkingCopyFileService } from '../../../../../../services/workingCopy/
 import { ITextFileService } from '../../../../../../services/textfile/common/textfiles.js'
 import { ITextModelService } from '../../../../../../../editor/common/services/resolverService.js'
 import { OPT_OUT_KEY } from '../../../../common/storageKeys.js'
+import { IMarkerService } from '../../../../../../../platform/markers/common/markers.js'
+import { IWebContentExtractorService } from '../../../../../../../platform/webContentExtractor/common/webContentExtractor.js'
 import { IRunnerService } from '../../../runnerService.js'
 import { IRemoteTaskService } from '../../../remoteTaskService.js'
 import type { RunnerInfo } from '../../../../common/runner/runnerTypes.js'
@@ -473,6 +475,8 @@ const getReactAccessor = (accessor: ServicesAccessor) => {
 		IMarketplaceCatalogService: accessor.get(IMarketplaceCatalogService),
 
 		IStorageService: accessor.get(IStorageService),
+		IMarkerService: accessor.get(IMarkerService),
+		IWebContentExtractorService: accessor.get(IWebContentExtractorService),
 		IRunnerService: accessor.get(IRunnerService),
 		IRemoteTaskService: accessor.get(IRemoteTaskService),
 
@@ -498,13 +502,16 @@ export const lastRegisteredAccessor = () => reactAccessor_
 export const RootAccessorProvider = AccessorContext.Provider
 
 // -- services --
+/** One object for the life of the window: a new one per render would rerun every effect and memo that lists it. */
+const stableAccessor = { get: <S extends keyof ReactAccessor,>(service: S): ReactAccessor[S] => reactAccessor_![service] }
+
 export const useAccessor = () => {
 	const reactAccessor = useContext(AccessorContext) ?? reactAccessor_
 	if (!reactAccessor) {
 		throw new Error(`⚠️ Void useAccessor was called before _registerServices!`)
 	}
 
-	return { get: <S extends keyof ReactAccessor,>(service: S): ReactAccessor[S] => reactAccessor[service] }
+	return stableAccessor
 }
 
 

@@ -3,15 +3,15 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------------*/
 
-import { useCallback, useEffect, useMemo, useRef, useState, MutableRefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, RefObject } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { useFloating, autoUpdate, offset, flip, shift, size } from '@floating-ui/react';
 import { useAccessor, useSettingsState } from '../services.js';
 import { listSkills, onSkillsChanged } from '../../../../../common/skillRegistry.js';
 import type { SkillDefinition } from '../../../../../common/orbitSkillTypes.js';
 import { listSlashCategories } from './registry.js';
 import { isSubsequence, scoreSubsequence } from './fuzzy.js';
-import { getConnectedDocument, focusInConnectedWindow } from '../helpers.js';
+import { useAnchoredMenu } from '../anchoredMenu.js';
+import { replaceTextareaRange } from '../textareaEdit.js';
 import type { SlashCategoryId, SlashMenuItem, SlashProviderContext } from './types.js';
 
 const TOP_PER_CATEGORY = 3;
@@ -25,9 +25,7 @@ export type SlashSection = { title?: string; rows: SlashRenderRow[] };
 export type UseSlashMenuArgs = {
 	accessor: ReturnType<typeof useAccessor>;
 	enabled: boolean;
-	textAreaRef: MutableRefObject<HTMLTextAreaElement | null>;
-	onChangeText?: (newText: string) => void;
-	adjustHeight: () => void;
+	textAreaRef: RefObject<HTMLTextAreaElement | null>;
 	threadId?: string;
 	composerSurface?: 'ide' | 'agent-main' | 'agent-side';
 };
@@ -38,7 +36,7 @@ export type SlashMenu = ReturnType<typeof useSlashMenu>;
 const isTokenBoundary = (value: string, slashIdx: number): boolean =>
 	slashIdx === 0 || /\s/.test(value[slashIdx - 1]);
 
-export const useSlashMenu = ({ accessor, enabled, textAreaRef, onChangeText, adjustHeight, threadId, composerSurface }: UseSlashMenuArgs) => {
+export const useSlashMenu = ({ accessor, enabled, textAreaRef, threadId, composerSurface }: UseSlashMenuArgs) => {
 	const settingsState = useSettingsState();
 
 	const [isOpen, setIsOpen] = useState(false);
@@ -52,31 +50,6 @@ export const useSlashMenu = ({ accessor, enabled, textAreaRef, onChangeText, adj
 	// Live skills snapshot (enabled flags + add/remove), same pattern as Settings.tsx.
 	const [skills, setSkills] = useState<SkillDefinition[]>(() => listSkills());
 	useEffect(() => onSkillsChanged(() => setSkills(listSkills())), []);
-
-	const [menuWidth, setMenuWidth] = useState<number | undefined>(undefined);
-
-	const { x, y, strategy, refs } = useFloating({
-		open: isOpen,
-		onOpenChange: setIsOpen,
-		placement: 'bottom',
-		middleware: [
-			offset({ mainAxis: 2, crossAxis: 2 }),
-			flip({ boundary: getConnectedDocument(textAreaRef.current).body, padding: 8 }),
-			shift({ boundary: getConnectedDocument(textAreaRef.current).body, padding: 8 }),
-			size({
-				apply({ elements, rects }) {
-					const refW = rects.reference.width;
-					const w = Math.min(300, Math.max(248, refW * 0.82));
-					Object.assign(elements.floating.style, { width: `${w}px` });
-					setMenuWidth(w);
-				},
-				padding: 8,
-				boundary: getConnectedDocument(textAreaRef.current).body,
-			}),
-		],
-		whileElementsMounted: autoUpdate,
-		strategy: 'fixed',
-	});
 
 	const ctx: SlashProviderContext = useMemo(() => ({ accessor, settingsState, skills, threadId, composerSurface }), [accessor, settingsState, skills, threadId, composerSurface]);
 
@@ -170,16 +143,9 @@ export const useSlashMenu = ({ accessor, enabled, textAreaRef, onChangeText, adj
 		let end = triggerIdx + 1;
 		while (end < val.length && /[a-z0-9_-]/i.test(val[end])) end++;
 		end = Math.max(end, ta.selectionStart ?? end);
-		const before = val.slice(0, triggerIdx);
-		const after = val.slice(end);
-		ta.value = before + replacement + after;
-		const newPos = (before + replacement).length;
-		focusInConnectedWindow(ta);
-		ta.setSelectionRange(newPos, newPos);
-		onChangeText?.(ta.value);
-		adjustHeight();
 		close();
-	}, [textAreaRef, onChangeText, adjustHeight, close]);
+		replaceTextareaRange(ta, triggerIdx, end, replacement);
+	}, [textAreaRef, close]);
 
 	const selectAt = useCallback((idx: number) => {
 		const row = selectable[idx];
@@ -239,25 +205,12 @@ export const useSlashMenu = ({ accessor, enabled, textAreaRef, onChangeText, adj
 		}
 	}, [isOpen, selectable.length, activeIdx, selectAt, close]);
 
-	// Close on click outside (mirrors the "@" menu).
-	useEffect(() => {
-		if (!isOpen) return;
-		const handle = (event: MouseEvent) => {
-			const target = event.target as Node;
-			const floating = refs.floating.current;
-			const reference = refs.reference.current as HTMLElement | null;
-			if (floating && (!reference || !reference.contains(target)) && !floating.contains(target)) {
-				close();
-			}
-		};
-		const menuDoc = getConnectedDocument(textAreaRef.current);
-		menuDoc.addEventListener('mousedown', handle);
-		return () => menuDoc.removeEventListener('mousedown', handle);
-	}, [isOpen, refs.floating, refs.reference, close]);
+	const placement = useAnchoredMenu({ isOpen, anchor: textAreaRef, onClose: close, width: w => Math.min(380, Math.max(260, w)) });
 
 	// Memoize the returned object so the consumer's useCallbacks (onInput/onChange/onKeyDown
 	// in VoidInputBox2 depend on this object) stay stable when nothing here changed — which is
 	// every render in the common closed/disabled case.
+	// eslint-disable-next-line react-hooks/exhaustive-deps
 	return useMemo(() => ({
 		enabled,
 		isOpen,
@@ -266,7 +219,7 @@ export const useSlashMenu = ({ accessor, enabled, textAreaRef, onChangeText, adj
 		syncFromTextarea,
 		canTriggerAtCaret,
 		onMenuKeyDown,
-		floating: { refs, x, y, strategy, menuWidth },
+		placement,
 		// render data:
 		query,
 		isEmptyQuery,
@@ -274,5 +227,5 @@ export const useSlashMenu = ({ accessor, enabled, textAreaRef, onChangeText, adj
 		activeIdx,
 		setActiveIdx,
 		selectAt,
-	}), [enabled, isOpen, open, close, syncFromTextarea, canTriggerAtCaret, onMenuKeyDown, refs, x, y, strategy, menuWidth, query, isEmptyQuery, sections, activeIdx, setActiveIdx, selectAt]);
+	}), [enabled, isOpen, open, close, syncFromTextarea, canTriggerAtCaret, onMenuKeyDown, placement.menuRef, placement.style, query, isEmptyQuery, sections, activeIdx, setActiveIdx, selectAt]);
 };

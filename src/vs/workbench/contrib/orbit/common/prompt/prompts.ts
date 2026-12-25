@@ -7,6 +7,7 @@ import { URI } from '../../../../../base/common/uri.js';
 import { IFileService } from '../../../../../platform/files/common/files.js';
 import { IDirectoryStrService } from '../directoryStrService.js';
 import { StagingSelectionItem } from '../chatThreadServiceTypes.js';
+import { contextAttachmentToPrompt } from '../contextAttachments.js';
 import { os } from '../helpers/systemInfo.js';
 import { JsonToolSchema, RawToolParamsObj, ToolPolicy } from '../sendLLMMessageTypes.js';
 import { READ_ONLY_BUILTIN_TOOL_NAMES } from '../toolsServiceTypes.js';
@@ -1469,9 +1470,16 @@ export const messageOfSelection = async (
 		folderOpts: {
 			maxChildren: number,
 			maxCharsPerFile: number,
-		}
+			/** Stop including file contents after this much; the rest are listed by name. */
+			maxTotalChars?: number,
+		},
+		/** Cap for a single attached file. */
+		maxFileChars?: number,
 	}
 ) => {
+	if (s.type === 'Context') {
+		return contextAttachmentToPrompt(s)
+	}
 	const lineNumAddition = (range: [number, number]) => ` (lines ${range[0]}:${range[1]})`
 
 	if (s.type === 'CodeSelection') {
@@ -1485,11 +1493,11 @@ export const messageOfSelection = async (
 		return str
 	}
 	else if (s.type === 'File') {
-		const { val } = await readFile(opts.fileService, s.uri, DEFAULT_FILE_SIZE_LIMIT)
+		const { val, truncated, fullFileLen } = await readFile(opts.fileService, s.uri, opts.maxFileChars ?? DEFAULT_FILE_SIZE_LIMIT)
 
-		const innerVal = val
+		const cutNote = truncated ? `\n[Cut to fit: this is the first ${val.length} of ${fullFileLen} characters. Read the file to see the rest.]` : ''
 		const content = val === null ? ''
-			: `${tripleTick[0]}${s.language}\n${innerVal}\n${tripleTick[1]}`
+			: `${tripleTick[0]}${s.language}\n${val}\n${tripleTick[1]}${cutNote}`
 
 		const str = `${s.uri.fsPath}:\n${content}`
 		return str
@@ -1506,8 +1514,17 @@ export const messageOfSelection = async (
 			const str = `${uri.fsPath}:\n${content}`
 			return str
 		}))
-		const contentStr = [folderStructure, ...strOfFiles].join('\n\n')
-		return contentStr
+		const maxTotalChars = opts.folderOpts.maxTotalChars ?? Infinity
+		const parts = [folderStructure]
+		const omitted: string[] = []
+		let total = folderStructure.length
+		for (const [i, str] of strOfFiles.entries()) {
+			if (total + str.length > maxTotalChars) { omitted.push(uris[i].fsPath); continue }
+			total += str.length
+			parts.push(str)
+		}
+		if (omitted.length) parts.push(`[Cut to fit: these files in the folder were left out. Read them if you need them.]\n${omitted.join('\n')}`)
+		return parts.join('\n\n')
 	}
 	else if (s.type === 'BrowserElement') {
 		const attrs = Object.entries(s.elementData.attributes || {}).slice(0, 50)
@@ -1563,7 +1580,8 @@ export const chat_userMessageContent = async (
 		(currSelns ?? []).map(async (s) =>
 			messageOfSelection(s, {
 				...opts,
-				folderOpts: { maxChildren: 100, maxCharsPerFile: 100_000, }
+				maxFileChars: 200_000,
+				folderOpts: { maxChildren: 100, maxCharsPerFile: 100_000, maxTotalChars: 200_000, }
 			})
 		)
 	)

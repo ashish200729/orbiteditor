@@ -3,44 +3,35 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------------*/
 
-import React, { useCallback } from 'react';
+import React from 'react';
 import { ChatMode, chatModes, displayInfoOfChatMode } from '../../../../../../common/orbitSettingsTypes.js';
 import { useAccessor, useSettingsState } from '../../../util/services.js';
 import { VoidCustomDropdownBox } from '../../../util/inputs.js';
 import { iconOfChatMode } from '../../../util/slashMenu/providers/modesProvider.js';
 
-export const ChatModeDropdown = ({ className }: { className: string }) => {
-	const accessor = useAccessor()
+/** The mode after `mode`, for Shift+Tab. */
+export const nextChatMode = (mode: ChatMode): ChatMode => chatModes[(chatModes.indexOf(mode) + 1) % chatModes.length]
 
-	const voidSettingsService = accessor.get('IVoidSettingsService')
-	const settingsState = useSettingsState()
-
-	const onChangeOption = useCallback((newVal: ChatMode) => {
-		voidSettingsService.setGlobalSetting('chatMode', newVal)
-	}, [voidSettingsService])
+export const ChatModeDropdown = () => {
+	const voidSettingsService = useAccessor().get('IVoidSettingsService')
+	const { chatMode } = useSettingsState().globalSettings
 
 	return (
 		<VoidCustomDropdownBox
-			className={`${className} hover:text-void-fg-2 transition-colors`}
+			className='@@orbit-mode-pill'
 			options={chatModes}
-			selectedOption={settingsState.globalSettings.chatMode}
-			onChangeOption={onChangeOption}
-
-			// MUST return string (not JSX)
-			getOptionDisplayName={(val) => displayInfoOfChatMode[val].name}
-
-			// MUST return string (not JSX)
-			getOptionDropdownName={(val) => displayInfoOfChatMode[val].name}
-
-			// description also remains a string
-			getOptionDropdownDetail={(val) => displayInfoOfChatMode[val].detail}
-
+			selectedOption={chatMode}
+			onChangeOption={mode => { void voidSettingsService.setGlobalSetting('chatMode', mode) }}
+			getOptionDisplayName={mode => displayInfoOfChatMode[mode].name}
+			getOptionDropdownName={mode => displayInfoOfChatMode[mode].name}
+			getOptionDropdownDetail={mode => displayInfoOfChatMode[mode].detail}
 			getOptionsEqual={(a, b) => a === b}
-			getOptionIcon={(val) => iconOfChatMode[val]}
+			getOptionIcon={mode => iconOfChatMode[mode]}
 			showCheckmarkOnSelected
-			matchInputWidth={false}
-			offsetPx={-3}
-			opacity={60}
+			highlightSelectedBg={false}
+			opacity={100}
+			ariaLabel='Mode'
+			hint='Shift+Tab switches modes'
 		/>
 	)
 }

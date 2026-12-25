@@ -5,18 +5,15 @@
 
 import React, { ButtonHTMLAttributes } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
-import { DEFAULT_BUTTON_SIZE } from './constants.js';
 
-export const ButtonAddImage = ({ className, onClick, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) => {
-	return <button
-		type='button'
-		className={`void-composer-action void-composer-action--ghost flex-shrink-0 cursor-pointer ${className ?? ''}`}
-		onClick={onClick}
-		{...props}
-		data-tooltip-id='void-tooltip'
-		data-tooltip-content='Add image (or drag & drop)'
-		data-tooltip-place='top'
-	>
-		<ImageIcon size={DEFAULT_BUTTON_SIZE} className="stroke-[2] p-[3px]" />
-	</button>
-}
+export const ButtonAddImage = ({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) => <button
+	type='button'
+	aria-label='Add image'
+	data-tooltip-id='void-tooltip'
+	data-tooltip-content='Add image (or paste or drop one)'
+	data-tooltip-place='top'
+	{...props}
+	className={`@@void-composer-action ${className ?? ''}`}
+>
+	<ImageIcon size={16} aria-hidden />
+</button>

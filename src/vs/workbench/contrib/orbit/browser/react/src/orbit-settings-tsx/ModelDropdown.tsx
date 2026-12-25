@@ -3,246 +3,302 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { FeatureName, featureNames, isFeatureNameDisabled, ModelSelection, modelSelectionsEqual, ProviderName, providerNames, SettingsOfProvider, displayInfoOfProviderName } from '../../../../common/orbitSettingsTypes.js'
-import { useSettingsState, useRefreshModelState, useAccessor, useOpenAiCodexAuthState, useXAiGrokAuthState, useClinePassAuthState } from '../util/services.js'
-import { _VoidSelectBox, VoidCustomDropdownBox } from '../util/inputs.js'
-import { SelectBox } from '../../../../../../../base/browser/ui/selectBox/selectBox.js'
-import { VOID_OPEN_SETTINGS_ACTION_ID, VOID_TOGGLE_SETTINGS_ACTION_ID } from '../../../orbitSettingsPane.js'
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Check, ChevronDown } from 'lucide-react'
+import { FeatureName, isFeatureNameDisabled, ModelSelection, ModelSelectionOptions, modelSelectionsEqual, displayInfoOfProviderName, ProviderName } from '../../../../common/orbitSettingsTypes.js'
+import { useSettingsState, useAccessor, useOpenAiCodexAuthState, useXAiGrokAuthState, useClinePassAuthState } from '../util/services.js'
+import { VoidSwitch } from '../util/inputs.js'
+import { useAnchoredMenu, useScrollIntoView } from '../util/anchoredMenu.js'
+import { focusInConnectedWindow } from '../util/helpers.js'
+import { VOID_OPEN_SETTINGS_ACTION_ID } from '../../../orbitSettingsPane.js'
+import { setPendingOrbitSettingsTab } from '../../../orbitSettingsNavigation.js'
 import { VOID_CLINE_PASS_SIGN_IN_ACTION_ID } from '../../../actionIDs.js'
 import { VOID_OPENAI_CODEX_SIGN_IN_ACTION_ID, VOID_XAI_GROK_SIGN_IN_ACTION_ID } from '../../../actionIDs.js'
 import { modelFilterOfFeatureName, ModelOption } from '../../../../common/orbitSettingsService.js'
+import { formatTokenCount } from '../../../../common/contextUsage.js'
+import { scoreMention } from '../../../../common/mentionSearch.js'
 import { WarningBox } from './WarningBox.js'
 import ErrorBoundary from '../sidebar-tsx/ErrorBoundary.js'
-import { getModelCapabilities } from '../../../../common/modelCapabilities.js'
+import { getIsReasoningEnabledState, getModelCapabilities } from '../../../../common/modelCapabilities.js'
 
-const optionsEqual = (m1: ModelOption[], m2: ModelOption[]) => {
-	if (m1.length !== m2.length) return false
-	for (let i = 0; i < m1.length; i++) {
-		if (!modelSelectionsEqual(m1[i].selection, m2[i].selection)) return false
+const capitalize = (s: string) => s === 'xhigh' ? 'Extra high' : s.charAt(0).toUpperCase() + s.slice(1)
+
+const providerTitle = (selection: ModelSelection) => displayInfoOfProviderName(selection.providerName).title
+
+/** Prices per 1M tokens for the tooltip. Free and unknown prices are left out. */
+const priceOf = (cost: { input: number; output: number }): string | null => {
+	const usd = (n: number) => `$${n >= 0.01 || n === 0 ? n.toFixed(2).replace(/\.00$/, '') : n.toPrecision(2)}`
+	return cost.input > 0 || cost.output > 0 ? `${usd(cost.input)} in, ${usd(cost.output)} out per 1M tokens` : null
+}
+
+/** Thinking on/off and effort or budget, for models that offer a choice. */
+const ReasoningOptions = ({ featureName, selection }: { featureName: FeatureName; selection: ModelSelection }) => {
+	const settingsService = useAccessor().get('IVoidSettingsService')
+	const { optionsOfModelSelection, overridesOfModel } = useSettingsState()
+	const switchLabelId = useId()
+	const { providerName, modelName } = selection
+	const { reasoningCapabilities } = getModelCapabilities(providerName, modelName, overridesOfModel)
+	const slider = reasoningCapabilities ? reasoningCapabilities.reasoningSlider : undefined
+	const canTurnOff = !!reasoningCapabilities && reasoningCapabilities.canTurnOffReasoning
+	if (!slider && !canTurnOff) return null
+
+	const options = optionsOfModelSelection[featureName][providerName]?.[modelName]
+	const isOn = getIsReasoningEnabledState(featureName, providerName, modelName, options, overridesOfModel)
+	const set = (value: Partial<ModelSelectionOptions>) => { void settingsService.setOptionsOfModelSelection(featureName, providerName, modelName, value) }
+
+	const choices: { label: string; isSelected: boolean; value: Partial<ModelSelectionOptions> }[] =
+		slider?.type === 'effort_slider' ? slider.values.map(effort => ({ label: capitalize(effort), isSelected: (options?.reasoningEffort ?? slider.default) === effort, value: { reasoningEffort: effort } }))
+			: slider?.type === 'budget_slider' ? [...new Set([slider.min, Math.round((slider.min + slider.max) / 2), slider.max])].map((budget, i, all) => {
+				// The nearest choice is shown as selected, since a budget set elsewhere can be any number.
+				const current = options?.reasoningBudget ?? slider.default
+				const nearest = all.reduce((best, b) => Math.abs(b - current) < Math.abs(best - current) ? b : best)
+				return { label: `${formatTokenCount(budget)} tokens`, isSelected: nearest === budget, value: { reasoningBudget: budget } }
+			}) : []
+
+	const onArrow = (e: React.KeyboardEvent) => {
+		const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+		if (!step) return
+		e.preventDefault()
+		const next = (choices.findIndex(c => c.isSelected) + step + choices.length) % choices.length
+		set(choices[next].value)
+		focusInConnectedWindow(e.currentTarget.children[next] as HTMLElement)
 	}
-	return true
+
+	return <div className='@@orbit-menu-options'>
+		<div className='@@orbit-menu-options-row'>
+			<span id={switchLabelId}>{slider?.type === 'effort_slider' && !canTurnOff ? 'Reasoning effort' : 'Thinking'}</span>
+			{canTurnOff && <VoidSwitch size='xs' value={isOn} onChange={reasoningEnabled => set({ reasoningEnabled })} aria-labelledby={switchLabelId} />}
+		</div>
+		{isOn && choices.length > 0 && <div className='@@orbit-segments' role='radiogroup' aria-label={slider?.type === 'effort_slider' ? 'Reasoning effort' : 'Thinking budget'} onKeyDown={onArrow}>
+			{choices.map(choice => <button
+				key={choice.label}
+				type='button'
+				role='radio'
+				aria-checked={choice.isSelected}
+				tabIndex={choice.isSelected ? 0 : -1}
+				className='@@orbit-segment'
+				onClick={() => set(choice.value)}
+			>{choice.label}</button>)}
+		</div>}
+	</div>
 }
 
-const formatUsdPerMillion = (amount: number) => {
-	if (!Number.isFinite(amount) || amount === 0) return '$0'
-	if (amount >= 1) return `$${amount.toFixed(2)}`
-	if (amount >= 0.01) return `$${amount.toFixed(2)}`
-	if (amount >= 0.0001) return `$${amount.toFixed(4)}`
-	return `$${amount.toPrecision(3)}`
+/** Short state for the closed button, e.g. "High". Empty when the model gives no choice. */
+const reasoningSummary = (selection: ModelSelection, options: ModelSelectionOptions | undefined, capabilities: ReturnType<typeof getModelCapabilities>, isOn: boolean): string => {
+	const { reasoningCapabilities } = capabilities
+	if (!reasoningCapabilities || !isOn) return ''
+	const slider = reasoningCapabilities.reasoningSlider
+	if (slider?.type === 'effort_slider') return capitalize(options?.reasoningEffort ?? slider.default)
+	return reasoningCapabilities.canTurnOffReasoning ? 'Thinking' : ''
 }
 
-const ModelSelectBox = ({ options, featureName, className }: { options: ModelOption[], featureName: FeatureName, className: string }) => {
+const ModelPicker = ({ options, featureName, className }: { options: ModelOption[], featureName: FeatureName, className: string }) => {
 	const accessor = useAccessor()
-	const voidSettingsService = accessor.get('IVoidSettingsService')
-
-	const selection = voidSettingsService.state.modelSelectionOfFeature[featureName]
-	const selectedOption = selection ? voidSettingsService.state._modelOptions.find(v => modelSelectionsEqual(v.selection, selection)) ?? options[0] : options[0]
-
-	// If the stored model no longer exists (the provider's model list changed), the dropdown falls
-	// back to options[0] for display — but the persisted selection stays stale, so the actual model
-	// used silently differs from what's shown. Persist the fallback so displayed === stored.
-	useEffect(() => {
-		if (!selection || options.length === 0) return
-		const stillExists = voidSettingsService.state._modelOptions.some(v => modelSelectionsEqual(v.selection, selection))
-		if (!stillExists) {
-			voidSettingsService.setModelSelectionOfFeature(featureName, options[0].selection)
-		}
-	}, [selection, options, featureName, voidSettingsService])
-
-	const onChangeOption = useCallback((newOption: ModelOption) => {
-		voidSettingsService.setModelSelectionOfFeature(featureName, newOption.selection)
-	}, [voidSettingsService, featureName])
-
-	const getOptionDetail = useCallback((option: ModelOption) => {
-		const { providerName, modelName } = option.selection
-		const overrides = voidSettingsService.state.overridesOfModel
-		const capabilities = getModelCapabilities(providerName, modelName, overrides)
-
-		const details: string[] = []
-		details.push(`Provider: ${displayInfoOfProviderName(providerName).title}`)
-		details.push(`\nContext Window: ${capabilities.contextWindow.toLocaleString()} tokens`)
-
-		if (capabilities.reservedOutputTokenSpace !== null) {
-			details.push(`Output Space: ${capabilities.reservedOutputTokenSpace.toLocaleString()} tokens`)
-		}
-
-		if (capabilities.reasoningCapabilities) {
-			details.push('\nReasoning: Supported')
-			if (capabilities.reasoningCapabilities.canTurnOffReasoning) {
-				details.push('  • Can toggle reasoning on/off')
-			}
-			if (capabilities.reasoningCapabilities.canIOReasoning) {
-				details.push('  • Outputs reasoning process')
-			}
-		}
-
-		if (capabilities.specialToolFormat) {
-			details.push('\nTools: Supported')
-		}
-
-		if (capabilities.cost && (capabilities.cost.input > 0 || capabilities.cost.output > 0)) {
-			details.push('\nCost (per 1M tokens):')
-			details.push(`  • Input: ${formatUsdPerMillion(capabilities.cost.input)}`)
-			details.push(`  • Output: ${formatUsdPerMillion(capabilities.cost.output)}`)
-			if (capabilities.cost.cache_read) {
-				details.push(`  • Cache Read: ${formatUsdPerMillion(capabilities.cost.cache_read)}`)
-			}
-			if (capabilities.cost.cache_write) {
-				details.push(`  • Cache Write: ${formatUsdPerMillion(capabilities.cost.cache_write)}`)
-			}
-		}
-
-		if (capabilities.supportsFIM) {
-			details.push('\nFill-in-Middle: Supported')
-		}
-
-		if (capabilities.downloadable) {
-			const size = capabilities.downloadable.sizeGb === 'not-known' ? 'Unknown' : `${capabilities.downloadable.sizeGb}GB`
-			details.push(`\nDownloadable: ${size}`)
-		}
-
-		return details.join('\n')
-	}, [voidSettingsService])
-
-	return <VoidCustomDropdownBox
-		options={options}
-		selectedOption={selectedOption}
-		onChangeOption={onChangeOption}
-		getOptionDisplayName={(option) => option.selection.modelName}
-		getOptionDropdownName={(option) => option.selection.modelName}
-		getOptionDropdownDetail={getOptionDetail}
-		getOptionsEqual={(a, b) => optionsEqual([a], [b])}
-		className={className}
-		matchInputWidth={false}
-		opacity={75}
-		searchable
-		searchPlaceholder='Search models…'
-		searchEmptyLabel='No models found'
-		showCheckmarkOnSelected
-		highlightSelectedBg={false}
-	/>
-}
-
-
-const MemoizedModelDropdown = ({ featureName, className }: { featureName: FeatureName, className: string }) => {
-	const settingsState = useSettingsState()
-	const authState = useOpenAiCodexAuthState()
-	const xAiAuthState = useXAiGrokAuthState()
-	const clinePassAuth = useClinePassAuthState()
-	const accessor = useAccessor()
+	const settingsService = accessor.get('IVoidSettingsService')
 	const commandService = accessor.get('ICommandService')
-	const oldOptionsRef = useRef<ModelOption[]>([])
-	const [memoizedOptions, setMemoizedOptions] = useState(oldOptionsRef.current)
+	const { modelSelectionOfFeature, optionsOfModelSelection, overridesOfModel, _modelOptions } = useSettingsState()
 
-	const { filter, emptyMessage } = modelFilterOfFeatureName[featureName]
+	const stored = modelSelectionOfFeature[featureName]
+	const selection = (stored && _modelOptions.find(o => modelSelectionsEqual(o.selection, stored))?.selection) ?? options[0].selection
 
+	// A stored model that no longer exists would be used while the button shows another one. Store what is shown.
 	useEffect(() => {
-		const oldOptions = oldOptionsRef.current
-		const newOptions = settingsState._modelOptions
-			.filter((o) => filter(o.selection, { chatMode: settingsState.globalSettings.chatMode, overridesOfModel: settingsState.overridesOfModel }))
-			.filter((o) => authState.isAuthenticated || o.selection.providerName !== 'openAICodex')
-			.filter((o) => xAiAuthState.isAuthenticated || o.selection.providerName !== 'xAISuperGrok')
-			.filter((o) => clinePassAuth.isAuthenticated || o.selection.providerName !== 'clinePass')
+		if (stored && !_modelOptions.some(o => modelSelectionsEqual(o.selection, stored))) {
+			void settingsService.setModelSelectionOfFeature(featureName, options[0].selection)
+		}
+	}, [stored, _modelOptions, options, featureName, settingsService])
 
-		if (!optionsEqual(oldOptions, newOptions)) {
-			setMemoizedOptions(newOptions)
-		}
-		oldOptionsRef.current = newOptions
-	}, [settingsState._modelOptions, settingsState.globalSettings.chatMode, settingsState.overridesOfModel, filter, authState.isAuthenticated, xAiAuthState.isAuthenticated, clinePassAuth.isAuthenticated])
+	const [isOpen, setIsOpen] = useState(false)
+	const [query, setQuery] = useState('')
+	const [activeIdx, setActiveIdx] = useState<number | null>(null) // null until the user moves: the current model
+	const buttonRef = useRef<HTMLButtonElement | null>(null)
+	const listId = useId()
+	const close = useCallback((refocus = false) => {
+		setIsOpen(false)
+		if (refocus) focusInConnectedWindow(buttonRef.current)
+	}, [])
+	const placement = useAnchoredMenu({ isOpen, anchor: buttonRef, onClose: close, maxHeight: 420, width: () => 300 })
 
-	if (memoizedOptions.length === 0) {
-		const hasCodexModels = settingsState._modelOptions.some((o) => o.selection.providerName === 'openAICodex')
-		const hasXAiModels = settingsState._modelOptions.some((o) => o.selection.providerName === 'xAISuperGrok')
-		const hasClinePassModels = settingsState.settingsOfProvider.clinePass.models.length > 0
-		if (!authState.isAuthenticated && hasCodexModels) {
-			return <WarningBox
-				onClick={() => commandService.executeCommand(VOID_OPENAI_CODEX_SIGN_IN_ACTION_ID)}
-				text='Sign in to use OpenAI Codex'
-			/>
+	// Providers keep their settings order. While searching, better matches come first inside each provider.
+	const groups = useMemo(() => {
+		const byProvider = new Map<string, { selection: ModelSelection; score: number }[]>()
+		for (const { selection } of options) {
+			const title = providerTitle(selection)
+			const score = scoreMention(query, selection.modelName, title)
+			if (score > 0) byProvider.set(title, [...byProvider.get(title) ?? [], { selection, score }])
 		}
-		if (!xAiAuthState.isAuthenticated && hasXAiModels) {
-			return <WarningBox
-				onClick={() => commandService.executeCommand(VOID_XAI_GROK_SIGN_IN_ACTION_ID)}
-				text='Sign in with SuperGrok to use Grok models'
-			/>
-		}
-		if (!clinePassAuth.isAuthenticated && hasClinePassModels) {
-			return <WarningBox
-				onClick={() => commandService.executeCommand(VOID_CLINE_PASS_SIGN_IN_ACTION_ID)}
-				text='Sign in to use ClinePass models'
-			/>
-		}
-		return <WarningBox text={emptyMessage?.message || 'No models available'} />
+		const list = [...byProvider].map(([title, models]) => ({ title, models: query.trim() ? models.sort((a, b) => b.score - a.score) : models }))
+		return query.trim() ? list.sort((a, b) => b.models[0].score - a.models[0].score) : list
+	}, [options, query])
+	const flat = useMemo(() => groups.flatMap(g => g.models.map(m => m.selection)), [groups])
+	const active = Math.max(0, activeIdx === null ? flat.findIndex(m => modelSelectionsEqual(m, selection)) : Math.min(activeIdx, flat.length - 1))
+	const activeRef = useScrollIntoView([active, flat, isOpen])
+
+	const open = () => {
+		setQuery('')
+		setActiveIdx(null)
+		setIsOpen(true)
+	}
+	const choose = (next: ModelSelection | undefined) => {
+		if (!next) return
+		void settingsService.setModelSelectionOfFeature(featureName, next)
+		close(true)
+	}
+	const openModelSettings = () => {
+		close()
+		setPendingOrbitSettingsTab('models')
+		void commandService.executeCommand(VOID_OPEN_SETTINGS_ACTION_ID)
 	}
 
-	return <ModelSelectBox featureName={featureName} options={memoizedOptions} className={className} />
+	const onSearchKeyDown = (e: React.KeyboardEvent) => {
+		if (e.nativeEvent.isComposing) return
+		const n = flat.length
+		switch (e.key) {
+			case 'ArrowDown': if (n) setActiveIdx((active + 1) % n); break
+			case 'ArrowUp': if (n) setActiveIdx((active - 1 + n) % n); break
+			case 'PageDown': if (n) setActiveIdx(Math.min(n - 1, active + 8)); break
+			case 'PageUp': if (n) setActiveIdx(Math.max(0, active - 8)); break
+			case 'Enter': choose(flat[active]); break
+			default: return
+		}
+		e.preventDefault()
+	}
 
+	const capabilitiesOf = (m: ModelSelection) => getModelCapabilities(m.providerName, m.modelName, overridesOfModel)
+	const currentOptions = optionsOfModelSelection[featureName][selection.providerName]?.[selection.modelName]
+	const summary = reasoningSummary(selection, currentOptions, capabilitiesOf(selection), getIsReasoningEnabledState(featureName, selection.providerName, selection.modelName, currentOptions, overridesOfModel))
+
+	let at = -1
+	return <div className={`min-w-0 ${className}`}>
+		<button
+			ref={buttonRef}
+			type='button'
+			className='@@orbit-model-button'
+			aria-haspopup='dialog'
+			aria-expanded={isOpen}
+			aria-label={`Model: ${selection.modelName}${summary ? `, ${summary}` : ''}`}
+			title={`${selection.modelName} (${providerTitle(selection)})`}
+			onClick={() => isOpen ? close() : open()}
+			onKeyDown={e => { if (!isOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); open() } }}
+		>
+			<span className='truncate'>{selection.modelName}</span>
+			{summary && <span className='@@orbit-model-button-effort'>{summary}</span>}
+			<ChevronDown size={12} className='flex-shrink-0' aria-hidden />
+		</button>
+		{isOpen && <div
+			ref={placement.menuRef}
+			style={placement.style}
+			className='@@orbit-menu'
+			role='dialog'
+			aria-label='Choose a model'
+			onWheel={e => e.stopPropagation()}
+			onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); close(true) } }}
+			onBlur={e => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node) && e.relatedTarget !== buttonRef.current) close() }}
+		>
+			<input
+				type='text'
+				autoFocus
+				className='@@orbit-menu-search'
+				value={query}
+				placeholder='Search models'
+				role='combobox'
+				aria-expanded={true}
+				aria-controls={listId}
+				aria-activedescendant={flat.length ? `${listId}-${active}` : undefined}
+				onChange={e => { setQuery(e.target.value); setActiveIdx(0) }}
+				onKeyDown={onSearchKeyDown}
+			/>
+			<div id={listId} className='@@orbit-menu-list' role='listbox' aria-label='Models'>
+				{groups.map(group => <React.Fragment key={group.title}>
+					<div className='@@orbit-menu-heading'>{group.title}</div>
+					{group.models.map(({ selection: model }) => {
+						const i = ++at
+						const isCurrent = modelSelectionsEqual(model, selection)
+						const { contextWindow, cost, reasoningCapabilities } = capabilitiesOf(model)
+						return <div
+							key={`${model.providerName}:${model.modelName}`}
+							id={`${listId}-${i}`}
+							ref={i === active ? el => { activeRef.current = el } : undefined}
+							role='option'
+							aria-selected={isCurrent}
+							data-active={i === active || undefined}
+							className='@@orbit-menu-row'
+							title={[model.modelName, `${formatTokenCount(contextWindow)} context`, reasoningCapabilities ? 'Can think before it answers' : null, priceOf(cost)].filter(Boolean).join('\n')}
+							onMouseMove={() => { if (i !== active) setActiveIdx(i) }}
+							// Keep the caret in the search box.
+							onMouseDown={e => e.preventDefault()}
+							onClick={() => choose(model)}
+						>
+							<span className='@@orbit-menu-label'>{model.modelName}</span>
+							<span className='@@orbit-menu-detail @@orbit-menu-end'>{formatTokenCount(contextWindow)}</span>
+							{isCurrent ? <Check size={14} className='@@orbit-menu-icon' aria-hidden /> : <span className='@@orbit-menu-check-space' />}
+						</div>
+					})}
+				</React.Fragment>)}
+				{flat.length === 0 && <div className='@@orbit-menu-note'>No model matches “{query}”</div>}
+			</div>
+			<ReasoningOptions featureName={featureName} selection={selection} />
+			<button type='button' className='@@orbit-menu-footer @@orbit-menu-footer--button' onClick={openModelSettings}>Manage models</button>
+		</div>}
+	</div>
+}
+
+
+/** Providers whose models work only after signing in, with what to show when nothing else is available. */
+const useSignedOutProviders = () => {
+	const codex = useOpenAiCodexAuthState().isAuthenticated
+	const grok = useXAiGrokAuthState().isAuthenticated
+	const clinePass = useClinePassAuthState().isAuthenticated
+	return useMemo(() => {
+		const providers: { providerName: ProviderName; text: string; command: string }[] = []
+		if (!codex) providers.push({ providerName: 'openAICodex', text: 'Sign in to use OpenAI Codex', command: VOID_OPENAI_CODEX_SIGN_IN_ACTION_ID })
+		if (!grok) providers.push({ providerName: 'xAISuperGrok', text: 'Sign in with SuperGrok to use Grok models', command: VOID_XAI_GROK_SIGN_IN_ACTION_ID })
+		if (!clinePass) providers.push({ providerName: 'clinePass', text: 'Sign in to use ClinePass models', command: VOID_CLINE_PASS_SIGN_IN_ACTION_ID })
+		return providers
+	}, [codex, grok, clinePass])
 }
 
 export const ModelDropdown = ({ featureName, className }: { featureName: FeatureName, className: string }) => {
 	const settingsState = useSettingsState()
-	const authState = useOpenAiCodexAuthState()
-	const xAiAuthState = useXAiGrokAuthState()
-	const clinePassAuth = useClinePassAuthState()
-
+	const signedOut = useSignedOutProviders()
 	const accessor = useAccessor()
 	const commandService = accessor.get('ICommandService')
-	const voidSettingsService = accessor.get('IVoidSettingsService')
+	const settingsService = accessor.get('IVoidSettingsService')
 
-	const openSettings = () => { commandService.executeCommand(VOID_OPEN_SETTINGS_ACTION_ID); };
-
-
-	const { emptyMessage } = modelFilterOfFeatureName[featureName]
+	const { filter, emptyMessage } = modelFilterOfFeatureName[featureName]
+	const { _modelOptions, overridesOfModel, globalSettings: { chatMode } } = settingsState
 	const selection = settingsState.modelSelectionOfFeature[featureName]
 
-	useEffect(() => {
-		if (authState.isAuthenticated) return
-		if (selection?.providerName !== 'openAICodex') return
-		const { filter } = modelFilterOfFeatureName[featureName]
-		const fallbackOptions = settingsState._modelOptions
-			.filter((o) => filter(o.selection, { chatMode: settingsState.globalSettings.chatMode, overridesOfModel: settingsState.overridesOfModel }))
-			.filter((o) => o.selection.providerName !== 'openAICodex')
-			.filter((o) => xAiAuthState.isAuthenticated || o.selection.providerName !== 'xAISuperGrok')
-			.filter((o) => clinePassAuth.isAuthenticated || o.selection.providerName !== 'clinePass')
-		voidSettingsService.setModelSelectionOfFeature(featureName, fallbackOptions[0]?.selection ?? null)
-	}, [authState.isAuthenticated, xAiAuthState.isAuthenticated, clinePassAuth.isAuthenticated, selection?.providerName, settingsState._modelOptions, settingsState.globalSettings.chatMode, settingsState.overridesOfModel, featureName, voidSettingsService])
+	const options = useMemo(() => _modelOptions
+		.filter(o => filter(o.selection, { chatMode, overridesOfModel }))
+		.filter(o => !signedOut.some(p => p.providerName === o.selection.providerName)),
+		[_modelOptions, filter, chatMode, overridesOfModel, signedOut])
 
+	// After signing out, a model of that provider cannot be used, so fall back to one that can.
+	const selectedProvider = selection?.providerName
 	useEffect(() => {
-		if (xAiAuthState.isAuthenticated) return
-		if (selection?.providerName !== 'xAISuperGrok') return
-		const { filter } = modelFilterOfFeatureName[featureName]
-		const fallbackOptions = settingsState._modelOptions
-			.filter((o) => filter(o.selection, { chatMode: settingsState.globalSettings.chatMode, overridesOfModel: settingsState.overridesOfModel }))
-			.filter((o) => o.selection.providerName !== 'xAISuperGrok')
-			.filter((o) => authState.isAuthenticated || o.selection.providerName !== 'openAICodex')
-			.filter((o) => clinePassAuth.isAuthenticated || o.selection.providerName !== 'clinePass')
-		voidSettingsService.setModelSelectionOfFeature(featureName, fallbackOptions[0]?.selection ?? null)
-	}, [xAiAuthState.isAuthenticated, authState.isAuthenticated, clinePassAuth.isAuthenticated, selection?.providerName, settingsState._modelOptions, settingsState.globalSettings.chatMode, settingsState.overridesOfModel, featureName, voidSettingsService])
-
-	useEffect(() => {
-		if (clinePassAuth.isAuthenticated) return
-		if (selection?.providerName !== 'clinePass') return
-		const { filter } = modelFilterOfFeatureName[featureName]
-		const fallbackOptions = settingsState._modelOptions
-			.filter((o) => filter(o.selection, { chatMode: settingsState.globalSettings.chatMode, overridesOfModel: settingsState.overridesOfModel }))
-			.filter((o) => o.selection.providerName !== 'clinePass')
-			.filter((o) => authState.isAuthenticated || o.selection.providerName !== 'openAICodex')
-			.filter((o) => xAiAuthState.isAuthenticated || o.selection.providerName !== 'xAISuperGrok')
-		voidSettingsService.setModelSelectionOfFeature(featureName, fallbackOptions[0]?.selection ?? null)
-	}, [clinePassAuth.isAuthenticated, authState.isAuthenticated, xAiAuthState.isAuthenticated, selection?.providerName, settingsState._modelOptions, settingsState.globalSettings.chatMode, settingsState.overridesOfModel, featureName, voidSettingsService])
+		if (signedOut.some(p => p.providerName === selectedProvider)) {
+			void settingsService.setModelSelectionOfFeature(featureName, options[0]?.selection ?? null)
+		}
+	}, [signedOut, selectedProvider, options, featureName, settingsService])
 
 	const isDisabled = isFeatureNameDisabled(featureName, settingsState)
 	if (isDisabled)
-		return <WarningBox onClick={openSettings} text={
+		return <WarningBox onClick={() => { void commandService.executeCommand(VOID_OPEN_SETTINGS_ACTION_ID) }} text={
 			emptyMessage && emptyMessage.priority === 'always' ? emptyMessage.message :
 				isDisabled === 'needToEnableModel' ? 'Enable a model'
 					: isDisabled === 'addModel' ? 'Add a model'
-						: (isDisabled === 'addProvider' || isDisabled === 'notFilledIn' || isDisabled === 'providerNotAutoDetected') ? 'Provider required'
-							: 'Provider required'
+						: 'Provider required'
 		} />
 
+	if (options.length === 0) {
+		const signIn = signedOut.find(p => settingsState.settingsOfProvider[p.providerName].models.length > 0)
+		return signIn
+			? <WarningBox onClick={() => { void commandService.executeCommand(signIn.command) }} text={signIn.text} />
+			: <WarningBox text={emptyMessage?.message || 'No models available'} />
+	}
+
 	return <ErrorBoundary>
-		<MemoizedModelDropdown featureName={featureName} className={className} />
+		<ModelPicker featureName={featureName} options={options} className={className} />
 	</ErrorBoundary>
 }

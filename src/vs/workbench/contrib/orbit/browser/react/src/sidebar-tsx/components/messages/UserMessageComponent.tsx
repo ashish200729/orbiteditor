@@ -343,7 +343,6 @@ export const UserMessageComponent = React.memo(({ chatMessage, messageIdx, isChe
 			isStreaming={false}
 			isDisabled={isDisabled && editTextQuotes.length === 0}
 			showSelections={true}
-			showProspectiveSelections={false}
 			selections={stagingSelections}
 			setSelections={setStagingSelections}
 		>

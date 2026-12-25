@@ -163,8 +163,6 @@ export const HighlightOverlay = ({ textareaRef, text, mirrorClassName }: {
 		const onKeyUp = () => readSelection();
 		const onInput = () => {
 			readSelection();
-			// Height may change; remeasure before next paint.
-			syncMetrics();
 			scheduleScrollSync();
 		};
 
@@ -213,8 +211,8 @@ export const HighlightOverlay = ({ textareaRef, text, mirrorClassName }: {
 		};
 	}, [textareaRef, mirrorClassName]);
 
+	// Size changes reach us through the ResizeObserver above, in the same frame.
 	useLayoutEffect(() => {
-		syncMetrics();
 		syncScroll();
 		readSelection();
 	}, [text, textareaRef]);
