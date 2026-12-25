@@ -133,7 +133,7 @@ export class PlanEditorBreadcrumbActionsMount implements IDisposable {
 
 		breadcrumbRow.classList.add(PLAN_EDITOR_BREADCRUMBS_ROW_CLASS);
 		if (breadcrumbRow.classList.contains('breadcrumbs-below-tabs')) {
-			breadcrumbRow.style.display = 'flex';
+			breadcrumbRow.style.position = 'relative';
 		}
 
 		if (!this._host || this._host.parentElement !== breadcrumbRow) {
@@ -141,7 +141,10 @@ export class PlanEditorBreadcrumbActionsMount implements IDisposable {
 			this._host = document.createElement('div');
 			this._host.className = PLAN_EDITOR_BREADCRUMB_ACTIONS_CLASS;
 			// This row is outside the scope of the React styles.
-			this._host.style.cssText = 'display:flex;align-items:center;margin-left:auto;flex-shrink:0;';
+			this._host.style.cssText = breadcrumbRow.classList.contains('breadcrumbs-below-tabs')
+				// The breadcrumbs fill the row, so the actions sit on top of its end.
+				? 'position:absolute;right:0;top:0;height:22px;display:flex;align-items:center;background-color:var(--vscode-breadcrumb-background);'
+				: 'display:flex;align-items:center;margin-left:auto;flex-shrink:0;';
 
 			// Single-tab: keep actions on the title row after breadcrumbs, before native title-actions.
 			const titleActions = breadcrumbRow.querySelector('.title-actions');
@@ -174,7 +177,7 @@ export class PlanEditorBreadcrumbActionsMount implements IDisposable {
 		if (this._editorContainer) {
 			const breadcrumbRow = getPlanEditorBreadcrumbRow(this._editorContainer);
 			breadcrumbRow?.classList.remove(PLAN_EDITOR_BREADCRUMBS_ROW_CLASS);
-			breadcrumbRow?.style.removeProperty('display');
+			breadcrumbRow?.style.removeProperty('position');
 		}
 
 		this._editorContainer = undefined;
