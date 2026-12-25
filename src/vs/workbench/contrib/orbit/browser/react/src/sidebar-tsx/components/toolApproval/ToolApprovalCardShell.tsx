@@ -4,16 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import React from 'react';
-import { toolApprovalTheme } from './toolApprovalTheme.js';
 
-/**
- * Card container for the unified tool approval surface.
- *
- * Three zones — header, body (preview), footer (actions) — wrapped in a
- * bordered card that highlights when `isActive` (i.e. this card's tool is
- * the one currently awaiting the user). Mirrors the visual language of
- * `EditToolCardWrapper` + `AskQuestionCard`.
- */
+/** A tool that waits for the user: what it is, what it will do, and the answer. */
 export type ToolApprovalCardShellProps = {
 	/** Header row: icon + title. */
 	header: React.ReactNode;
@@ -35,33 +27,10 @@ export const ToolApprovalCardShell = React.memo(({
 	className = '',
 }: ToolApprovalCardShellProps) => {
 	return (
-		<div
-			className={`relative my-1 overflow-hidden transition-all duration-200 ease-out ${className}`}
-			style={{
-				borderRadius: '8px',
-				border: '1px solid',
-				borderColor: isActive
-					? toolApprovalTheme.panelBorderActive
-					: toolApprovalTheme.panelBorder,
-				background: toolApprovalTheme.panelBg,
-				transition: 'border-color 200ms ease-out, background 200ms ease-out',
-			}}
-		>
+		<div className={`@@ot-card ${className}`} data-active={isActive}>
 			{header}
-			{children && (
-				<div
-					style={{ borderTop: `1px solid ${toolApprovalTheme.subtleDivider}` }}
-				>
-					{children}
-				</div>
-			)}
-			{footer && (
-				<div
-					style={{ borderTop: `1px solid ${toolApprovalTheme.subtleDivider}` }}
-				>
-					{footer}
-				</div>
-			)}
+			{children}
+			{footer}
 		</div>
 	);
 });

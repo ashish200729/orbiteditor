@@ -3,7 +3,7 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------------*/
 
-import React, { useState } from 'react';
+import React from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { ApprovalGhostButton } from '../../toolApproval/ApprovalButton.js';
 
@@ -23,15 +23,15 @@ export const askQuestionTheme = {
 	inputBg: 'var(--vscode-input-background)',
 	inputBorder: 'var(--vscode-input-border, var(--vscode-panel-border))',
 	toolbarHover: 'var(--vscode-toolbar-hoverBackground)',
-	subtleDivider: 'rgba(var(--vscode-void-border-3-rgb, 64, 64, 64), 0.2)',
+	subtleDivider: 'var(--void-border-3)',
 } as const;
 
 export const KbdHint = ({ children }: { children: React.ReactNode }) => (
 	<kbd
-		className="inline-flex items-center justify-center min-w-[1.25rem] px-1 py-px rounded text-[10px] font-sans leading-none"
+		className="inline-flex items-center justify-center min-w-[1.25rem] px-1 py-px rounded text-xs font-sans leading-none"
 		style={{
 			color: askQuestionTheme.descFg,
-			background: 'rgba(128, 128, 128, 0.12)',
+			background: 'var(--void-toolbar-hover-bg)',
 			border: `1px solid ${askQuestionTheme.subtleDivider}`,
 		}}
 	>
@@ -79,8 +79,8 @@ export const AskQuestionProgress = ({
 								background: isCurrent
 									? askQuestionTheme.focusBorder
 									: isPast
-										? 'rgba(128, 128, 128, 0.35)'
-										: 'rgba(128, 128, 128, 0.15)',
+										? 'var(--vscode-descriptionForeground)'
+										: 'var(--void-border-2)',
 								opacity: i <= activeIndex ? (canJump ? 0.85 : 1) : 0.7,
 							}}
 							onMouseEnter={canJump ? (e) => {
@@ -88,7 +88,7 @@ export const AskQuestionProgress = ({
 								(e.currentTarget as HTMLElement).style.opacity = '1';
 							} : undefined}
 							onMouseLeave={canJump ? (e) => {
-								(e.currentTarget as HTMLElement).style.background = 'rgba(128, 128, 128, 0.35)';
+								(e.currentTarget as HTMLElement).style.background = 'var(--vscode-descriptionForeground)';
 								(e.currentTarget as HTMLElement).style.opacity = '0.85';
 							} : undefined}
 						/>
@@ -142,58 +142,17 @@ export const AskQuestionOptionRow = ({
 	isOther = false,
 	onClick,
 }: OptionRowProps) => {
-	const [isHovered, setIsHovered] = useState(false);
-
-	const showHover = isInteractive && isHovered && !isSelected;
-	const rowBg = isSelected
-		? askQuestionTheme.selectedBg
-		: showHover
-			? askQuestionTheme.hoverBg
-			: 'transparent';
-	const rowColor = isSelected ? askQuestionTheme.selectedFg : askQuestionTheme.fg;
-	const badgeBg = isSelected
-		? askQuestionTheme.focusBorder
-		: showHover
-			? 'rgba(128, 128, 128, 0.14)'
-			: 'rgba(128, 128, 128, 0.08)';
-	const badgeColor = isSelected ? askQuestionTheme.buttonFg : askQuestionTheme.descFg;
-	const borderColor = isSelected
-		? askQuestionTheme.focusBorder
-		: showHover
-			? 'rgba(128, 128, 128, 0.22)'
-			: 'transparent';
-
 	return (
 		<button
 			type="button"
+			role='option'
+			aria-selected={isSelected}
 			disabled={!isInteractive}
 			onClick={onClick}
-			onMouseEnter={() => setIsHovered(true)}
-			onMouseLeave={() => setIsHovered(false)}
-			className="w-full flex items-center gap-2.5 py-2 px-2.5 rounded-md text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out"
-			style={{
-				background: rowBg,
-				color: rowColor,
-				border: `1px solid ${borderColor}`,
-				boxShadow: isSelected ? '0 0 0 1px rgba(0,0,0,0.04)' : undefined,
-				cursor: isInteractive ? 'pointer' : 'default',
-				opacity: isInteractive ? 1 : 0.55,
-			}}
+			className='@@ot-option'
 		>
-			<span
-				className="flex-shrink-0 w-[22px] h-[22px] flex items-center justify-center text-[10.5px] font-semibold rounded-md transition-colors duration-150"
-				style={{
-					background: badgeBg,
-					color: badgeColor,
-				}}
-			>
-				{letter}
-			</span>
-			<span
-				className={`flex-1 min-w-0 leading-snug text-[12.5px] ${isOther && !isSelected ? 'opacity-80' : ''}`}
-			>
-				{label}
-			</span>
+			<kbd aria-hidden>{letter}</kbd>
+			<span className={isOther && !isSelected ? 'opacity-80' : ''}>{label}</span>
 		</button>
 	);
 };
@@ -229,10 +188,9 @@ export const AskQuestionOtherInput = ({
 				onBack();
 			}
 		}}
-		className="w-full rounded-md px-2.5 py-2 text-[12.5px] outline-none transition-[border-color,box-shadow] duration-150"
+		className="w-full rounded-md px-2.5 py-2 text-sm outline-none transition-[border-color,box-shadow] duration-150"
 		style={{
-			marginLeft: '1.875rem',
-			maxWidth: 'calc(100% - 1.875rem)',
+			
 			color: askQuestionTheme.fg,
 			background: askQuestionTheme.inputBg,
 			border: `1px solid ${askQuestionTheme.inputBorder}`,

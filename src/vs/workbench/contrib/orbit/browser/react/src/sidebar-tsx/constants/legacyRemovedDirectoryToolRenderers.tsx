@@ -42,13 +42,14 @@ const GetDirTreeLegacyWrapper: ResultWrapper<string> = ({ toolMessage }) => {
 		iconTooltip: statusIconMeta?.tooltip,
 	}
 
-	if (params && 'uri' in params && params.uri) {
-		const rel = getRelative(params.uri as URI, accessor)
+	const folder: unknown = params?.uri
+	if (URI.isUri(folder)) {
+		const rel = getRelative(folder, accessor)
 		if (rel) componentParams.info = `Only search in ${rel}`
 	}
 
 	if (toolMessage.type === 'success') {
-		const { result } = toolMessage as { result: { str: string } }
+		const result = toolMessage.result as unknown as { str: string } // the shape these tools had before they were removed
 		componentParams.children = <ToolChildrenWrapper>
 			<SmallProseWrapper>
 				<ChatMarkdownRender
@@ -60,7 +61,7 @@ const GetDirTreeLegacyWrapper: ResultWrapper<string> = ({ toolMessage }) => {
 			</SmallProseWrapper>
 		</ToolChildrenWrapper>
 	} else if (toolMessage.type === 'tool_error') {
-		componentParams.desc1 = typeof toolMessage.result === 'string' ? toolMessage.result : String(toolMessage.result ?? '')
+		componentParams.desc1 = toolMessage.result
 		componentParams.isError = true
 	} else if (toolMessage.type === 'running_now') {
 		componentParams.isRunning = true
@@ -89,18 +90,17 @@ const LsDirLegacyWrapper: ResultWrapper<string> = ({ toolMessage }) => {
 		iconTooltip: statusIconMeta?.tooltip,
 	}
 
-	if (params && 'uri' in params && params.uri) {
-		const rel = getRelative(params.uri as URI, accessor)
+	const folder: unknown = params?.uri
+	if (URI.isUri(folder)) {
+		const rel = getRelative(folder, accessor)
 		if (rel) componentParams.info = `Only search in ${rel}`
 	}
 
 	if (toolMessage.type === 'success') {
-		const { result } = toolMessage as {
-			result: {
-				children?: { name: string; uri: URI; isDirectory: boolean }[] | null
-				hasNextPage?: boolean
-				itemsRemaining?: number
-			}
+		const result = toolMessage.result as unknown as {
+			children?: { name: string; uri: URI; isDirectory: boolean }[] | null
+			hasNextPage?: boolean
+			itemsRemaining?: number
 		}
 		componentParams.numResults = result.children?.length
 		componentParams.hasNextPage = result.hasNextPage
@@ -123,7 +123,7 @@ const LsDirLegacyWrapper: ResultWrapper<string> = ({ toolMessage }) => {
 				}
 			</ToolChildrenWrapper>
 	} else if (toolMessage.type === 'tool_error') {
-		componentParams.desc1 = typeof toolMessage.result === 'string' ? toolMessage.result : String(toolMessage.result ?? '')
+		componentParams.desc1 = toolMessage.result
 		componentParams.isError = true
 	} else if (toolMessage.type === 'running_now') {
 		componentParams.isRunning = true

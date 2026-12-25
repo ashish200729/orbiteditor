@@ -515,6 +515,8 @@ export interface IChatThreadService {
 	/** Release the current Shell/AwaitShell wait so the agent continues while the command keeps running. */
 	releaseRunningShellToBackground(threadId: string): void;
 	dismissStreamError(threadId: string): void;
+	/** Runs the agent again after an error, from the messages that are already there. */
+	retryAfterStreamError(threadId: string): void;
 
 	// call to edit a message
 	editUserMessageAndStreamResponse({ userMessage, messageIdx, threadId, _textQuotes }: { userMessage: string, messageIdx: number, threadId: string, _textQuotes?: TextQuoteAttachment[] }): Promise<void>;
@@ -1397,10 +1399,13 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 				if (pending) {
 					this._setStreamState(threadId, pending)
 				}
-			}, 50)
+			}, 32)
 			this._llmStreamThrottleByThread.set(threadId, scheduler)
 		}
-		scheduler.schedule()
+		// Throttle, not debounce: re-arming on every chunk shows nothing until the provider pauses.
+		if (!scheduler.isScheduled()) {
+			scheduler.schedule()
+		}
 	}
 
 	private _applyPendingLlmStreamStateIfAny(threadId: string) {
@@ -1919,6 +1924,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 			if (thread) {
 				const { todos, merge } = params as BuiltinToolCallParams['TodoWrite'];
 				this._setState({ allThreads: { ...this.state.allThreads, [threadId]: { ...thread, todoList: applyTodoWrite(thread.todoList ?? [], todos, merge) } } });
+				this._onDidChangeThreadTodoList.fire({ threadId });
 			}
 		}
 		return this._imagesOfToolResult(call, result)
@@ -2433,6 +2439,24 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 
 	dismissStreamError(threadId: string): void {
 		if (this.streamState[threadId]?.isRunning === undefined) this._setStreamState(threadId, undefined)
+	}
+
+	retryAfterStreamError(threadId: string): void {
+		const thread = this.state.allThreads[threadId]
+		if (!thread || !this.streamState[threadId]?.error) return
+		// Drop the half-written answer. Sent back, a trailing assistant message reads as a prefill and some providers reject it.
+		const end = thread.messages.findLastIndex(m => m.role !== 'assistant' && m.role !== 'interrupted_streaming_tool') + 1
+		if (end < thread.messages.length) {
+			const newThreads = { ...this.state.allThreads, [threadId]: { ...thread, messages: thread.messages.slice(0, end) } }
+			this._storeAllThreads(newThreads)
+			this._setState({ allThreads: newThreads })
+		}
+		this._setStreamState(threadId, undefined)
+		const turnSequence = this._nextTurnSequence(threadId)
+		this._wrapRunAgentToNotify(
+			this._runChatAgent({ threadId, ...this._currentModelSelectionProps(), turnSequence }),
+			threadId
+		)
 	}
 
 

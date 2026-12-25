@@ -218,16 +218,17 @@ export const AskQuestionCard = ({
 
 	return (
 		<div
-			className="orbit-card-enter w-full my-1"
+			className="w-full"
 			onClick={(e) => e.stopPropagation()}
 		>
 			<EditToolCardWrapper isAwaitingApproval={isInteractive} isRunning={isStreaming}>
 				{/* Header */}
 				<button
 					type="button"
-					className="w-full flex items-center gap-2 px-3 py-2.5 text-left select-none transition-colors duration-150"
+					className="w-full flex items-center gap-2 px-2.5 h-[30px] text-left select-none"
 					style={{ color: askQuestionTheme.fg }}
-					onClick={() => setIsOpen((v) => !v)}
+					aria-expanded={isOpen}
+				onClick={() => setIsOpen((v) => !v)}
 					onMouseEnter={(e) => { e.currentTarget.style.background = askQuestionTheme.hoverBg; }}
 					onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
 				>
@@ -277,7 +278,7 @@ export const AskQuestionCard = ({
 						<div
 							tabIndex={isInteractive ? 0 : undefined}
 							onKeyDown={handleCardKeyDown}
-							className="px-3 py-3 flex flex-col gap-3 outline-none"
+							className="px-2.5 py-2 flex flex-col gap-2 outline-none"
 							style={{ borderTop: `1px solid ${askQuestionTheme.subtleDivider}` }}
 						>
 								{/* Keyed on the question id so React remounts on nav, replaying the
@@ -285,28 +286,21 @@ export const AskQuestionCard = ({
 								    Agents pop-out. Direction: forward enters from right, back from left. */}
 								<div
 										key={currentQ.id}
-										className={`flex flex-col gap-3 ${slideDirection === -1 ? 'orbit-q-enter-left' : 'orbit-q-enter-right'}`}
+										className={`flex flex-col gap-2 ${slideDirection === -1 ? '@@orbit-q-enter-left' : '@@orbit-q-enter-right'}`}
 									>
 										<div className="flex gap-2.5 items-start">
-											<span
-												className="font-semibold text-[13px] flex-shrink-0 tabular-nums pt-px"
-												style={{ color: askQuestionTheme.descFg }}
-											>
-												{activeIdx + 1}.
-											</span>
 											<div className="flex-1 min-w-0 flex flex-col gap-1">
 												<p
-													className="m-0 text-[13px] font-medium leading-snug"
+													className="m-0 text-root leading-snug"
 													style={{ color: askQuestionTheme.fg }}
 												>
 													{currentQ.prompt}
 												</p>
 												{currentQ.allow_multiple && (
 													<span
-														className="text-[10px] uppercase tracking-wider self-start px-1.5 py-0.5 rounded"
+														className="text-xs self-start"
 														style={{
 															color: askQuestionTheme.descFg,
-															background: 'rgba(128, 128, 128, 0.1)',
 														}}
 													>
 														Select multiple
@@ -315,7 +309,7 @@ export const AskQuestionCard = ({
 											</div>
 										</div>
 
-										<div className="flex flex-col gap-1 pl-1">
+										<div className="flex flex-col gap-0.5 -mx-1" role='listbox' aria-label={currentQ.prompt} aria-multiselectable={!!currentQ.allow_multiple}>
 											{currentQ.options.map((opt, i) => (
 												<AskQuestionOptionRow
 													key={opt.id}
@@ -348,8 +342,7 @@ export const AskQuestionCard = ({
 								</div>
 
 					<div
-						className="flex items-center justify-end gap-2 pt-1 min-h-[30px]"
-						style={{ borderTop: `1px solid ${askQuestionTheme.subtleDivider}` }}
+						className="flex items-center justify-end gap-1"
 					>
 						<ApprovalGhostButton
 							disabled={!isInteractive}

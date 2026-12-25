@@ -3,13 +3,13 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------------*/
 
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { ToolName, approvalTypeOfBuiltinToolName, ToolApprovalType } from '../../../../../../common/toolsServiceTypes.js';
 import { isABuiltinToolName } from '../../../../../../common/prompt/prompts.js';
 import { webHostOf } from '../../../../../../common/webTools.js';
 import { useAccessor, useChatThreadsStreamState } from '../../../util/services.js';
 import { useIsReadOnlyChat } from '../../contexts/ReadOnlyChatContext.js';
-import { toolApprovalTheme } from './toolApprovalTheme.js';
+import { useConnectedDocument } from '../../contexts/ConnectedWindowContext.js';
 import {
 	getRunActionLabel,
 	getSkipLabel,
@@ -24,24 +24,6 @@ import {
 	ApprovalPrimaryButton,
 } from './ApprovalButton.js';
 
-/**
- * Footer actions for the tool approval card — compact cluster:
- * `Skip · Always Run · Run ↵` (right-aligned).
- *
- * Same backend calls as before (`approveLatestToolRequest` /
- * `rejectLatestToolRequest`), same metrics events, same `isReadOnlyChat` /
- * `isDisabled` / `isDifferentPending` gating. What changed:
- *  - Copy: Skip / Always Run / Run (or "Approve" for non-terminal categories)
- *    instead of Deny / Approve / "Always allow X".
- *  - The separate auto-approve toggle switch is gone from this footer. It is
- *    collapsed into the single **Always Run** button: one click both flips
- *    the `autoApprove[type]` setting AND approves the current call — the same
- *    two existing service calls, fired together, no new state introduced.
- *    (The `ToolApprovalAutoApproveToggle` component itself is untouched —
- *    Settings.tsx still re-exports it as `ToolApprovalTypeSwitch`.)
- *  - Visuals come from the shared `ApprovalButton` primitives so the generic
- *    card, edit-diff card, and AskQuestion wizard share one button language.
- */
 export type ToolApprovalActionsProps = {
 	toolName: ToolName;
 	toolId: string;
@@ -51,6 +33,17 @@ export type ToolApprovalActionsProps = {
 	approveAriaOverride?: string;
 };
 
+const isTyping = (target: EventTarget | null): boolean => {
+	const field = target as Partial<HTMLTextAreaElement> | null;
+	return typeof field?.value === 'string' && field.value.length > 0;
+};
+
+/**
+ * The footer of a card that waits for the user: Skip, Always Run, Run.
+ *
+ * The keys work from anywhere in the chat while the composer is empty, so the user can keep the
+ * cursor there: Enter approves, Ctrl/Cmd+Backspace skips. Ctrl/Cmd+Enter approves in any case.
+ */
 export const ToolApprovalActions = ({
 	toolName,
 	toolId,
@@ -64,118 +57,98 @@ export const ToolApprovalActions = ({
 	const metricsService = accessor.get('IMetricsService');
 	const voidSettingsService = accessor.get('IVoidSettingsService');
 	const streamState = useChatThreadsStreamState(threadId);
+	const doc = useConnectedDocument();
+	const rootRef = useRef<HTMLDivElement | null>(null);
 
 	const isAwaiting = streamState?.isRunning === 'awaiting_user';
 	const pendingToolRequestId = isAwaiting ? streamState.pendingToolRequestId : undefined;
 	const isDifferentPending = !!(pendingToolRequestId && pendingToolRequestId !== toolId);
 	const isDisabled = !isAwaiting || isDifferentPending;
 
-	// Reading a page is approved per site: "always allow" must not open every other site too.
-	const webUrl = toolName === 'WebFetch' ? chatThreadsService.state.allThreads[threadId]?.messages.findLast(m => m.role === 'tool' && m.id === toolId) : undefined;
-	const webHost = webUrl?.role === 'tool' && typeof webUrl.rawParams?.url === 'string' ? webHostOf(webUrl.rawParams.url) : undefined;
-
-	const onAccept = useCallback(() => {
-		try {
-			chatThreadsService.approveLatestToolRequest(threadId, toolId);
-			metricsService.capture('Tool Request Accepted', {});
-		} catch (e) { console.error('Error while approving message in chat:', e); }
-	}, [chatThreadsService, metricsService, threadId, toolId]);
-
-	const onReject = useCallback(() => {
-		try {
-			chatThreadsService.rejectLatestToolRequest(threadId, toolId);
-		} catch (e) { console.error('Error while approving message in chat:', e); }
-		metricsService.capture('Tool Request Rejected', {});
-	}, [chatThreadsService, metricsService, threadId, toolId]);
-
-	/**
-	 * Combined "Always Run" action: flip the auto-approve setting for this
-	 * tool's category to true, then approve the current call. One click, two
-	 * existing service calls, no new state. Order matters — set the flag first
-	 * so that by the time the approval resolves the setting already reflects
-	 * the user's intent (and the Settings page updates in the same render).
-	 */
-	const onAlwaysRun = useCallback(() => {
-		if (isDisabled) return;
-		const type = isABuiltinToolName(toolName)
-			? approvalTypeOfBuiltinToolName[toolName]
-			: 'MCP tools';
-		if (!type) return;
-		try {
-			if (webHost) {
-				const { webFetchAllowedHosts } = voidSettingsService.state.globalSettings;
-				voidSettingsService.setGlobalSetting('webFetchAllowedHosts', [...new Set([...webFetchAllowedHosts ?? [], webHost])]);
-			} else {
-				voidSettingsService.setGlobalSetting('autoApprove', {
-					...voidSettingsService.state.globalSettings.autoApprove,
-					[type]: true,
-				});
-			}
-			metricsService.capture('Tool Auto-Accept Toggle', { enabled: true });
-		} catch (e) { console.error('Error while enabling auto-approve:', e); }
-		try {
-			chatThreadsService.approveLatestToolRequest(threadId, toolId);
-			metricsService.capture('Tool Request Accepted', {});
-		} catch (e) { console.error('Error while approving message in chat:', e); }
-	}, [isDisabled, toolName, webHost, voidSettingsService, metricsService, chatThreadsService, threadId, toolId]);
-
-	if (isReadOnlyChat) return null;
-
-	if (!toolId) {
-		console.warn('ToolApprovalActions: Missing tool ID for tool:', toolName);
-		return null;
-	}
-
 	const approvalType: ToolApprovalType | undefined = isABuiltinToolName(toolName)
 		? approvalTypeOfBuiltinToolName[toolName]
 		: 'MCP tools';
 
-	const runLabel = approveLabelOverride ?? getRunActionLabel(approvalType);
-	const runAria = approveAriaOverride ?? getApproveAriaLabel(approvalType);
-	const skipLabel = getSkipLabel();
-	const skipAria = getSkipAriaLabel(approvalType);
-	const alwaysRunLabel = webHost ? 'Always allow site' : getAlwaysRunLabel(approvalType);
-	const alwaysRunAria = getAlwaysRunAriaLabel(approvalType);
+	// Reading a page is approved per site: "always allow" must not open every other site too.
+	const webMessage = toolName === 'WebFetch' ? chatThreadsService.state.allThreads[threadId]?.messages.findLast(m => m.role === 'tool' && m.id === toolId) : undefined;
+	const webHost = webMessage?.role === 'tool' && typeof webMessage.rawParams?.url === 'string' ? webHostOf(webMessage.rawParams.url) : undefined;
+
+	const onAccept = useCallback(() => {
+		chatThreadsService.approveLatestToolRequest(threadId, toolId);
+		metricsService.capture('Tool Request Accepted', {});
+	}, [chatThreadsService, metricsService, threadId, toolId]);
+
+	const onReject = useCallback(() => {
+		chatThreadsService.rejectLatestToolRequest(threadId, toolId);
+		metricsService.capture('Tool Request Rejected', {});
+	}, [chatThreadsService, metricsService, threadId, toolId]);
+
+	const onAlwaysRun = useCallback(() => {
+		if (!approvalType) return;
+		// The setting goes first, so the run that this approval starts already sees it.
+		if (webHost) {
+			voidSettingsService.setGlobalSetting('webFetchAllowedHosts', [...new Set([...voidSettingsService.state.globalSettings.webFetchAllowedHosts ?? [], webHost])]);
+		} else {
+			voidSettingsService.setGlobalSetting('autoApprove', {
+				...voidSettingsService.state.globalSettings.autoApprove,
+				[approvalType]: true,
+			});
+		}
+		metricsService.capture('Tool Auto-Accept Toggle', { enabled: true });
+		onAccept();
+	}, [approvalType, webHost, voidSettingsService, metricsService, onAccept]);
+
+	const canUseKeys = !isReadOnlyChat && !isDisabled;
+	useEffect(() => {
+		if (!canUseKeys) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			// The transcript and the composer share a parent; keys pressed in an editor are not for this card.
+			const chat = rootRef.current?.closest('[data-orbit-transcript]')?.parentElement?.parentElement;
+			const target = event.target as HTMLElement | null;
+			if (!chat || !target || !chat.contains(target) || event.isComposing || event.shiftKey || event.altKey) return;
+			const hasModifier = event.ctrlKey || event.metaKey;
+			const isOnControl = !!target.closest('button, a, [role="button"], summary');
+			const isApprove = event.key === 'Enter' && (hasModifier || (!isTyping(target) && !isOnControl));
+			const isSkip = event.key === 'Backspace' && hasModifier && !isTyping(target);
+			if (!isApprove && !isSkip) return;
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			isApprove ? onAccept() : onReject();
+		};
+		doc.addEventListener('keydown', onKeyDown, true);
+		return () => doc.removeEventListener('keydown', onKeyDown, true);
+	}, [canUseKeys, doc, onAccept, onReject]);
+
+	if (isReadOnlyChat) return null;
+
+	const isMac = /Mac/.test(doc.defaultView?.navigator.platform ?? '');
 
 	return (
-		<div
-			className="flex items-center justify-end gap-2 px-3 py-2 flex-wrap"
-			role="group"
-			aria-label="Tool approval actions"
-		>
-			{isDifferentPending && (
-				<span
-					className="text-[10.5px] italic truncate mr-auto"
-					style={{ color: toolApprovalTheme.descFg }}
-					data-tooltip-id="void-tooltip"
-					data-tooltip-content="Another action is waiting for your response first"
-					data-tooltip-place="top"
+		<div ref={rootRef} className='@@ot-approval' role='group' aria-label='Tool approval'>
+			{isDifferentPending
+				? <span className='@@ot-approval-note'>Waiting for the action above</span>
+				: <ApprovalGhostButton disabled={isDisabled} ariaLabel={getSkipAriaLabel(approvalType)} onClick={onReject}>
+					{getSkipLabel()}
+					<kbd aria-hidden>{isMac ? '⌘⌫' : 'Ctrl+⌫'}</kbd>
+				</ApprovalGhostButton>}
+			<span className='flex-1' />
+			{approvalType && (
+				<ApprovalPillButton
+					disabled={isDisabled}
+					ariaLabel={getAlwaysRunAriaLabel(approvalType)}
+					onClick={onAlwaysRun}
+					title={webHost ? `Read this page, and other pages on ${webHost} without asking` : `Approve this and stop asking about ${approvalType}. You can change this in Orbit Settings.`}
 				>
-					Waiting for another action first
-				</span>
+					{webHost ? 'Always allow site' : getAlwaysRunLabel(approvalType)}
+				</ApprovalPillButton>
 			)}
-			<ApprovalGhostButton
-				disabled={isDisabled}
-				ariaLabel={skipAria}
-				onClick={onReject}
-			>
-				{skipLabel}
-			</ApprovalGhostButton>
-			<ApprovalPillButton
-				disabled={isDisabled}
-				ariaLabel={alwaysRunAria}
-				onClick={onAlwaysRun}
-				title={webHost ? `Read this page, and other pages on ${webHost} without asking` : `Approve this run and enable auto-approve for ${approvalType ?? 'this tool category'}`}
-			>
-				{alwaysRunLabel}
-			</ApprovalPillButton>
 			<ApprovalPrimaryButton
 				disabled={isDisabled}
-				ariaLabel={runAria}
+				ariaLabel={approveAriaOverride ?? getApproveAriaLabel(approvalType)}
 				onClick={onAccept}
 				showEnterHint
 			>
-				{runLabel}
+				{approveLabelOverride ?? getRunActionLabel(approvalType)}
 			</ApprovalPrimaryButton>
 		</div>
 	);

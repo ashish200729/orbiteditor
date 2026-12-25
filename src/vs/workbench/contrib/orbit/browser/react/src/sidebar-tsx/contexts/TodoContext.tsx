@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import React, { createContext, useContext, useRef, useState, useCallback, useEffect, useMemo } from 'react';
-import { TodoItem } from '../../../../../../common/chatThreadServiceTypes.js';
+import { TodoItem } from '../../../../../common/chatThreadServiceTypes.js';
 import { normalizeTodoList, todoListsEqual, pickHydratedTodoList, pickLiveTodoList } from '../components/toolResults/todo/todoState.js';
 
 export type TodoState = {

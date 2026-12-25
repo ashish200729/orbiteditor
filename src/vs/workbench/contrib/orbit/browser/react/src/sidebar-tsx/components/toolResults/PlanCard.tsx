@@ -4,10 +4,10 @@
  *--------------------------------------------------------------------------------------------*/
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, FolderDown, ListChecks } from 'lucide-react';
+import { ChevronRight, FolderDown, ListChecks } from 'lucide-react';
 import { CollapsibleSection } from '../wrappers/CollapsibleSection.js';
 import { URI } from '../../../../../../../../../base/common/uri.js';
-import { ToolChildrenWrapper } from '../toolWrappers/ToolChildrenWrapper.js';
+import { IconAction } from '../../../markdown/IconAction.js';
 import { EditToolCardWrapper } from '../editTool/EditToolCardWrapper.js';
 import { ApprovalGhostButton } from '../toolApproval/ApprovalButton.js';
 import { PlanTodoItem } from '../../../../../../common/toolsServiceTypes.js';
@@ -113,146 +113,42 @@ export const PlanCard = ({
 	const isEmpty = !hasOverview && !hasTodos;
 
 	return (
-		<ToolChildrenWrapper disableOverflowY disableMaxHeight>
-			<EditToolCardWrapper className="relative overflow-hidden">
-				{/* Header */}
-				<div
-					className="flex items-center gap-2 px-2.5 py-1.5 select-none group cursor-pointer"
-					onClick={() => setCollapsed(v => !v)}
-					style={{ minHeight: '26px' }}
-				>
-					<ChevronDown
-						size={10}
-						strokeWidth={2.5}
-						className={`text-void-fg-4/40 flex-shrink-0 transition-all duration-200 ease-out ${collapsed ? '' : 'rotate-180 text-void-fg-4/60'}`}
-						aria-hidden
-					/>
-					<ListChecks
-						size={13}
-						className="shrink-0 text-void-fg-4/60"
-						strokeWidth={2}
-						aria-hidden
-					/>
-					<span
-						className="text-[12px] font-medium text-void-fg-2/90 flex-1 min-w-0 truncate"
-						title={savedPath ?? displayTitle}
-					>
-						{displayFilename}
-					</span>
-					<div className="flex items-center gap-0.5 shrink-0 ml-auto" onClick={(e) => e.stopPropagation()}>
-						{!isSaved && (
-							<button
-								type="button"
-								className="p-1.5 rounded text-void-fg-4/60 hover:text-void-fg-1 hover:bg-white/5 transition-colors duration-150"
-								onClick={handleSave}
-								aria-label="Save to workspace"
-								title="Save to workspace"
-							>
-								<FolderDown size={13} strokeWidth={1.75} />
-							</button>
-						)}
-						<div className="w-px h-3.5 bg-void-border-3/40" aria-hidden />
-						<button
-							type="button"
-							className="p-1.5 rounded text-void-fg-4/60 hover:text-void-fg-1 hover:bg-white/5 transition-colors duration-150"
-							onClick={() => setCollapsed(v => !v)}
-							aria-label={collapsed ? 'Expand plan' : 'Collapse plan'}
-							aria-expanded={!collapsed}
-							title={collapsed ? 'Expand' : 'Collapse'}
-						>
-							<ChevronDown
-								size={13}
-								strokeWidth={1.75}
-								className={`transition-transform duration-200 ${collapsed ? '' : 'rotate-180'}`}
-							/>
-						</button>
-					</div>
+		<EditToolCardWrapper>
+			<div className='@@ot-card-header'>
+				<button type='button' className='@@ot-shell-header' onClick={() => setCollapsed(v => !v)} aria-expanded={!collapsed} title={savedPath ?? displayTitle}>
+					<ChevronRight size={12} className='@@ot-row-caret' aria-hidden />
+					<ListChecks size={14} strokeWidth={1.75} className='shrink-0 opacity-70' aria-hidden />
+					<span className='text-sm truncate min-w-0'>{displayFilename}</span>
+				</button>
+				{!isSaved && <IconAction Icon={FolderDown} label='Save to workspace' onClick={handleSave} />}
+			</div>
+
+			<CollapsibleSection isOpen={!collapsed} duration={0.15}>
+				<div className='@@ot-plan'>
+					<h3>{displayTitle}</h3>
+					{hasOverview && <p className='line-clamp-2' title={displayOverview}>{displayOverview}</p>}
+					{hasTodos && (
+						<div>
+							{visibleTodos.map(todo => <TodoRow key={todo.id} todo={todo} />)}
+							<div className='flex items-center'>
+								{hasMoreTodos && (
+									<button type='button' className='@@ot-text-action' onClick={() => setShowAllTodos(v => !v)} aria-expanded={showAllTodos}>
+										{showAllTodos ? 'Show less' : `Show all ${displayTodos.length} steps`}
+									</button>
+								)}
+								<span className='@@ot-todo-count' aria-label={`${completedCount} of ${displayTodos.length} done`}>{completedCount}/{displayTodos.length}</span>
+							</div>
+						</div>
+					)}
+					{isEmpty && <p>This plan has no overview or steps yet. Open it to add some.</p>}
 				</div>
-
-				{/* Body — window-agnostic collapse (framer height:'auto' measures via the
-				    main-window getComputedStyle and hides content in the Agents pop-out). */}
-				<CollapsibleSection isOpen={!collapsed} duration={0.2}>
-					<div
-						className="border-t"
-						style={{ borderColor: 'rgba(var(--vscode-void-border-3-rgb, 64, 64, 64), 0.15)' }}
-					>
-						<div
-								className="orbit-card-enter flex flex-col gap-2 px-2.5 pt-2.5 pb-2"
-							>
-								<h3 className="text-void-fg-0 text-[13px] font-semibold leading-tight tracking-tight m-0">
-									{displayTitle}
-								</h3>
-
-								{hasOverview && (
-									<p
-										className="text-void-fg-2 text-[12px] leading-[1.5] m-0 break-words line-clamp-2"
-										title={displayOverview}
-									>
-										{displayOverview}
-									</p>
-								)}
-
-								{hasTodos && (
-									<div
-										className="rounded-lg border px-2.5 py-2 flex flex-col gap-1"
-										style={{
-											borderColor: 'rgba(var(--vscode-void-border-3-rgb, 64, 64, 64), 0.2)',
-											backgroundColor: 'color-mix(in srgb, var(--vscode-editor-background) 60%, transparent)',
-										}}
-									>
-										<div className="flex items-center justify-between text-void-fg-4 text-[11px] font-medium tracking-wide">
-											<span>{displayTodos.length} To-do{displayTodos.length !== 1 ? 's' : ''}</span>
-											<span className="tabular-nums">{completedCount}/{displayTodos.length}</span>
-										</div>
-										<div className="flex flex-col gap-1">
-											{visibleTodos.map(todo => (
-												<TodoRow key={todo.id} todo={todo} compact />
-											))}
-										</div>
-										{hasMoreTodos && (
-											<button
-												type="button"
-												className="self-start mt-0.5 rounded px-1 py-0.5 transition-colors hover:bg-[var(--vscode-list-hoverBackground)] text-[11px] text-void-fg-4"
-												onClick={() => setShowAllTodos(v => !v)}
-												aria-expanded={showAllTodos}
-											>
-												{showAllTodos ? 'Show less' : `Show all ${displayTodos.length} steps`}
-											</button>
-										)}
-									</div>
-								)}
-
-								{isEmpty && (
-									<p className="text-void-fg-4 text-[11.5px] leading-[1.5] m-0 italic">
-										This plan has no overview or steps yet. Open the plan to add detail.
-									</p>
-								)}
-							</div>
-
-							{/* Footer */}
-							<div
-								className="flex items-center justify-between gap-2 border-t px-2.5 py-1.5"
-								style={{ borderColor: 'rgba(var(--vscode-void-border-3-rgb, 64, 64, 64), 0.15)' }}
-							>
-								<ApprovalGhostButton
-									onClick={handleViewPlan}
-									ariaLabel="View plan"
-									title={savedPath ?? 'Open plan'}
-								>
-									View Plan
-								</ApprovalGhostButton>
-								<div className="flex items-center gap-2 min-w-0 shrink-0">
-									<ModelDropdown featureName="Chat" className="text-[11px]" />
-									<PlanBuildButton
-										threadId={threadId}
-										isDraft={isDraft}
-										onBuild={handleBuild}
-									/>
-								</div>
-							</div>
-					</div>
-				</CollapsibleSection>
-			</EditToolCardWrapper>
-		</ToolChildrenWrapper>
+				<div className='@@ot-approval'>
+					<ApprovalGhostButton onClick={handleViewPlan} ariaLabel='View plan' title={savedPath ?? 'Open plan'}>View Plan</ApprovalGhostButton>
+					<span className='flex-1' />
+					<ModelDropdown featureName='Chat' className='text-xs' />
+					<PlanBuildButton threadId={threadId} isDraft={isDraft} onBuild={handleBuild} />
+				</div>
+			</CollapsibleSection>
+		</EditToolCardWrapper>
 	);
 };

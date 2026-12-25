@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { ToolMessage } from '../../../../../../common/chatThreadServiceTypes.js';
+import type { useAccessor } from '../../../util/services.js';
 import type { SubAgentPopupStatus } from './SubAgentPopup.js';
 
 export type TaskToolMessage = Exclude<ToolMessage<'task'>, { type: 'invalid_params' }>;
@@ -32,12 +33,6 @@ export const getTaskToolRejectedStatusLine = (toolMessage: TaskToolMessage): str
 };
 
 /** Stop one sub-agent only — does not abort the parent agent or sibling sub-agents. */
-export const stopTaskTool = (
-	accessor: { get: (id: string) => unknown },
-	_toolMessage: TaskToolMessage,
-	threadId: string,
-	toolId: string,
-): void => {
-	(accessor.get('IChatThreadService') as { cancelTaskTool: (threadId: string, toolId: string) => void })
-		.cancelTaskTool(threadId, toolId);
+export const stopTaskTool = (accessor: ReturnType<typeof useAccessor>, threadId: string, toolId: string): void => {
+	accessor.get('IChatThreadService').cancelTaskTool(threadId, toolId);
 };

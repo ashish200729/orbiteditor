@@ -3,7 +3,7 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------------*/
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { TextShimmer } from '../../../util/TextShimmer.js';
 import { CollapsibleSection } from '../wrappers/CollapsibleSection.js';
@@ -12,6 +12,8 @@ interface ReasoningWrapperProps {
 	isDoneReasoning: boolean;
 	isStreaming: boolean;
 	reasoningContentLength?: number;
+	/** Names the message, so the time measured while it streamed is still known once it is finished. */
+	durationKey: string;
 	children: React.ReactNode;
 }
 
@@ -25,40 +27,31 @@ const formatThoughtDuration = (totalSeconds: number): string => {
 	return remainder > 0 ? `${minutes}m ${remainder}s` : `${minutes}m`;
 };
 
-const estimateDurationSeconds = (contentLength: number): number => {
-	// Rough estimate for committed messages loaded without live timing data
-	return Math.max(1, Math.round(contentLength / 90));
-};
+/** Measured while streaming. A chat that is loaded from disk has no timing, and its label says only "Thought". */
+const measuredDurations = new Map<string, number>();
 
 export const ReasoningWrapper = ({
 	isDoneReasoning,
 	isStreaming,
 	reasoningContentLength = 0,
+	durationKey,
 	children,
 }: ReasoningWrapperProps) => {
 	const isActivelyThinking = isStreaming && !isDoneReasoning;
 	const [isOpen, setIsOpen] = useState(isActivelyThinking);
-	const [durationSeconds, setDurationSeconds] = useState<number | null>(null);
+	const durationSeconds = measuredDurations.get(durationKey);
 	const startTimeRef = useRef<number | null>(null);
 	const contentRef = useRef<HTMLDivElement | null>(null);
+	const contentId = useId();
 	const wasActivelyThinkingRef = useRef(isActivelyThinking);
 
-	// Track live duration while reasoning streams
+	// Saved at every step rather than at the end: a message that thinks and then calls a tool is replaced
+	// by its finished copy without ever showing that it is done.
 	useEffect(() => {
-		if (isActivelyThinking) {
-			if (startTimeRef.current === null) {
-				startTimeRef.current = Date.now();
-			}
-			setIsOpen(true);
-			return;
-		}
-
-		if (startTimeRef.current !== null) {
-			const elapsed = (Date.now() - startTimeRef.current) / 1000;
-			setDurationSeconds(elapsed);
-			startTimeRef.current = null;
-		}
-	}, [isActivelyThinking]);
+		if (!isActivelyThinking) return;
+		startTimeRef.current ??= Date.now();
+		measuredDurations.set(durationKey, (Date.now() - startTimeRef.current) / 1000);
+	}, [isActivelyThinking, durationKey, reasoningContentLength]);
 
 	// Collapse to summary pill when reasoning finishes (keep header visible)
 	useEffect(() => {
@@ -67,13 +60,6 @@ export const ReasoningWrapper = ({
 		}
 		wasActivelyThinkingRef.current = isActivelyThinking;
 	}, [isActivelyThinking]);
-
-	// Estimate duration for committed messages without live timing
-	useEffect(() => {
-		if (!isStreaming && isDoneReasoning && durationSeconds === null && reasoningContentLength > 0) {
-			setDurationSeconds(estimateDurationSeconds(reasoningContentLength));
-		}
-	}, [isStreaming, isDoneReasoning, durationSeconds, reasoningContentLength]);
 
 	// Auto-scroll while actively thinking and expanded
 	useEffect(() => {
@@ -92,71 +78,27 @@ export const ReasoningWrapper = ({
 		setIsOpen(prev => !prev);
 	}, []);
 
-	const handleKeyDown = (e: React.KeyboardEvent) => {
-		if (e.key === 'Enter' || e.key === ' ') {
-			e.preventDefault();
-			toggleOpen();
-		}
-	};
-
 	const label = isActivelyThinking
 		? 'Thinking'
-		: durationSeconds !== null
+		: durationSeconds !== undefined
 			? `Thought for ${formatThoughtDuration(durationSeconds)}`
 			: 'Thought';
 
 	return (
-		<div className="my-1">
-			<button
-				type="button"
-				onClick={toggleOpen}
-				onKeyDown={handleKeyDown}
-				aria-expanded={isOpen}
-				aria-controls="reasoning-content"
-				className={`
-					group flex items-center gap-1.5 w-full
-					bg-transparent border-none p-0 py-0.5
-					cursor-pointer select-none
-					text-void-fg-4 text-[12px]
-					opacity-70 hover:opacity-100
-					transition-opacity duration-150 ease-out
-				`}
-			>
-				<ChevronRight
-					size={11}
-					strokeWidth={2.5}
-					className={`
-						flex-shrink-0 text-void-fg-4/50
-						transition-transform duration-200 ease-out
-						${isOpen ? 'rotate-90' : 'rotate-0'}
-					`}
-					aria-hidden="true"
-				/>
-				{isActivelyThinking ? (
-					<span
-						className="font-medium"
-						style={{ color: 'var(--vscode-descriptionForeground)' }}
-					>
-						<TextShimmer duration={2.5} spread={2}>
-							{label}
-						</TextShimmer>
-					</span>
-				) : (
-					<span className="font-medium truncate">{label}</span>
-				)}
+		<div>
+			<button type='button' className='@@ot-row' onClick={toggleOpen} aria-expanded={isOpen} aria-controls={contentId}>
+				<ChevronRight size={12} className='@@ot-row-caret' aria-hidden />
+				{isActivelyThinking ? <TextShimmer duration={2} spread={2}>{label}</TextShimmer> : <span className='truncate'>{label}</span>}
 			</button>
 
-			<CollapsibleSection isOpen={isOpen} contentClassName="mt-1.5 pl-4 border-l border-void-border-3/25">
+			<CollapsibleSection isOpen={isOpen} contentClassName='@@ot-row-children'>
 				<div
-					id="reasoning-content"
-					role="region"
-					aria-label="Reasoning content"
+					id={contentId}
+					role='region'
+					aria-label='Reasoning'
 					ref={contentRef}
-					className="
-						max-h-[240px] overflow-y-auto
-						text-void-fg-4 text-[13px] leading-relaxed
-						void-custom-scrollable
-					"
+					className='@@ot-thought'
+					data-streaming={isActivelyThinking}
 				>
 					{children}
 				</div>

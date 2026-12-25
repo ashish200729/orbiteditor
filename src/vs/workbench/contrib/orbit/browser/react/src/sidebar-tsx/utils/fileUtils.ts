@@ -3,6 +3,7 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------------*/
 
+import type { useAccessor } from '../../util/services.js'
 import { URI } from '../../../../../../../../base/common/uri.js'
 
 /** Converts an LLM path string (absolute path or file:// / vscode-remote:// URI) to a URI. */
@@ -23,16 +24,16 @@ const pathStringOf = (uri: URI | { fsPath?: string; path?: string } | string | n
 	return uri.fsPath ?? uri.path ?? '';
 }
 
-export const getRelative = (uri: any, accessor: any) => {
+export const getRelative = (uri: URI | undefined, accessor: ReturnType<typeof useAccessor>): string | undefined => {
 	const fsPath = pathStringOf(uri);
-	if (!fsPath) {
+	if (!uri || !fsPath) {
 		return undefined;
 	}
 	const workspaceContextService = accessor.get('IWorkspaceContextService')
 	let path: string
 	const isInside = workspaceContextService.isInsideWorkspace(uri)
 	if (isInside) {
-		const f = workspaceContextService.getWorkspace().folders.find((f: any) => fsPath.startsWith(f.uri.fsPath))
+		const f = workspaceContextService.getWorkspace().folders.find(f => fsPath.startsWith(f.uri.fsPath))
 		if (f?.uri?.fsPath) { path = fsPath.replace(f.uri.fsPath, '') }
 		else { path = fsPath }
 	}
@@ -69,43 +70,8 @@ export const getBasename = (pathStr: string | null | undefined, parts: number = 
 	return allParts.slice(-parts).join('/')
 }
 
-// Open file utility function
-export const voidOpenFileFn = (
-	uri: any,
-	accessor: any,
-	range?: [number, number]
-) => {
-	const commandService = accessor.get('ICommandService')
-	const editorService = accessor.get('ICodeEditorService')
-
-	// Get editor selection from CodeSelection range
-	let editorSelection = undefined;
-
-	// If we have a selection, create an editor selection from the range
-	if (range) {
-		editorSelection = {
-			startLineNumber: range[0],
-			startColumn: 1,
-			endLineNumber: range[1],
-			endColumn: Number.MAX_SAFE_INTEGER,
-		};
-	}
-
-	// open the file
-	commandService.executeCommand('vscode.open', uri).then(() => {
-
-		// select the text
-		setTimeout(() => {
-			if (!editorSelection) return;
-
-			const editor = editorService.getActiveCodeEditor()
-			if (!editor) return;
-
-			editor.setSelection(editorSelection)
-			editor.revealRange(editorSelection, 0 /* ScrollType.Immediate */)
-
-		}, 50) // needed when document was just opened and needs to initialize
-
-	})
-
+/** Opens a file, with `range` lines selected when given. */
+export const voidOpenFileFn = (uri: URI, accessor: ReturnType<typeof useAccessor>, range?: [startLine: number, endLine: number]) => {
+	const selection = range && { startLineNumber: range[0], startColumn: 1, endLineNumber: range[1], endColumn: Number.MAX_SAFE_INTEGER };
+	void accessor.get('ICommandService').executeCommand('_workbench.open', uri, [undefined, selection ? { selection } : {}]);
 };

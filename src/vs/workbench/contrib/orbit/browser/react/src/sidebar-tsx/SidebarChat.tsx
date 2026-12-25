@@ -14,7 +14,7 @@ import { imageSupportNotice } from '../../../../common/modelCapabilities.js';
 import { explainModelAvailability, JIT_SYNC_RECOVERABLE_CODES } from '../../../../common/runner/runnerProviderIntegration.js';
 import type { ProviderName } from '../../../../common/orbitSettingsTypes.js';
 import { remoteTaskChatMessages, remoteTaskHistoryAnchor, shouldSkipRemoteUserMessage } from '../../../../common/runner/remoteTaskChatMessages.js';
-import { remoteChatStatusLineLabel, remoteTaskUiPhase, remoteTaskUiPhaseLabel, type RemoteSubmitStage } from '../../../../common/runner/remoteTaskUiStatus.js';
+import { remoteChatStatusLineLabel, remoteTaskUiPhase, type RemoteSubmitStage } from '../../../../common/runner/remoteTaskUiStatus.js';
 import { RemoteSubmitAlert } from './components/runner/RemoteSubmitAlert.js';
 import { RemoteSubmitProgress } from './components/runner/RemoteSubmitProgress.js';
 
@@ -70,7 +70,6 @@ import {
 
 // Extracted hooks
 import { useChatScrollPolicy } from './hooks/useChatScrollPolicy.js';
-import { useStickyUserMessages } from './hooks/useStickyUserMessages.js';
 import { TextQuoteCards } from './components/chat/TextQuoteCards.js';
 import { ChatSelectionToolbar } from './components/chat/ChatSelectionToolbar.js';
 
@@ -444,22 +443,7 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 	const activeRemotePhase = activeRemoteTask
 		? remoteTaskUiPhase(activeRemoteTask, remoteTaskService.getLiveState(activeRemoteTask.taskId))
 		: 'idle' as const
-	const remotePhaseLabel = (isRemoteRunning && activeRemotePhase !== 'idle')
-		? remoteTaskUiPhaseLabel(activeRemotePhase)
-		: undefined
 	const activeRemoteLive = activeRemoteTask ? remoteTaskService.getLiveState(activeRemoteTask.taskId) : undefined
-	// Surface a failed remote task (terminal FAILED/CANCELLED/TIMED_OUT/LOST) as
-	// "Failed" in the command bar instead of "Done" so the user sees the turn
-	// ended badly even if the inline card is scrolled out of view.
-	// Only when nothing is in-flight: activeRemoteTaskOnThread === isRemoteRunning,
-	// so requiring both was mutually exclusive and always false.
-	const latestTerminalRemote = [...tasksForThread].reverse().find(task =>
-		REMOTE_TERMINAL_STATES.has(task.state)
-	)
-	const remoteFailed = !isRemoteRunning
-		&& !!latestTerminalRemote
-		&& latestTerminalRemote.state !== 'COMPLETED'
-		&& !!latestTerminalRemote.lastError
 	const displayedRunningState = localIsRunning
 		?? (remotePendingApproval ? 'awaiting_user' : (isRemoteRunning ? 'LLM' : undefined))
 	const isComposerRunning = !!localIsRunning || isRemoteRunning
@@ -779,15 +763,7 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [messageRolesString]);
 
-	const { stickyOffset, stickyMessageIndex } = useStickyUserMessages(scrollContainerRef, userMessageIndices)
-
-	const { policy, scrollActions } = useChatScrollPolicy({
-		scrollContainerRef,
-		userMessageIndices,
-		isRunning: !!displayedRunningState,
-		threadId,
-		previousMessagesLength: previousMessages.length,
-	})
+	const { policy, scrollActions } = useChatScrollPolicy(userMessageIndices)
 
 	// resolve mount info
 	const isResolved = chatThreadsState.allThreads[threadId]?.state.mountedInfo?.mountedIsResolvedRef.current
@@ -801,8 +777,6 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 	}, [chatThreadsState, threadId, textAreaRef, scrollActions.scrollToBottom, isResolved])
 
 	const streamingChatIdx = previousMessages.length
-	const lastMessage = previousMessages[previousMessages.length - 1]
-	const shouldAddGapForStreaming = lastMessage?.role === 'user'
 
 	const messagesHTML = <ChatMessagesScrollArea
 		key={'messages' + threadId}
@@ -815,18 +789,14 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 			policy,
 			actions: scrollActions,
 		}}
-		stickyOffset={stickyOffset}
-		stickyMessageIndex={stickyMessageIndex}
-		userMessageIndices={userMessageIndices}
 		streamingChatIdx={streamingChatIdx}
-		shouldAddGapForStreaming={shouldAddGapForStreaming}
 		mcpToolNameSet={mcpToolNameSet}
 		readOnlyMessageIndices={readOnlyMessageIndices}
 		threadMessageIndices={threadMessageIndices}
 		remoteTaskFooters={remoteTaskFooters}
 		workspaceRoot={workspaceGit.root}
 		remoteStatusLineLabel={remoteStatusLineLabel}
-		className="flex flex-col justify-start px-4 pb-3 w-full flex-1 min-h-0 overflow-x-hidden overflow-y-auto"
+		className="px-4 w-full flex-1 min-h-0 overflow-x-hidden overflow-y-auto"
 	/>
 
 
@@ -1221,13 +1191,7 @@ className={`min-h-[40px] px-0.5 py-0.5 resize-none placeholder:text-void-fg-4`}
 
 	const threadPageInput = <div key={'input' + threadId} className='shrink-0'>
 		{!isSideChat && <div className='px-4'>
-			<CommandBarInChat
-				threadId={threadId}
-				agentRunningState={displayedRunningState}
-				remotePhaseLabel={remotePhaseLabel}
-				remoteFailed={remoteFailed}
-				remotePatchPending={isRemoteRunning}
-			/>
+			<CommandBarInChat />
 		</div>}
 		{anchorMismatchNotice}
 		{!isRemoteTarget && queuedMessagesHTML}

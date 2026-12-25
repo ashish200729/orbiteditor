@@ -1,57 +1,41 @@
-/*---------------------------------------------------------------------------------------------
- *  Copyright 2025 Glass Devtools, Inc. All rights reserved.
+/*--------------------------------------------------------------------------------------
+ *  Copyright 2025 Orbit Editor. All rights reserved.
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
- *--------------------------------------------------------------------------------------------*/
+ *--------------------------------------------------------------------------------------*/
 
 /**
- * Chat scroll policy (assistant-ui `turnAnchor="top"` model).
- *
- * - `turn-anchor`: an active (or just-finished) turn is pinned near the TOP. The pin is applied
- *   ONCE; a bottom spacer (sized adaptively by `ChatScrollContainer`) reserves room so the answer
- *   streams in BELOW the user message without the message scrolling off. Manual scroll is never
- *   fought (the spacer is resized, scrollTop is not).
- * - `bottom-follow`: keep the bottom (newest content) in view while the user is at the bottom — used
- *   when opening / switching to an idle thread.
- * - `preserve`: never auto-scroll (turn finished and frozen, or the user took over).
+ * `anchorIndex` is the user message of the turn that should sit at the top while its answer grows
+ * below it. `seq` changes each time something asks to go to the latest message.
  */
-export type ChatScrollPolicy =
-	| { mode: 'bottom-follow' }
-	| { mode: 'turn-anchor'; anchorIndex: number; topOffset: number }
-	| { mode: 'preserve'; anchorIndex: number | null };
+export type ChatScrollPolicy = { anchorIndex: number | null; seq: number };
 
 export type ChatScrollActions = {
 	scrollToBottom: () => void;
 	scrollToTurnAnchor: () => void;
 };
 
-export const scrollToBottom = (divRef: { current: HTMLElement | null }) => {
-	if (divRef.current) {
-		divRef.current.scrollTop = divRef.current.scrollHeight;
-	}
-};
+export type ScrollMetrics = { scrollTop: number; scrollHeight: number; clientHeight: number };
 
-export const isNearBottom = (container: HTMLElement, threshold = 4): boolean =>
-	Math.abs(container.scrollHeight - container.clientHeight - container.scrollTop) < threshold;
+/** How far from the bottom still counts as "at the bottom". */
+export const FOLLOW_THRESHOLD_PX = 24;
+
+export const distanceFromBottom = ({ scrollTop, scrollHeight, clientHeight }: ScrollMetrics): number =>
+	Math.max(0, scrollHeight - clientHeight - scrollTop);
 
 /**
- * Offset of a message's top from the top of the scroll *content* (scroll-position independent).
- * Returns null if the message element is not mounted yet.
- *
- * Only meaningful when the message is NOT currently sticky-stuck (a stuck element's rect reports the
- * stuck position). It is measured once at pin time — before the just-sent message becomes the sticky
- * header — and cached, so this limitation never bites.
+ * Whether to keep following the stream after a scroll event. Reaching the bottom starts it, scrolling
+ * up stops it, and scrolling down part of the way changes nothing.
  */
-export const getMessageOffsetTop = (
-	container: HTMLElement,
-	messageIndex: number,
-): number | null => {
-	const el = container.querySelector(
-		`[data-message-index="${messageIndex}"]`,
-	) as HTMLElement | null;
-	if (!el) {
-		return null;
+export const nextFollow = (follow: boolean, previousScrollTop: number, metrics: ScrollMetrics): boolean => {
+	if (distanceFromBottom(metrics) <= FOLLOW_THRESHOLD_PX) {
+		return true;
 	}
-	const containerRect = container.getBoundingClientRect();
-	const messageRect = el.getBoundingClientRect();
-	return Math.max(0, messageRect.top - containerRect.top + container.scrollTop);
+	return follow && metrics.scrollTop >= previousScrollTop - 1;
 };
+
+/**
+ * Empty room under the active turn, so its user message can reach the top of the view while the
+ * answer is short. It shrinks to 0 as the answer fills the view.
+ */
+export const turnSpacerHeight = (clientHeight: number, turnHeight: number): number =>
+	Math.max(0, Math.round(clientHeight - turnHeight));

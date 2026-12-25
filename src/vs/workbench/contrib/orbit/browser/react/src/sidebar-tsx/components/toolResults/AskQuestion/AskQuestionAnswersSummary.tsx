@@ -22,11 +22,10 @@ export const AskQuestionAnswersSummary = ({
 	wasSkipped: boolean;
 }) => {
 	return (
-		<div className="orbit-card-enter w-full my-1">
+		<div className="w-full">
 			<EditToolCardWrapper>
 				<div
-					className="flex items-center gap-2 px-3 py-2.5"
-					style={{ borderBottom: `1px solid ${askQuestionTheme.subtleDivider}` }}
+					className="flex items-center gap-2 px-2.5 h-[30px]"
 				>
 					<MessageCircleQuestion
 						size={15}
@@ -47,7 +46,7 @@ export const AskQuestionAnswersSummary = ({
 					)}
 				</div>
 
-				<div className="px-3 py-2.5 flex flex-col gap-2.5">
+				<div className="px-2.5 pb-2 flex flex-col gap-2">
 					{wasSkipped ? (
 						<p className="m-0 text-[12px]" style={{ color: askQuestionTheme.descFg }}>
 							Skipped{title ? ` — ${title}` : ''}.
@@ -61,7 +60,7 @@ export const AskQuestionAnswersSummary = ({
 							const hasAnswer = labels.length > 0 || !!a?.otherText;
 							const Icon = hasAnswer ? Check : Minus;
 							const iconColor = hasAnswer
-								? 'var(--vscode-testing-iconPassed, #89d185)'
+								? 'var(--vscode-charts-green)'
 								: askQuestionTheme.descFg;
 
 							return (
@@ -81,7 +80,7 @@ export const AskQuestionAnswersSummary = ({
 										</span>
 										{labels.length > 0 ? (
 											<span
-												className="text-[12.5px] font-medium leading-snug"
+												className="text-sm leading-snug"
 												style={{ color: askQuestionTheme.fg }}
 											>
 												{labels.join(', ')}
@@ -96,7 +95,7 @@ export const AskQuestionAnswersSummary = ({
 										)}
 										{a?.otherText && (
 											<span
-												className="text-[11.5px] leading-snug pl-0.5"
+												className="text-sm leading-snug pl-0.5"
 												style={{ color: askQuestionTheme.descFg }}
 											>
 												{a.otherText}

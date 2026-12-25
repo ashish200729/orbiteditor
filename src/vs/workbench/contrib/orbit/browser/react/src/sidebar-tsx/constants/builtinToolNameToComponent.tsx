@@ -4,16 +4,13 @@
  *--------------------------------------------------------------------------------------------*/
 
 import React from 'react';
-import { AlertTriangle } from 'lucide-react';
-import { URI } from '../../../../../../../../base/common/uri.js';
 import { BuiltinToolName } from '../../../../../common/toolsServiceTypes.js';
 
-import { useAccessor, useChatThreadsStreamState, useToolProgressOverlay } from '../../util/services.js';
+import { useAccessor } from '../../util/services.js';
 import { getTitle, toolNameToDesc, getToolStatusIconMeta } from './toolHelpers.js';
 import { webPageLabel } from '../../../../../common/webTools.js';
 import { ToolMessage } from '../../../../../common/chatThreadServiceTypes.js';
 import { ToolHeaderWrapper, ToolHeaderParams } from '../components/toolHeaders/ToolHeaderWrapper.js';
-import { loadingTitleWrapper } from './toolTitles.js';
 import { ToolChildrenWrapper } from '../components/toolWrappers/ToolChildrenWrapper.js';
 import { TaskToolResult } from '../components/subAgent/TaskToolResult.js';
 
@@ -29,20 +26,6 @@ import { ResultWrapper } from '../types/toolWrapperTypes.js';
 import { TodoToolWithState } from '../components/toolResults/TodoTool.js';
 import { AskQuestionToolWithState } from '../components/toolResults/AskQuestion/AskQuestionTool.js';
 import { computeTodoListBeforeMessage } from '../components/toolResults/todo/todoState.js';
-
-/** Maps legacy tool names from older chat threads to current builtin tool renderers. */
-export const LEGACY_TOOL_NAME_MAP: Record<string, BuiltinToolName> = {
-	'edit_file': 'StrReplace',
-	'rewrite_file': 'Write',
-	'create_file_or_folder': 'Write',
-}
-
-export const resolveBuiltinToolComponentName = (toolName: string): BuiltinToolName | undefined => {
-	if (toolName in LEGACY_TOOL_NAME_MAP) {
-		return LEGACY_TOOL_NAME_MAP[toolName]
-	}
-	return toolName as BuiltinToolName
-}
 
 /** Header props for a tool whose row needs no more than its title, subject and error. */
 const simpleToolRow = (toolMessage: ToolMessage<'Delete' | 'WebFetch' | 'WebSearch'>, accessor: ReturnType<typeof useAccessor>): ToolHeaderParams => {
@@ -145,7 +128,6 @@ export const builtinToolNameToComponent: { [T in BuiltinToolName]: { resultWrapp
 	'Glob': {
 		resultWrapper: ({ toolMessage, compact }) => {
 			const accessor = useAccessor()
-			const commandService = accessor.get('ICommandService')
 			const isError = false
 			const isRejected = toolMessage.type === 'rejected'
 			const title = getTitle(toolMessage)
@@ -320,7 +302,6 @@ export const builtinToolNameToComponent: { [T in BuiltinToolName]: { resultWrapp
 	'read_lint_errors': {
 		resultWrapper: ({ toolMessage, compact }) => {
 			const accessor = useAccessor()
-			const commandService = accessor.get('ICommandService')
 
 			const title = getTitle(toolMessage)
 
@@ -378,12 +359,12 @@ export const builtinToolNameToComponent: { [T in BuiltinToolName]: { resultWrapp
 
 	'StrReplace': {
 		resultWrapper: (params) => {
-			return <EditTool {...params} toolMessage={params.toolMessage as any} />
+			return <EditTool threadId={params.threadId} toolMessage={params.toolMessage} />
 		}
 	},
 	'Write': {
 		resultWrapper: (params) => {
-			return <EditTool {...params} toolMessage={params.toolMessage as any} />
+			return <EditTool threadId={params.threadId} toolMessage={params.toolMessage} />
 		}
 	},
 
@@ -438,33 +419,18 @@ export const builtinToolNameToComponent: { [T in BuiltinToolName]: { resultWrapp
 
 	'Shell': {
 		resultWrapper: (params) => {
-			return <ShellToolCard threadId={params.threadId} toolMessage={params.toolMessage as Exclude<typeof params.toolMessage, { type: 'invalid_params' }>} />
+			return <ShellToolCard threadId={params.threadId} toolMessage={params.toolMessage} />
 		}
 	},
 
 	'AwaitShell': {
 		resultWrapper: (params) => {
-			return <ShellToolCard threadId={params.threadId} toolMessage={params.toolMessage as Exclude<typeof params.toolMessage, { type: 'invalid_params' }>} />
+			return <ShellToolCard threadId={params.threadId} toolMessage={params.toolMessage} />
 		}
 	},
 
 	'AskQuestion': {
 		resultWrapper: ({ toolMessage, threadId }) => {
-			if (toolMessage.type === 'invalid_params') {
-				const accessor = useAccessor()
-				const title = getTitle(toolMessage)
-				const { desc1 } = toolNameToDesc(toolMessage.name, undefined, accessor, toolMessage.rawParams)
-				const statusIconMeta = getToolStatusIconMeta(toolMessage)
-				return (
-					<ToolHeaderWrapper
-						title={title}
-						desc1={desc1 || toolMessage.content}
-						isError
-						icon={statusIconMeta?.icon}
-						iconTooltip={statusIconMeta?.tooltip}
-					/>
-				)
-			}
 			if (toolMessage.type === 'tool_error' || toolMessage.type === 'rejected') {
 				const accessor = useAccessor()
 				const title = getTitle(toolMessage)
@@ -587,12 +553,7 @@ export const builtinToolNameToComponent: { [T in BuiltinToolName]: { resultWrapp
 			componentParams.children = (
 				<ToolChildrenWrapper>
 					<div
-						className="text-[11px] p-2 rounded mx-3 my-2 whitespace-pre-wrap break-words"
-						style={{
-							color: '#E06C75',
-							backgroundColor: 'color-mix(in srgb, #E06C75 8%, transparent)',
-						}}
-					>
+						>
 						{typeof toolMessage.result === 'string'
 							? toolMessage.result
 							: 'An error occurred while creating the plan'}
@@ -746,7 +707,7 @@ export const builtinToolNameToComponent: { [T in BuiltinToolName]: { resultWrapp
 			}
 
 			if (toolMessage.type === 'tool_error') {
-				componentParams.desc1 = typeof toolMessage.result === 'string' ? toolMessage.result : String(toolMessage.result)
+				componentParams.desc1 = toolMessage.result
 			} else if (toolMessage.type === 'success') {
 				componentParams.desc1 = toolMessage.result?.skillName ?? desc1
 			}
