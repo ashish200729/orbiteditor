@@ -3839,6 +3839,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 				}
 			};
 			this._setState({ allThreads: newThreads });
+			this._onDidChangeThreadTodoList.fire({ threadId });
 		}
 	}
 

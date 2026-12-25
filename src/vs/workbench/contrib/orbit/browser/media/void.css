@@ -3,6 +3,8 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
+/* ==== reviewing AI edits ==== */
+
 .monaco-editor .void-sweepIdxBG {
 	background-color: var(--vscode-void-sweepIdxBG);
 }
@@ -19,8 +21,408 @@
 	background-color: var(--vscode-void-greenBG);
 }
 
-.void-redBG {
+.monaco-editor .orbit-removed-lines,
+.monaco-editor .orbit-removed-margin {
 	background-color: var(--vscode-void-redBG);
+}
+
+.monaco-editor .orbit-removed-lines {
+	z-index: 1; /* above the margin of the text layer, so the text can be selected */
+	user-select: text;
+	-webkit-user-select: text;
+}
+
+.monaco-editor .orbit-removed-lines .view-line {
+	opacity: 0.75;
+}
+
+.monaco-editor .orbit-removed-more {
+	position: absolute;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+}
+
+/* high contrast themes have no diff backgrounds, only borders */
+.monaco-editor.hc-black .void-greenBG,
+.monaco-editor.hc-light .void-greenBG {
+	outline: 1px dashed var(--vscode-diffEditor-insertedTextBorder, var(--vscode-contrastBorder));
+	outline-offset: -1px;
+}
+.monaco-editor.hc-black .orbit-removed-lines,
+.monaco-editor.hc-light .orbit-removed-lines {
+	outline: 1px dashed var(--vscode-diffEditor-removedTextBorder, var(--vscode-contrastBorder));
+	outline-offset: -1px;
+}
+
+/* accept and reject on a hunk, and the buttons beside a selection */
+.monaco-editor .orbit-selection-helper {
+	position: absolute;
+	display: flex;
+	z-index: 6;
+	box-sizing: border-box;
+	overflow: hidden;
+	border: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border));
+	border-radius: 4px;
+	background-color: var(--vscode-editorWidget-background);
+	color: var(--vscode-editorWidget-foreground);
+	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-size: 11px;
+	white-space: nowrap;
+}
+.monaco-editor .orbit-selection-helper button {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 0 7px;
+	border: none;
+	font: inherit;
+	color: inherit;
+	background: transparent;
+	cursor: pointer;
+}
+.monaco-editor .orbit-selection-helper button:hover {
+	background-color: var(--vscode-toolbar-hoverBackground);
+}
+.monaco-editor .orbit-selection-helper .orbit-hunk-kbd {
+	opacity: 0.6;
+}
+.monaco-editor .orbit-hunk-actions {
+	position: absolute;
+	display: flex;
+	align-items: stretch;
+	gap: 1px;
+	z-index: 5;
+	border-radius: 4px;
+	overflow: hidden;
+	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-size: 11px;
+	opacity: 0.7;
+	transition: opacity 120ms ease-out;
+}
+.monaco-editor .orbit-hunk-actions.current,
+.monaco-editor .orbit-hunk-actions:hover {
+	opacity: 1;
+}
+
+.monaco-editor .orbit-hunk-action {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 0 7px;
+	border: none;
+	font: inherit;
+	cursor: pointer;
+	color: var(--vscode-button-secondaryForeground);
+	background-color: var(--vscode-button-secondaryBackground);
+}
+.monaco-editor .orbit-hunk-action:hover {
+	background-color: var(--vscode-button-secondaryHoverBackground);
+}
+.monaco-editor .orbit-hunk-actions.current .orbit-hunk-action.accept {
+	color: var(--vscode-button-foreground);
+	background-color: var(--vscode-button-background);
+}
+.monaco-editor .orbit-hunk-actions.current .orbit-hunk-action.accept:hover {
+	background-color: var(--vscode-button-hoverBackground);
+}
+.monaco-editor .orbit-hunk-kbd:empty {
+	display: none;
+}
+.monaco-editor .orbit-hunk-kbd {
+	opacity: 0.7;
+}
+.monaco-editor.hc-black .orbit-hunk-action,
+.monaco-editor.hc-light .orbit-hunk-action {
+	border: 1px solid var(--vscode-contrastBorder);
+}
+
+/* the floating bar */
+.monaco-editor .orbit-review-bar {
+	position: absolute;
+	left: 0;
+	z-index: 20;
+	display: flex;
+	justify-content: center;
+	pointer-events: none;
+	container-type: inline-size;
+}
+.monaco-editor .orbit-review-bar-root {
+	pointer-events: auto;
+	max-width: calc(100% - 16px);
+}
+
+.orbit-bar {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	height: 32px;
+	padding: 0 4px;
+	box-sizing: border-box;
+	border: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border));
+	border-radius: 8px;
+	background-color: var(--vscode-editorWidget-background);
+	color: var(--vscode-editorWidget-foreground);
+	box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+	font-size: 12px;
+	line-height: 16px;
+	white-space: nowrap;
+	user-select: none;
+	-webkit-user-select: none;
+	animation: orbit-bar-in 120ms ease-out;
+}
+@keyframes orbit-bar-in {
+	from { opacity: 0; transform: translateY(4px); }
+}
+.void-scope .orbit-bar-text {
+	padding: 0 6px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.void-scope .orbit-bar-count {
+	padding: 0 2px;
+	min-width: 38px;
+	text-align: center;
+	color: var(--vscode-descriptionForeground);
+	font-variant-numeric: tabular-nums;
+}
+.void-scope XX-scope .orbit-bar-button,
+.void-scope .orbit-ctrlk button {
+	border: none;
+	font: inherit;
+	cursor: pointer;
+	color: inherit;
+	background: transparent;
+	transition: background-color 120ms ease-out;
+}
+.void-scope .orbit-bar-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 24px;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border-radius: 4px;
+	color: var(--vscode-icon-foreground);
+}
+.void-scope .orbit-bar-icon:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+.void-scope .orbit-bar-icon:not(:disabled):hover,
+.void-scope .orbit-bar-icon[aria-expanded="true"] {
+	background-color: var(--vscode-toolbar-hoverBackground);
+}
+.void-scope .orbit-bar-button {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 24px;
+	padding: 0 8px;
+	border-radius: 4px;
+	font-size: 12px;
+}
+.void-scope .orbit-bar-button:hover {
+	background-color: var(--vscode-toolbar-hoverBackground);
+}
+.void-scope .orbit-bar-button.primary,
+.void-scope .orbit-ctrlk button.orbit-bar-button.primary {
+	color: var(--vscode-button-foreground);
+	background-color: var(--vscode-button-background);
+}
+.void-scope .orbit-bar-button.primary:hover,
+.void-scope .orbit-ctrlk button.orbit-bar-button.primary:hover {
+	background-color: var(--vscode-button-hoverBackground);
+}
+.void-scope .orbit-bar-kbd {
+	font-size: 11px;
+	opacity: 0.65;
+}
+.orbit-bar button:focus-visible,
+.void-scope .orbit-ctrlk button:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
+.void-scope .orbit-bar-menu {
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + 4px);
+	display: flex;
+	flex-direction: column;
+	min-width: 180px;
+	padding: 4px;
+	border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border));
+	border-radius: 6px;
+	background-color: var(--vscode-menu-background);
+	color: var(--vscode-menu-foreground);
+	box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+}
+.void-scope .orbit-bar-menu button {
+	display: flex;
+	justify-content: space-between;
+	gap: 16px;
+	height: 24px;
+	align-items: center;
+	padding: 0 8px;
+	border: none;
+	border-radius: 4px;
+	font: inherit;
+	font-size: 12px;
+	color: inherit;
+	background: transparent;
+	cursor: pointer;
+}
+.void-scope .orbit-bar-menu button:hover,
+.void-scope .orbit-bar-menu button:focus-visible {
+	color: var(--vscode-menu-selectionForeground);
+	background-color: var(--vscode-menu-selectionBackground);
+	outline: none;
+}
+@container (max-width: 560px) {
+	.void-scope .orbit-bar-button .orbit-bar-kbd { display: none; }
+}
+@container (max-width: 420px) {
+	.void-scope .orbit-bar-wide { display: none; }
+	.void-scope .orbit-bar-button { padding: 0 6px; }
+}
+@container (max-width: 340px) {
+	.void-scope .orbit-bar-count { min-width: 0; font-size: 11px; }
+	.orbit-bar { gap: 0; }
+}
+
+/* Cmd+K */
+.monaco-editor .orbit-ctrlk-zone {
+	position: absolute;
+	top: -1000px;
+	z-index: 10;
+}
+.void-scope .orbit-ctrlk-sizer {
+	box-sizing: border-box;
+	max-width: 560px;
+	padding: 4px 8px 6px 0;
+}
+.void-scope .orbit-ctrlk {
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border));
+	border-radius: 8px;
+	background-color: var(--vscode-input-background);
+	color: var(--vscode-input-foreground);
+	box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+	font-size: 13px;
+	line-height: 18px;
+}
+.orbit-ctrlk:focus-within {
+	border-color: var(--vscode-focusBorder);
+}
+.void-scope .orbit-ctrlk-input {
+	display: flex;
+	align-items: flex-start;
+	gap: 4px;
+	padding: 6px 6px 0 10px;
+}
+.void-scope .orbit-ctrlk-input textarea {
+	flex: 1 1 auto;
+	min-width: 0;
+	field-sizing: content;
+	max-height: 108px;
+	margin: 3px 0;
+	padding: 0;
+	border: none;
+	outline: none !important;
+	box-shadow: none !important;
+	resize: none;
+	overflow-y: auto;
+	font: inherit;
+	color: inherit;
+	background: transparent;
+}
+.void-scope .orbit-ctrlk-input textarea::placeholder {
+	color: var(--vscode-input-placeholderForeground);
+}
+.void-scope .orbit-ctrlk-answer {
+	max-height: 260px;
+	overflow-y: auto;
+	padding: 8px 12px;
+	border-bottom: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border));
+	user-select: text;
+	-webkit-user-select: text;
+}
+.void-scope .orbit-ctrlk-answer ul { list-style: disc; padding-left: 18px; }
+.void-scope .orbit-ctrlk-answer ol { list-style: decimal; padding-left: 18px; }
+.void-scope .orbit-ctrlk-error {
+	padding: 4px 10px 0;
+	color: var(--vscode-errorForeground);
+	font-size: 12px;
+	line-height: 16px;
+	overflow-wrap: anywhere;
+	max-height: 64px;
+	overflow-y: auto;
+}
+.void-scope .orbit-ctrlk-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 32px;
+	padding: 0 6px;
+}
+.void-scope .orbit-ctrlk-modes {
+	display: flex;
+	flex: none;
+}
+.void-scope .orbit-ctrlk-modes button {
+	height: 24px;
+	padding: 0 6px;
+	border-radius: 4px;
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground);
+}
+.void-scope .orbit-ctrlk-modes button[aria-checked="true"] {
+	color: var(--vscode-input-foreground);
+	background-color: var(--vscode-toolbar-hoverBackground);
+}
+.void-scope .orbit-ctrlk-modes button:not(:disabled):hover {
+	color: var(--vscode-input-foreground);
+}
+.void-scope .orbit-ctrlk-model {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+}
+.void-scope .orbit-ctrlk-actions {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 4px;
+	margin-left: auto;
+}
+.void-scope .orbit-ctrlk-status {
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground);
+}
+.void-scope .orbit-ctrlk button.orbit-ctrlk-send {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border-radius: 4px;
+	color: var(--vscode-button-foreground);
+	background-color: var(--vscode-button-background);
+}
+.void-scope .orbit-ctrlk button.orbit-ctrlk-send:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.orbit-bar { animation: none; }
+	.void-scope .orbit-bar-icon,
+	.void-scope .orbit-bar-button,
+	.orbit-ctrlk button,
+	.monaco-editor .orbit-hunk-actions { transition: none; }
 }
 
 

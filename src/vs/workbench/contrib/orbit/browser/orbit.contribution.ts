@@ -13,6 +13,7 @@ import './sidebarPane.js'
 
 // register quick edit (Ctrl+K)
 import './quickEditActions.js'
+import './terminalQuickCommand.js'
 
 // register standalone Agents window (Cursor-style pop-out)
 import './agentWindowService.js'
@@ -24,10 +25,6 @@ import './media/agentWindow.css'
 
 // register Autocomplete
 import './autocomplete/index.js'
-
-// register Context services
-// import './contextGatheringService.js'
-// import './contextUserChangesService.js'
 
 // settings pane
 import './orbitSettingsPane.js'

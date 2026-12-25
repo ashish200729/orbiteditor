@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------*/
 
 import { URI } from '../../../../base/common/uri.js';
+import { Hunk } from './helpers/lineHunks.js';
 
 export type ComputedDiff = {
 	type: 'edit';
@@ -43,6 +44,14 @@ export type CommonZoneProps = {
 }
 
 
+/**
+ * prompt: waiting for an instruction or a question. streaming: writing code into the file. review: code is written and waits for accept or reject.
+ * answering, answered: the reply to a question, which never touches the file.
+ */
+export type CtrlKPhase = 'prompt' | 'streaming' | 'review' | 'answering' | 'answered'
+export type CtrlKMode = 'edit' | 'ask'
+export type CtrlKZoneState = { phase: CtrlKPhase; error: string | null; answer: string }
+
 export type CtrlKZone = {
 	type: 'CtrlKZone';
 	originalCode?: undefined;
@@ -55,7 +64,10 @@ export type CtrlKZone = {
 		dispose: () => void;
 		refresh: () => void;
 	}
-	_linkedStreamingDiffZone: number | null; // diffareaid of the diffZone currently streaming here
+	_state: CtrlKZoneState;
+	_stop: (() => void) | null; // stops the request that is running, if any
+	_instructions: string[]; // edits already made here, oldest first
+	_answers: { question: string, answer: string }[];
 	_removeStylesFns: Set<Function> // these don't remove diffs or this diffArea, only their styles
 } & CommonZoneProps
 
@@ -79,9 +91,11 @@ export type Diff = {
 } & ComputedDiff
 
 
+/** The pending AI changes of a file. There is at most one per file, and it covers the whole file. */
 export type DiffZone = {
 	type: 'DiffZone',
-	originalCode: string;
+	originalCode: string; // the file without the AI changes. What the user types outside the changes goes in here too
+	_hunks: Hunk[]; // where the file differs from originalCode
 	_diffOfId: Record<string, Diff>; // diffid -> diff in this DiffArea
 	_streamState: {
 		isStreaming: true;
@@ -93,7 +107,6 @@ export type DiffZone = {
 		line?: undefined;
 	};
 	editorId?: undefined;
-	linkedStreamingDiffZone?: undefined;
 	_removeStylesFns: Set<Function> // these don't remove diffs or this diffArea, only their styles
 } & CommonZoneProps
 

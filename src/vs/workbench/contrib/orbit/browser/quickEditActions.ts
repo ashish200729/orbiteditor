@@ -23,15 +23,6 @@ export type QuickEditPropsType = {
 	initText: string | null;
 }
 
-export type QuickEdit = {
-	startLine: number, // 0-indexed
-	beforeCode: string,
-	afterCode?: string,
-	instructions?: string,
-	responseText?: string, // model can produce a text response too
-}
-
-
 registerAction2(class extends Action2 {
 	constructor(
 	) {
@@ -53,8 +44,8 @@ registerAction2(class extends Action2 {
 		const metricsService = accessor.get(IMetricsService)
 		metricsService.capture('Ctrl+K', {})
 
-		const editor = editorService.getActiveCodeEditor()
-		if (!editor) return;
+		const editor = editorService.getFocusedCodeEditor() ?? editorService.getActiveCodeEditor()
+		if (!editor || editor.isSimpleWidget) return; // such as the commit message
 		const model = editor.getModel()
 		if (!model) return;
 		const selection = roundRangeToLines(editor.getSelection(), { emptySelectionBehavior: 'line' })

@@ -81,3 +81,6 @@ export const PAIRED_RUNNERS_STORAGE_KEY = 'orbit.runners.pairedCredentialsI'
  * APPLICATION scope. Does not store credentials.
  */
 export const REMOTE_TASKS_STORAGE_KEY = 'orbit.runners.remoteTasksI'
+
+/** What the user typed in the Cmd+K prompt, newest first (JSON array of strings). APPLICATION scope. */
+export const CTRL_K_HISTORY_STORAGE_KEY = 'orbit.ctrlK.history'

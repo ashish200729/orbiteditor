@@ -497,6 +497,8 @@ export type GlobalSettings = {
 	autoRefreshModels: boolean;
 	aiInstructions: string;
 	enableAutocomplete: boolean;
+	/** Lets Tab use the Cmd+K model when no fill-in-the-middle model is set. Slower, and it uses more tokens. */
+	autocompleteWithChatModel: boolean;
 	syncApplyToChat: boolean;
 	syncSCMToChat: boolean;
 	enableFastApply: boolean;
@@ -546,6 +548,7 @@ export const defaultGlobalSettings: GlobalSettings = {
 	autoRefreshModels: true,
 	aiInstructions: '',
 	enableAutocomplete: false,
+	autocompleteWithChatModel: false,
 	syncApplyToChat: true,
 	syncSCMToChat: true,
 	enableFastApply: true,
