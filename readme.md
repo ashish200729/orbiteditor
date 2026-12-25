@@ -10,7 +10,7 @@
 [![Latest release](https://img.shields.io/github/v/release/ashish200729/orbiteditor?include_prereleases&style=flat-square)](https://github.com/ashish200729/orbiteditor/releases)
 [![GitHub stars](https://img.shields.io/github/stars/ashish200729/orbiteditor?style=flat-square)](https://github.com/ashish200729/orbiteditor)
 [![Discord](https://img.shields.io/discord/1352543919468953720?label=Discord&logo=discord&style=flat-square)](https://discord.gg/ZPYkjPCDj8)
-[![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg?style=flat-square)](https://github.com/ashish200729/orbiteditor/releases)
+[![Platforms: macOS, Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey.svg?style=flat-square)](https://github.com/ashish200729/orbiteditor/releases)
 
 https://github.com/user-attachments/assets/01c51dec-f037-43d9-b68b-2e3bdc582270
 
@@ -31,21 +31,25 @@ This repo contains the full source code for Orbit Editor's desktop app. If you'r
 - **Debug mode** — Finds the cause of a bug with temporary logs, fixes it, and removes the logs.
 - **MCP integration** — Extend agent capabilities with Model Context Protocol servers.
 - **Skills** — Reusable, scoped workflows that encode project-specific knowledge and best practices.
+- **Rules and commands** — Works with the `.cursor/rules`, `AGENTS.md`, `CLAUDE.md` and `.cursor/commands` your project already has.
 
 ## Download
 
-Orbit Editor is currently in **beta** and available for **macOS** (Apple Silicon and Intel). Windows and Linux support is coming soon.
+Orbit Editor is currently in **beta**. It is available for **macOS** (Apple Silicon and Intel) and **Linux** (x64 and arm64, as `.deb`, `.rpm` and AppImage). For Windows, check [Releases](https://github.com/ashish200729/orbiteditor/releases) for an installer.
 
-**Recommended — verified one-line install:**
+**Recommended — verified one-line install for macOS and Linux:**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ashish200729/orbiteditor/main/install.sh | bash
 ```
 
-This verifies the signed update manifest, DMG checksum, and app code signature
-before installing Orbit into `/Applications`.
+On macOS this verifies the signed update manifest, the DMG checksum and the app's
+code signature, then installs Orbit into `/Applications`. It needs Node.js.
 
-**Alternative — download the `.dmg`** from
+On Linux it checks the package checksum, then installs with your package manager.
+Set `ORBIT_INSTALL_FORMAT` to `deb`, `rpm` or `appimage` to choose the format.
+
+**Alternative for macOS — download the `.dmg`** from
 [Releases](https://github.com/ashish200729/orbiteditor/releases) or
 [orbiteditorai.com](https://orbiteditorai.com), then drag Orbit to Applications.
 Because Orbit is not (yet) notarized by Apple, a DMG downloaded through a browser
@@ -75,6 +79,7 @@ Additional feature docs:
 
 - [Chat modes](./docs/chat-modes.md)
 - [Plan mode](./docs/plan-mode.md)
+- [Rules and slash commands](./docs/project-rules.md)
 - [Subagents](./docs/orbit-subagents.md)
 
 ## Contributing
@@ -99,8 +104,3 @@ You can reach us via [GitHub issues](https://github.com/ashish200729/orbiteditor
 
 To report a security vulnerability, see [SECURITY.md](./SECURITY.md).
 
-## Sample Notes
-
-Orbit around ideas.
-Explore new possibilities.
-Create with confidence.

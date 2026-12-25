@@ -132,11 +132,16 @@ export class PlanEditorBreadcrumbActionsMount implements IDisposable {
 		}
 
 		breadcrumbRow.classList.add(PLAN_EDITOR_BREADCRUMBS_ROW_CLASS);
+		if (breadcrumbRow.classList.contains('breadcrumbs-below-tabs')) {
+			breadcrumbRow.style.display = 'flex';
+		}
 
 		if (!this._host || this._host.parentElement !== breadcrumbRow) {
 			this._host?.remove();
 			this._host = document.createElement('div');
 			this._host.className = PLAN_EDITOR_BREADCRUMB_ACTIONS_CLASS;
+			// This row is outside the scope of the React styles.
+			this._host.style.cssText = 'display:flex;align-items:center;margin-left:auto;flex-shrink:0;';
 
 			// Single-tab: keep actions on the title row after breadcrumbs, before native title-actions.
 			const titleActions = breadcrumbRow.querySelector('.title-actions');
@@ -167,7 +172,9 @@ export class PlanEditorBreadcrumbActionsMount implements IDisposable {
 		this._host = undefined;
 
 		if (this._editorContainer) {
-			getPlanEditorBreadcrumbRow(this._editorContainer)?.classList.remove(PLAN_EDITOR_BREADCRUMBS_ROW_CLASS);
+			const breadcrumbRow = getPlanEditorBreadcrumbRow(this._editorContainer);
+			breadcrumbRow?.classList.remove(PLAN_EDITOR_BREADCRUMBS_ROW_CLASS);
+			breadcrumbRow?.style.removeProperty('display');
 		}
 
 		this._editorContainer = undefined;

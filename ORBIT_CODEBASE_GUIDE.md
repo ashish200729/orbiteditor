@@ -47,7 +47,7 @@ Here's a picture of the dependencies that are relevant between the time you firs
 | `electron-main/llmMessage/sendLLMMessage.impl.ts` | Which implementation each provider uses. The implementations are next to it: `anthropicChat`, `responsesApi` (OpenAI, Codex, xAI), `geminiChat`, `ollamaChat`, `chatCompletions` (everything else) |
 | `electron-main/llmMessage/runStream.ts` | Retries, timeouts, abort and errors for all of them |
 | `electron-main/llmMessage/adaptations.ts` | What to leave out when an OpenAI-compatible server rejects a request |
-| `electron-main/llmMessage/sendLLMMessageChannel.ts` | IPC channel between browser and main |
+| `electron-main/sendLLMMessageChannel.ts` | IPC channel between browser and main |
 | `common/modelCapabilities.ts` | Default models and capabilities (FIM, tools, reasoning) |
 | `common/orbitSettingsTypes.ts` | Provider names, settings schema, chat modes |
 

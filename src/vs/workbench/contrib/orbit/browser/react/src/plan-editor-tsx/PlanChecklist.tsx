@@ -44,20 +44,19 @@ export const PlanChecklist = ({ content, isReadonly, onContentChange }: {
 			{/* Line the icons up with the text above. */}
 			<div style={{ marginInline: -8 }}>
 				{steps.map(step => {
-					const className = `@@plan-step ${step.status === 'completed' ? '@@is-done' : step.status === 'cancelled' ? '@@is-cancelled' : ''}`;
 					const row = <>
 						<span className='flex items-center flex-shrink-0' style={{ height: 20 }}><TodoStatusIcon status={step.status} /></span>
 						<span className='min-w-0 break-words'>{step.content}</span>
 					</>;
 					return isReadonly
-						? <div key={step.id} className={className}>{row}</div>
+						? <div key={step.id} className={`@@plan-step ${step.status === 'completed' ? '@@is-done' : step.status === 'cancelled' ? '@@is-cancelled' : ''}`}>{row}</div>
 						: <button
 							key={step.id}
 							type='button'
 							role='checkbox'
 							aria-checked={step.status === 'completed' ? true : step.status === 'in_progress' ? 'mixed' : false}
 							title={`${STATUS_LABEL[step.status]}. Click to mark as ${step.status === 'completed' ? 'not started' : 'done'}.`}
-							className={className}
+							className={`@@plan-step ${step.status === 'completed' ? '@@is-done' : step.status === 'cancelled' ? '@@is-cancelled' : ''}`}
 							onClick={() => onContentChange(toggleChecklistItem(content, step.id))}
 						>{row}</button>;
 				})}
