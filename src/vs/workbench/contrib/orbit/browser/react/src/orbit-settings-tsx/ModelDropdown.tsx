@@ -11,7 +11,6 @@ import { VoidSwitch } from '../util/inputs.js'
 import { useAnchoredMenu, useScrollIntoView } from '../util/anchoredMenu.js'
 import { focusInConnectedWindow } from '../util/helpers.js'
 import { VOID_OPEN_SETTINGS_ACTION_ID } from '../../../orbitSettingsPane.js'
-import { setPendingOrbitSettingsTab } from '../../../orbitSettingsNavigation.js'
 import { VOID_CLINE_PASS_SIGN_IN_ACTION_ID } from '../../../actionIDs.js'
 import { VOID_OPENAI_CODEX_SIGN_IN_ACTION_ID, VOID_XAI_GROK_SIGN_IN_ACTION_ID } from '../../../actionIDs.js'
 import { modelFilterOfFeatureName, ModelOption } from '../../../../common/orbitSettingsService.js'
@@ -146,8 +145,7 @@ const ModelPicker = ({ options, featureName, className }: { options: ModelOption
 	}
 	const openModelSettings = () => {
 		close()
-		setPendingOrbitSettingsTab('models')
-		void commandService.executeCommand(VOID_OPEN_SETTINGS_ACTION_ID)
+		void commandService.executeCommand(VOID_OPEN_SETTINGS_ACTION_ID, 'models')
 	}
 
 	const onSearchKeyDown = (e: React.KeyboardEvent) => {

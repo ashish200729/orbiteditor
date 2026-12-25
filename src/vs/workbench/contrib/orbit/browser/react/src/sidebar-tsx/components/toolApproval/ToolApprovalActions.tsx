@@ -70,7 +70,7 @@ export const ToolApprovalActions = ({
 		: 'MCP tools';
 
 	// Reading a page is approved per site: "always allow" must not open every other site too.
-	const webMessage = toolName === 'WebFetch' ? chatThreadsService.state.allThreads[threadId]?.messages.findLast(m => m.role === 'tool' && m.id === toolId) : undefined;
+	const webMessage = toolName === 'WebFetch' ? [...chatThreadsService.state.allThreads[threadId]?.messages ?? []].reverse().find(m => m.role === 'tool' && m.id === toolId) : undefined;
 	const webHost = webMessage?.role === 'tool' && typeof webMessage.rawParams?.url === 'string' ? webHostOf(webMessage.rawParams.url) : undefined;
 
 	const onAccept = useCallback(() => {

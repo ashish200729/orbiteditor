@@ -50,7 +50,7 @@ const contextUrisOf = (messages: readonly ChatMessage[]): URI[] => {
 	for (const m of messages) {
 		if (m.role === 'user') {
 			for (const s of m.selections ?? []) {
-				if (s.type !== 'BrowserElement') { uris.push(URI.revive(s.uri)); }
+				if ('uri' in s && s.uri) { uris.push(URI.revive(s.uri)); }
 			}
 		} else if (m.role === 'tool' && m.type !== 'invalid_params') {
 			const { uri, path } = m.params as { uri?: unknown; path?: unknown };

@@ -23,6 +23,7 @@ export const SettingSwitch = ({ name, ...row }: { name: BooleanSetting; title: s
 const approvals: Record<ToolApprovalType, { title: string; description: string }> = {
 	'edits': { title: 'Edit files without asking', description: 'You can still review and undo every change.' },
 	'terminal': { title: 'Run terminal commands without asking', description: 'Commands run with your permissions. Turn this on only for projects you trust.' },
+	'web': { title: 'Read web pages and search without asking', description: 'Pages can carry text written to mislead the agent.' },
 	'MCP tools': { title: 'Use MCP tools without asking', description: 'Includes tools that write to other services.' },
 }
 

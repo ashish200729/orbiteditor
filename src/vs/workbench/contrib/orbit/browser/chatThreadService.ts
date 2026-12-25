@@ -2456,18 +2456,13 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		const thread = this.state.allThreads[threadId]
 		if (!thread || !this.streamState[threadId]?.error) return
 		// Drop the half-written answer. Sent back, a trailing assistant message reads as a prefill and some providers reject it.
-		const end = thread.messages.findLastIndex(m => m.role !== 'assistant' && m.role !== 'interrupted_streaming_tool') + 1
+		const end = findLastIdx(thread.messages, m => m.role !== 'assistant' && m.role !== 'interrupted_streaming_tool') + 1
 		if (end < thread.messages.length) {
 			const newThreads = { ...this.state.allThreads, [threadId]: { ...thread, messages: thread.messages.slice(0, end) } }
-			this._storeAllThreads(newThreads)
 			this._setState({ allThreads: newThreads })
 		}
 		this._setStreamState(threadId, undefined)
-		const turnSequence = this._nextTurnSequence(threadId)
-		this._wrapRunAgentToNotify(
-			this._runChatAgent({ threadId, ...this._currentModelSelectionProps(), turnSequence }),
-			threadId
-		)
+		this._startAgentRun(threadId)
 	}
 
 

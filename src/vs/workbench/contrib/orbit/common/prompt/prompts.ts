@@ -757,14 +757,6 @@ Find usages of "useState" with 2 lines of context:
 				kill: { type: 'boolean', description: 'Optional. Set to true to stop the command, for example a dev server that is no longer needed.' },
 			},
 		},
-		inputSchema: {
-			type: 'object',
-			properties: {
-				shell_id: { type: 'string', description: 'The shell to follow. If omitted, this only sleeps for block_until_ms.' },
-				block_until_ms: { type: 'integer', minimum: 0, description: 'How long to wait, in milliseconds. Defaults to 30000. 0 checks without waiting.' },
-				pattern: { type: 'string', description: 'Return as soon as this regex matches anywhere in the output, or the command ends.' },
-			},
-		},
 		example: `<AwaitShell>
 <shell_id>abc-123</shell_id>
 <block_until_ms>30000</block_until_ms>
