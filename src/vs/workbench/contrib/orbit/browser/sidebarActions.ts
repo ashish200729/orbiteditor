@@ -192,7 +192,12 @@ registerAction2(class extends Action2 {
 		// is always the main window's, so the Agents window's editor can only be found by focus.
 		const editor = invokedFromAgentWindow ? editorService.getFocusedCodeEditor() : editorService.getActiveCodeEditor()
 		const model = editor?.getModel()
-		if (!model) return
+		if (!model) {
+			// Nothing to add, but the shortcut still opens the chat.
+			if (!invokedFromAgentWindow) await commandService.executeCommand(VOID_OPEN_SIDEBAR_ACTION_ID)
+			await chatThreadService.focusSelectedChat(invokedFromAgentWindow)
+			return
+		}
 
 		const selectionRange = roundRangeToLines(editor?.getSelection(), { emptySelectionBehavior: 'null' })
 

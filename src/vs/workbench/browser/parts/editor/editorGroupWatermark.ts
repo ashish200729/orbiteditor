@@ -80,6 +80,14 @@ import { VIEWLET_ID as REMOTE_EXPLORER_VIEWLET_ID } from '../../../contrib/remot
 // ];
 
 
+const watermarkEntries = [
+	{ id: VOID_CTRL_L_ACTION_ID, text: localize('watermark.chat', "Open Chat") },
+	{ id: VOID_CTRL_K_ACTION_ID, text: localize('watermark.inlineEdit', "Edit Selection Inline") },
+	{ id: 'orbit.action.openAgentsWindow', text: localize('watermark.agents', "Open Agents Window") },
+	{ id: 'workbench.action.quickOpen', text: localize('watermark.goToFile', "Go to File") },
+	{ id: 'workbench.action.showCommands', text: localize('watermark.commands', "Show All Commands") },
+];
+
 export class EditorGroupWatermark extends Disposable {
 	private readonly shortcuts: HTMLElement;
 	private readonly transientDisposables = this._register(new DisposableStore());
@@ -110,12 +118,6 @@ export class EditorGroupWatermark extends Disposable {
 		this.shortcuts = elements.shortcuts;
 
 		elements.icon.classList.add('void-welcome-logo');
-
-		const watermarkContainer = container.querySelector('.editor-group-watermark');
-		if (watermarkContainer) {
-			const brandingText = append(watermarkContainer as HTMLElement, $('div.void-welcome-brand'));
-			brandingText.textContent = 'Orbit Editor';
-		}
 
 		this.registerListeners();
 
@@ -248,44 +250,21 @@ export class EditorGroupWatermark extends Disposable {
 			}
 			else {
 
-				// show them Void keybindings
-				const keys = this.keybindingService.lookupKeybinding(VOID_CTRL_L_ACTION_ID);
-				const dl = append(voidIconBox, $('dl'));
-				const dt = append(dl, $('dt'));
-				dt.textContent = 'Chat'
-				const dd = append(dl, $('dd'));
-				const label = new KeybindingLabel(dd, OS, { renderUnboundKeybindings: true, ...defaultKeybindingLabelStyles });
-				if (keys)
-					label.set(keys);
-				this.currentDisposables.add(label);
-
-
-				const keys2 = this.keybindingService.lookupKeybinding(VOID_CTRL_K_ACTION_ID);
-				const dl2 = append(voidIconBox, $('dl'));
-				const dt2 = append(dl2, $('dt'));
-				dt2.textContent = 'Quick Edit'
-				const dd2 = append(dl2, $('dd'));
-				const label2 = new KeybindingLabel(dd2, OS, { renderUnboundKeybindings: true, ...defaultKeybindingLabelStyles });
-				if (keys2)
-					label2.set(keys2);
-				this.currentDisposables.add(label2);
-
-				// const keys3 = this.keybindingService.lookupKeybinding('workbench.action.openGlobalKeybindings');
-				// const button3 = append(recentsBox, $('button'));
-				// button3.textContent = `Void Settings`
-				// button3.style.display = 'block'
-				// button3.style.marginLeft = 'auto'
-				// button3.style.marginRight = 'auto'
-				// button3.classList.add('void-settings-watermark-button')
-
-				// const label3 = new KeybindingLabel(button3, OS, { renderUnboundKeybindings: true, ...defaultKeybindingLabelStyles });
-				// if (keys3)
-				// 	label3.set(keys3);
-				// button3.onclick = () => {
-				// 	this.commandService.executeCommand(VOID_OPEN_SETTINGS_ACTION_ID)
-				// }
-				// this.currentDisposables.add(label3);
-
+				const list = append(voidIconBox, $('.void-watermark-list'));
+				for (const { id, text } of watermarkEntries) {
+					// Inline edit needs an open editor, so here it is only a reminder.
+					const row = append(list, $(id === VOID_CTRL_K_ACTION_ID ? '.void-watermark-row' : 'button.void-watermark-row'));
+					append(row, $('span.void-watermark-label')).textContent = text;
+					const keybinding = this.keybindingService.lookupKeybinding(id);
+					if (keybinding) {
+						const label = new KeybindingLabel(append(row, $('span.void-watermark-keys')), OS, defaultKeybindingLabelStyles);
+						label.set(keybinding);
+						this.currentDisposables.add(label);
+					}
+					if (row.tagName === 'BUTTON') {
+						row.onclick = () => this.commandService.executeCommand(id);
+					}
+				}
 			}
 
 		};
