@@ -3,35 +3,34 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------------*/
 
-import React, { ButtonHTMLAttributes, useCallback, useState } from 'react';
-import { IconSquare } from '../icons/IconSquare.js';
-import { DEFAULT_BUTTON_SIZE } from './constants.js';
+import React, { ButtonHTMLAttributes, useCallback, useEffect, useRef, useState } from 'react';
 
 export const ButtonStop = ({ className, onClick, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) => {
-	// Aborting is async; without an in-flight guard the button stays clickable and
-	// fires abortRunning repeatedly. Disable + dim until the abort settles.
+	// Stopping takes a moment. Until it settles, more clicks must not stop again.
 	const [isAborting, setIsAborting] = useState(false)
+	const isMounted = useRef(true)
+	useEffect(() => { isMounted.current = true; return () => { isMounted.current = false } }, [])
 	const handleClick = useCallback(async (e: React.MouseEvent<HTMLButtonElement>) => {
 		if (isAborting) return
 		setIsAborting(true)
 		try {
 			await onClick?.(e)
 		} finally {
-			setIsAborting(false)
+			if (isMounted.current) setIsAborting(false)
 		}
 	}, [isAborting, onClick])
 
 	return <button
-		className={`void-composer-action void-composer-action--stop flex-shrink-0 ${isAborting ? 'opacity-50 cursor-default' : 'cursor-pointer'} ${className ?? ''}`}
 		type='button'
+		aria-label='Stop generating'
+		data-tooltip-id='void-tooltip'
+		data-tooltip-content={isAborting ? 'Stopping…' : 'Stop'}
+		data-tooltip-place='top'
+		{...props}
+		className={`@@void-composer-action @@void-composer-action--stop ${className ?? ''}`}
 		disabled={isAborting}
 		onClick={handleClick}
-		data-tooltip-id='void-tooltip'
-		data-tooltip-content='Stop'
-		data-tooltip-place='top'
-		aria-label={props['aria-label'] ?? 'Stop generating'}
-		{...props}
 	>
-		<IconSquare size={DEFAULT_BUTTON_SIZE} className="stroke-[3] p-[6px] text-current" />
+		<span className='@@void-composer-stop-mark' aria-hidden />
 	</button>
 }

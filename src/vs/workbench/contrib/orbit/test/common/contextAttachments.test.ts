@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------*/
 
 import * as assert from 'assert';
-import { contextAttachmentToPrompt, createContextAttachment, htmlToText, isLargePaste, labelOfPaste, parseWebUrl } from '../../common/contextAttachments.js';
+import { contextAttachmentToPrompt, createContextAttachment, isLargePaste, labelOfPaste, parseWebUrl } from '../../common/contextAttachments.js';
 
 suite('contextAttachments', () => {
 	const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i}`).join('\n');
@@ -49,12 +49,6 @@ suite('contextAttachments', () => {
 		assert.strictEqual(isLargePaste(lines(60)), true);
 		assert.strictEqual(isLargePaste('x'.repeat(4_000)), true);
 		assert.strictEqual(labelOfPaste(lines(60) + '\n'), 'Pasted text, 60 lines');
-	});
-
-	test('a page becomes readable text without its scripts and menus', () => {
-		const page = htmlToText('<html><head><title>Docs &amp; more</title><script>alert(1)</script></head><body><nav>Home</nav><main><h2>Setup</h2><p>Run <code>npm i</code> &lt;now&gt;</p><ul><li>one</li><li>two</li></ul><script>evil()</script></main></body></html>');
-		assert.strictEqual(page.title, 'Docs & more');
-		assert.strictEqual(page.text, '## Setup\n\nRun npm i <now>\n\n- one\n- two');
 	});
 
 	test('web addresses are recognized with and without a scheme', () => {

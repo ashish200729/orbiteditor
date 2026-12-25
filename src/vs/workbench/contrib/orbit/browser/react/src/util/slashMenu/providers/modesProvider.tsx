@@ -10,16 +10,16 @@ import type { SlashCategoryProvider } from '../types.js';
 
 const MODES: ChatMode[] = ['normal', 'plan', 'agent'];
 
-const nameOfChatMode: Record<ChatMode, string> = {
+export const nameOfChatMode: Record<ChatMode, string> = {
 	normal: 'Chat',
 	plan: 'Plan',
 	agent: 'Agent',
 };
 
-const detailOfChatMode: Record<ChatMode, string> = {
-	normal: 'Normal chat mode',
-	plan: 'Creates implementation plans',
-	agent: 'Edits files and uses tools',
+export const detailOfChatMode: Record<ChatMode, string> = {
+	normal: 'Answers questions, changes nothing',
+	plan: 'Writes a plan for you to review',
+	agent: 'Edits files and runs commands',
 };
 
 export const iconOfChatMode: Record<ChatMode, LucideIcon> = {

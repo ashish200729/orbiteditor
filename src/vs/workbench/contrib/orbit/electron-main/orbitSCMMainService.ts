@@ -663,7 +663,7 @@ export class VoidSCMService implements IVoidSCMService {
 const SCM_IPC_COMMANDS = new Set([
 	'gitStat', 'gitSampledDiffs', 'gitBranch', 'gitLog', 'getRepoRoot', 'getStatus',
 	'getDiff', 'getFileContent', 'getTotals', 'getBranches', 'getRemoteBranches',
-	'getRemoteBranchCommit', 'getHeadCommit', 'stage', 'unstage', 'stageAll',
+	'getRemoteBranchCommit', 'getHeadCommit', 'getContextDiff', 'getRecentCommits', 'stage', 'unstage', 'stageAll',
 	'unstageAll', 'discard', 'applyPatch', 'commit', 'createBranch', 'checkoutBranch',
 	'push', 'fetch', 'checkoutRemoteBranch', 'getPullRequestUrl', 'getCompareUrl',
 	'getRemoteHttpsUrl', 'getRemoteUrl',

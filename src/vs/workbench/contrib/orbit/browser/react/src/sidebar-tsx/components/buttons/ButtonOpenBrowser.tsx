@@ -5,18 +5,15 @@
 
 import React, { ButtonHTMLAttributes } from 'react';
 import { Globe } from 'lucide-react';
-import { DEFAULT_BUTTON_SIZE } from './constants.js';
 
-export const ButtonOpenBrowser = ({ className, onClick, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) => {
-	return <button
-		type='button'
-		className={`void-composer-action void-composer-action--ghost flex-shrink-0 cursor-pointer ${className ?? ''}`}
-		onClick={onClick}
-		{...props}
-		data-tooltip-id='void-tooltip'
-		data-tooltip-content='Open browser'
-		data-tooltip-place='top'
-	>
-		<Globe size={DEFAULT_BUTTON_SIZE} className="stroke-[2] p-[3px]" />
-	</button>
-}
+export const ButtonOpenBrowser = ({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) => <button
+	type='button'
+	aria-label='Open browser'
+	data-tooltip-id='void-tooltip'
+	data-tooltip-content='Open browser'
+	data-tooltip-place='top'
+	{...props}
+	className={`@@void-composer-action @@orbit-composer-browser ${className ?? ''}`}
+>
+	<Globe size={16} aria-hidden />
+</button>

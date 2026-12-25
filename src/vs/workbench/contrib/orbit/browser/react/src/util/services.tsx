@@ -76,7 +76,7 @@ import { ITextFileService } from '../../../../../../services/textfile/common/tex
 import { ITextModelService } from '../../../../../../../editor/common/services/resolverService.js'
 import { OPT_OUT_KEY } from '../../../../common/storageKeys.js'
 import { IMarkerService } from '../../../../../../../platform/markers/common/markers.js'
-import { IRequestService } from '../../../../../../../platform/request/common/request.js'
+import { IWebContentExtractorService } from '../../../../../../../platform/webContentExtractor/common/webContentExtractor.js'
 import { IRunnerService } from '../../../runnerService.js'
 import { IRemoteTaskService } from '../../../remoteTaskService.js'
 import type { RunnerInfo } from '../../../../common/runner/runnerTypes.js'
@@ -450,7 +450,7 @@ const getReactAccessor = (accessor: ServicesAccessor) => {
 
 		IStorageService: accessor.get(IStorageService),
 		IMarkerService: accessor.get(IMarkerService),
-		IRequestService: accessor.get(IRequestService),
+		IWebContentExtractorService: accessor.get(IWebContentExtractorService),
 		IRunnerService: accessor.get(IRunnerService),
 		IRemoteTaskService: accessor.get(IRemoteTaskService),
 
@@ -468,12 +468,15 @@ const _registerAccessor = (accessor: ServicesAccessor) => {
 }
 
 // -- services --
+/** One object for the life of the window: a new one per render would rerun every effect and memo that lists it. */
+const stableAccessor = { get: <S extends keyof ReactAccessor,>(service: S): ReactAccessor[S] => reactAccessor_![service] }
+
 export const useAccessor = () => {
 	if (!reactAccessor_) {
 		throw new Error(`⚠️ Void useAccessor was called before _registerServices!`)
 	}
 
-	return { get: <S extends keyof ReactAccessor,>(service: S): ReactAccessor[S] => reactAccessor_![service] }
+	return stableAccessor
 }
 
 

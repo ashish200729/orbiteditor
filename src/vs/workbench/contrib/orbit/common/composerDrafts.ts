@@ -73,3 +73,12 @@ export class ComposerDraftStore extends Disposable {
 		this.storage.store(COMPOSER_DRAFTS_STORAGE_KEY, text, StorageScope.WORKSPACE, StorageTarget.MACHINE);
 	}
 }
+
+const storeOfStorage = new WeakMap<object, ComposerDraftStore>();
+
+/** One store per window. The sidebar and the Agents window are separate bundles that write the same key. */
+export const getComposerDraftStore = (storage: IStorageService): ComposerDraftStore => {
+	let store = storeOfStorage.get(storage);
+	if (!store) storeOfStorage.set(storage, store = new ComposerDraftStore(storage));
+	return store;
+};

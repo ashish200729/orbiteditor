@@ -87,32 +87,6 @@ export const labelOfPaste = (text: string): string => {
 	return lines > 1 ? `Pasted text, ${lines.toLocaleString('en-US')} lines` : `Pasted text, ${text.length.toLocaleString('en-US')} characters`;
 };
 
-const namedEntities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: '\'', nbsp: ' ', mdash: '\u2014', ndash: '\u2013', hellip: '\u2026', copy: '\u00a9', rsquo: '\u2019', lsquo: '\u2018', ldquo: '\u201c', rdquo: '\u201d' };
-
-/** Readable text of an HTML page. Works on strings only, so nothing in the page can run. */
-export const htmlToText = (html: string): { title: string | null; text: string } => {
-	const decode = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, entity: string) => {
-		if (entity[0] !== '#') return namedEntities[entity.toLowerCase()] ?? whole;
-		const code = entity[1].toLowerCase() === 'x' ? parseInt(entity.slice(2), 16) : parseInt(entity.slice(1), 10);
-		return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-	});
-	const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1];
-	const main = /<(main|article)\b[^>]*>([\s\S]*)<\/\1>/i.exec(html)?.[2] ?? /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? html;
-	const text = main
-		.replace(/<!--[\s\S]*?-->/g, '')
-		.replace(/<(script|style|noscript|svg|template|head|nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-		.replace(/<h([1-6])\b[^>]*>/gi, (_m, level: string) => `\n\n${'#'.repeat(Number(level))} `)
-		.replace(/<li\b[^>]*>/gi, '\n- ')
-		.replace(/<br\s*\/?>/gi, '\n')
-		.replace(/<\/?(p|div|section|article|header|ul|ol|table|tr|pre|blockquote|h[1-6]|dl|dt|dd)\b[^>]*>/gi, '\n')
-		.replace(/<\/t[dh]>/gi, '\t')
-		.replace(/<[^>]+>/g, '');
-	return {
-		title: title ? decode(title).replace(/\s+/g, ' ').trim() || null : null,
-		text: decode(text).replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+(?=\n)/g, '\n').replace(/\n{3,}/g, '\n\n').trim(),
-	};
-};
-
 /** The http(s) URL in `text`, or null. Accepts a bare host such as `example.com/docs`. */
 export const parseWebUrl = (text: string): string | null => {
 	const trimmed = text.trim();

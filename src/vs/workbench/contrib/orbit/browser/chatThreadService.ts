@@ -3546,7 +3546,7 @@ We only need to do it for files that were edited since `from`, ie files between 
 			// URIs of user selections
 			if (m.role === 'user') {
 				for (const sel of m.selections ?? []) {
-					if (sel.type === 'BrowserElement') continue
+					if (sel.type === 'BrowserElement' || sel.type === 'Context') continue
 					addURI(sel.uri)
 				}
 			}

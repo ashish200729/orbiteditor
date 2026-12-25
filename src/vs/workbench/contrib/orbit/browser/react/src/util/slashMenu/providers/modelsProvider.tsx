@@ -5,6 +5,7 @@
 
 import { Box } from 'lucide-react';
 import type { SlashCategoryProvider } from '../types.js';
+import { displayInfoOfProviderName } from '../../../../../../common/orbitSettingsTypes.js';
 import { modelFilterOfFeatureName } from '../../../../../../common/orbitSettingsService.js';
 
 const FEATURE = 'Chat' as const;
@@ -29,7 +30,7 @@ export const modelsProvider: SlashCategoryProvider = {
 				id: `models:${o.selection.providerName}:${o.selection.modelName}`,
 				categoryId: 'models' as const,
 				name: o.name,
-				detail: o.selection.providerName,
+				detail: displayInfoOfProviderName(o.selection.providerName).title,
 				icon: Box,
 				isActive: !!current
 					&& current.providerName === o.selection.providerName
