@@ -314,6 +314,7 @@ export const extractXMLToolsWrapper = (
 			const nextToolTag = findNextToolTag(parsingSource, toolOpenTags, searchFrom)
 			if (!nextToolTag) {
 				displayText += parsingSource.substring(searchFrom)
+				searchFrom = parsingSource.length // consumed; the next chunk resumes from here
 				break
 			}
 

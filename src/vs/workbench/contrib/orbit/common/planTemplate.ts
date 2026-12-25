@@ -10,11 +10,11 @@
  * stored as Markdown with YAML frontmatter in .void/plans/
  */
 
-import { PlanTodoItem as TodoItem } from './toolsServiceTypes.js';
+import type { PlanTodoItem as TodoItem } from './toolsServiceTypes.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
 
 // Re-export TodoItem for convenience
-export { TodoItem };
+export type { TodoItem };
 
 /** Completed checklist marker (U+2713). Escaped in source for production minify ASCII checks. */
 const COMPLETED_TODO_MARKER = '\u2713';

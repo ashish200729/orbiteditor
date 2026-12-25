@@ -3320,3 +3320,17 @@ select:-webkit-autofill:focus {
 		outline: 2px solid Highlight;
 	}
 }
+
+/* ==== composer: input box, mentions, model and mode pickers, queue ==== */
+
+/* ==== transcript: messages, markdown, tool cards, approvals ==== */
+
+/* ==== history: chat list, tabs, thread menus ==== */
+
+/* ==== agents: Agents window React surfaces ==== */
+
+/* ==== inline: Cmd+K, diff accept/reject widgets, selection helper ==== */
+
+/* ==== settings: settings, onboarding, customize ==== */
+
+/* ==== plan: plan editor and runner cards ==== */

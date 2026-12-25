@@ -16,6 +16,7 @@
     "buildreact": "cd ./src/vs/workbench/contrib/orbit/browser/react/ && node build.js && cd ../../../../../../../",
     "watchreact": "cd ./src/vs/workbench/contrib/orbit/browser/react/ && node build.js --watch && cd ../../../../../../../",
     "watchreactd": "deemon npm run watchreact",
+    "typecheck-react": "node --max-old-space-size=8192 ./node_modules/typescript/bin/tsc -p src/vs/workbench/contrib/orbit/browser/react/tsconfig.json --noEmit",
     "test": "echo Please run any of the test scripts from the scripts folder.",
     "test-browser": "npx playwright install && node test/unit/browser/index.js",
     "test-browser-no-install": "node test/unit/browser/index.js",

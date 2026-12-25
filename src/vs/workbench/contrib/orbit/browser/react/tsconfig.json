@@ -2,24 +2,33 @@
  *  Copyright 2025 Orbit Editor. All rights reserved.
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
+// The bundler (tsup) erases types without checking them. `npm run typecheck-react` is the check.
 {
+	"extends": "../../../../../../tsconfig.base.json",
 	"compilerOptions": {
-		"strict": true,
-		"exactOptionalPropertyTypes": false,
-
 		"jsx": "react-jsx",
-		"moduleResolution": "NodeNext",
-		"module": "NodeNext",
 		"esModuleInterop": true,
+		"resolveJsonModule": true,
+		"allowJs": true,
+		"skipLibCheck": true,
+		"noUnusedLocals": false,
+		"noImplicitReturns": false,
+		"noEmit": true,
+		"types": [
+			"@webgpu/types",
+			"mocha",
+			"node",
+			"semver",
+			"sinon",
+			"trusted-types",
+			"winreg",
+			"wicg-file-system-access"
+		]
 	},
 	"include": [
-		// this is just for type checking, so src/ is the correct dir
 		"./src/**/*.ts",
-		"./src/**/*.tsx"
-	],
-	"plugins": [
-      {
-        "name": "next"
-      }
-    ]
+		"./src/**/*.tsx",
+		"../../../../../../typings/*.d.ts",
+		"../../../../../monaco.d.ts"
+	]
 }

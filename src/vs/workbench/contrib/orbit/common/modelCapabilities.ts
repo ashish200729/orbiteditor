@@ -299,15 +299,23 @@ type VoidStaticProviderInfo = { // doesn't change (not stateful)
 
 
 
+// Used for models Orbit has never heard of. New models ship constantly, and nearly all of them accept a
+// system message, native tool calls and a large context. Assuming less silently breaks Agent mode: a
+// 4k window trims the system prompt away and an unset tool format sends no tools at all.
 const defaultModelOptions = {
-	contextWindow: 4_096,
-	reservedOutputTokenSpace: 4_096,
+	contextWindow: 128_000,
+	reservedOutputTokenSpace: 8_192,
 	cost: { input: 0, output: 0 },
 	downloadable: false,
-	supportsSystemMessage: false,
 	supportsFIM: false,
 	reasoningCapabilities: false,
-} as const satisfies VoidStaticModelInfo
+} as const satisfies Partial<VoidStaticModelInfo>
+
+const unrecognizedModelProtocol = (providerName: ProviderName): Pick<VoidStaticModelInfo, 'supportsSystemMessage' | 'specialToolFormat'> => {
+	if (providerName === 'anthropic') return { supportsSystemMessage: 'separated', specialToolFormat: 'anthropic-style' }
+	if (providerName === 'gemini') return { supportsSystemMessage: 'separated', specialToolFormat: 'gemini-style' }
+	return { supportsSystemMessage: 'system-role', specialToolFormat: 'openai-style' }
+}
 
 // TODO!!! double check all context sizes below
 // TODO!!! add openrouter common models
@@ -2177,7 +2185,7 @@ export const getModelCapabilities = (
 		return { ...result, ...overrides, modelName: result.modelName, isUnrecognizedModel: false };
 	}
 
-	return { modelName, ...defaultModelOptions, ...overrides, isUnrecognizedModel: true };
+	return { modelName, ...defaultModelOptions, ...unrecognizedModelProtocol(providerName), ...overrides, isUnrecognizedModel: true };
 }
 
 // non-model settings
