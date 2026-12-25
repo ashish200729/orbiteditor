@@ -46,7 +46,10 @@ import './openAiCodexActions.js'
 import './clinePassAuthActions.js'
 import './xAiGrokActions.js'
 
-import './convertToLLMMessageWorkbenchContrib.js'
+// rules and slash commands from .cursor, .orbit, AGENTS.md and CLAUDE.md
+import './projectRulesService.js'
+import './customCommandsService.js'
+import './projectConfigActions.js'
 
 // tools
 import './toolsService.js'

@@ -13,10 +13,9 @@ import { IVoidSettingsService } from '../common/orbitSettingsService.js';
 import { ChatMode, FeatureName, ModelSelection, ProviderName } from '../common/orbitSettingsTypes.js';
 import { IDirectoryStrService } from '../common/directoryStrService.js';
 import { ITerminalToolService } from './terminalToolService.js';
-import { IVoidModelService } from '../common/orbitModelService.js';
+import { IProjectRulesService } from './projectRulesService.js';
 import { URI } from '../../../../base/common/uri.js';
 import { relativePath } from '../../../../base/common/resources.js';
-import { EndOfLinePreference } from '../../../../editor/common/model.js';
 import { ToolName } from '../common/toolsServiceTypes.js';
 import { IMCPService } from '../common/mcpService.js';
 
@@ -617,7 +616,7 @@ const prepareOpenAIOrAnthropicMessages = ({
 	// A COMPLETE HACK: last message is system message for context purposes
 
 	const sysMsgParts: string[] = []
-	if (aiInstructions) sysMsgParts.push(`GUIDELINES (from the user's .orbitrules file):\n${aiInstructions}`)
+	if (aiInstructions) sysMsgParts.push(`GUIDELINES (from the user's settings and rule files; when they conflict, later ones win):\n${aiInstructions}`)
 	if (systemMessage) sysMsgParts.push(systemMessage)
 	const combinedSystemMessage = sysMsgParts.join('\n\n')
 
@@ -946,41 +945,15 @@ class ConvertToLLMMessageService extends Disposable implements IConvertToLLMMess
 		@IDirectoryStrService private readonly directoryStrService: IDirectoryStrService,
 		@ITerminalToolService private readonly terminalToolService: ITerminalToolService,
 		@IVoidSettingsService private readonly voidSettingsService: IVoidSettingsService,
-		@IVoidModelService private readonly voidModelService: IVoidModelService,
+		@IProjectRulesService private readonly projectRulesService: IProjectRulesService,
 		@IMCPService private readonly mcpService: IMCPService,
 	) {
 		super()
 	}
 
-	// Read .orbitrules files from workspace folders
-	private _getOrbitRulesFileContents(workspaceFolderPaths?: string[]): string {
-		try {
-			const workspaceFolders = workspaceFolderPaths === undefined
-				? this.workspaceContextService.getWorkspace().folders.map(folder => folder.uri)
-				: workspaceFolderPaths.map(path => URI.file(path));
-			let orbitRules = '';
-			for (const folder of workspaceFolders) {
-				const uri = URI.joinPath(folder, '.orbitrules')
-				const { model } = this.voidModelService.getModel(uri)
-				if (!model) continue
-				orbitRules += model.getValue(EndOfLinePreference.LF) + '\n\n';
-			}
-			return orbitRules.trim();
-		}
-		catch (e) {
-			return ''
-		}
-	}
-
-	// Get combined AI instructions from settings and .orbitrules files
-	private _getCombinedAIInstructions(workspaceFolderPaths?: string[]): string {
-		const globalAIInstructions = this.voidSettingsService.state.globalSettings.aiInstructions;
-		const orbitRulesFileContent = this._getOrbitRulesFileContents(workspaceFolderPaths);
-
-		const ans: string[] = []
-		if (globalAIInstructions) ans.push(globalAIInstructions)
-		if (orbitRulesFileContent) ans.push(orbitRulesFileContent)
-		return ans.join('\n\n')
+	// The instructions from Settings, then the rule files (projectRulesService.ts)
+	private _combineAIInstructions(rules: string): string {
+		return [this.voidSettingsService.state.globalSettings.aiInstructions, rules].filter(Boolean).join('\n\n')
 	}
 
 
@@ -1080,7 +1053,7 @@ class ConvertToLLMMessageService extends Disposable implements IConvertToLLMMess
 		const modelSelectionOptions = this.voidSettingsService.state.optionsOfModelSelection[featureName][modelSelection.providerName]?.[modelSelection.modelName]
 
 		// Get combined AI instructions
-		const aiInstructions = this._getCombinedAIInstructions();
+		const aiInstructions = this._combineAIInstructions(this.projectRulesService.getAlwaysInstructions());
 
 		const isReasoningEnabled = getIsReasoningEnabledState(featureName, providerName, modelName, modelSelectionOptions, overridesOfModel)
 		const reservedOutputTokenSpace = getReservedOutputTokenSpace(providerName, modelName, { isReasoningEnabled, overridesOfModel })
@@ -1123,7 +1096,7 @@ class ConvertToLLMMessageService extends Disposable implements IConvertToLLMMess
 		const modelSelectionOptions = this.voidSettingsService.state.optionsOfModelSelection['Chat'][modelSelection.providerName]?.[modelSelection.modelName]
 
 		// Get combined AI instructions
-		const aiInstructions = this._getCombinedAIInstructions(workspaceFolderPaths);
+		const aiInstructions = this._combineAIInstructions(await this.projectRulesService.getInstructions({ folderPaths: workspaceFolderPaths, chatMessages }));
 		const isReasoningEnabled = getIsReasoningEnabledState('Chat', providerName, modelName, modelSelectionOptions, overridesOfModel)
 		const reservedOutputTokenSpace = getReservedOutputTokenSpace(providerName, modelName, { isReasoningEnabled, overridesOfModel })
 		// Per-turn harness context (mode reminder + timestamp + <user_query> wrap) on the latest

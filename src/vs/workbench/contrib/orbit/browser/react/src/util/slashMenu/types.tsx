@@ -7,7 +7,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { useAccessor, useSettingsState } from '../services.js';
 import type { SkillDefinition } from '../../../../../common/orbitSkillTypes.js';
 
-export type SlashCategoryId = 'skills' | 'commands' | 'modes' | 'models';
+export type SlashCategoryId = 'skills' | 'customCommands' | 'commands' | 'modes' | 'models';
 
 /** Context passed to a selection side-effect (set mode/model, etc.). */
 export type SlashSelectContext = {

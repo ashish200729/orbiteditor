@@ -12,11 +12,13 @@
 import { registerSlashCategory } from './registry.js';
 import { skillsProvider } from './providers/skillsProvider.js';
 import { commandsProvider } from './providers/commandsProvider.js';
+import { customCommandsProvider } from './providers/customCommandsProvider.js';
 import { modesProvider } from './providers/modesProvider.js';
 import { modelsProvider } from './providers/modelsProvider.js';
 
 registerSlashCategory(skillsProvider);
 registerSlashCategory(commandsProvider);
+registerSlashCategory(customCommandsProvider);
 registerSlashCategory(modesProvider);
 registerSlashCategory(modelsProvider);
 
