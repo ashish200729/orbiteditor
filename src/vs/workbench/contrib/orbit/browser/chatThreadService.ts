@@ -47,7 +47,6 @@ import { IFileService } from '../../../../platform/files/common/files.js';
 import { IMCPService } from '../common/mcpService.js';
 import { RawMCPToolCall } from '../common/mcpServiceTypes.js';
 import { FileAccess } from '../../../../base/common/network.js';
-import { IVoidNativeNotificationService } from './nativeNotificationService.js';
 import { ISubAgentService } from './subAgentService.js';
 import { getSubAgent } from '../common/subAgentRegistry.js';
 import { ITerminalToolService } from './terminalToolService.js';
@@ -446,6 +445,8 @@ export interface IChatThreadService {
 
 	/** Assign an IDE-scoped thread to an agent workspace so it can render in the Agents window. */
 	adoptThreadToAgentWorkspace(threadId: string, agentWorkspaceId: string | null): void;
+	/** Move an Agents window thread to another workspace: into a worktree, or back when it is discarded. */
+	moveThreadToAgentWorkspace(threadId: string, agentWorkspaceId: string | null): void;
 	setThreadState(threadId: string, newState: Partial<ThreadType['state']>): void;
 	getThreadMessageState(threadId: string, messageIdx: number): UserMessageState;
 	setThreadMessageState(threadId: string, messageIdx: number, newState: Partial<UserMessageState>): void;
@@ -703,7 +704,6 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		@IDirectoryStrService private readonly _directoryStringService: IDirectoryStrService,
 		@IFileService private readonly _fileService: IFileService,
 		@IMCPService private readonly _mcpService: IMCPService,
-		@IVoidNativeNotificationService private readonly _nativeNotificationService: IVoidNativeNotificationService,
 		@ISubAgentService private readonly _subAgentService: ISubAgentService,
 		@ITerminalToolService private readonly _terminalToolService: ITerminalToolService,
 		@IAgentProjectWorkspaceService private readonly _agentProjectWorkspaceService: IAgentProjectWorkspaceService,
@@ -951,30 +951,6 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 			console.debug('Error playing agent completion sound:', error);
 		}
 	}
-
-	/**
-	 * Shows a native OS notification when agent completes if enabled in settings.
-	 * Only shows when window is not focused.
-	 */
-	private async _showAgentCompletionNotification(): Promise<void> {
-		try {
-			// Check if notification is enabled in settings
-			if (!this._settingsService.state.globalSettings.enableAgentCompletionNotification) {
-				return;
-			}
-
-			// Show native OS notification (only if window not focused)
-			await this._nativeNotificationService.showNotification(
-				'Agent Task Completed',
-				'Your agent has finished working and is ready for review.'
-			);
-
-		} catch (error) {
-			// Catch any unexpected errors and fail silently
-			console.debug('Error showing agent completion notification:', error);
-		}
-	}
-
 
 	dangerousSetState = (newState: ThreadsState) => {
 		this.state = newState
@@ -2842,9 +2818,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 
 			// Play completion sound if enabled (fire and forget)
 			this._playAgentCompletionSound();
-
-			// Show completion notification if enabled
-			this._showAgentCompletionNotification();
+			// The native notification comes from AgentAttentionService, which also covers approvals and errors.
 		}
 	}
 
@@ -3873,9 +3847,21 @@ We only need to do it for files that were edited since `from`, ie files between 
 		if (!thread || thread.agentWorkspaceId !== undefined) {
 			return
 		}
+		this._setThreadAgentWorkspace(thread, agentWorkspaceId)
+	}
+
+	moveThreadToAgentWorkspace(threadId: string, agentWorkspaceId: string | null): void {
+		const thread = this.state.allThreads[threadId]
+		if (!thread || thread.agentWorkspaceId === undefined || thread.agentWorkspaceId === agentWorkspaceId) {
+			return
+		}
+		this._setThreadAgentWorkspace(thread, agentWorkspaceId)
+	}
+
+	private _setThreadAgentWorkspace(thread: ThreadType, agentWorkspaceId: string | null): void {
 		const allThreads = {
 			...this.state.allThreads,
-			[threadId]: { ...thread, agentWorkspaceId },
+			[thread.id]: { ...thread, agentWorkspaceId },
 		}
 		this._storeAllThreads(allThreads)
 		this._setState({ allThreads })

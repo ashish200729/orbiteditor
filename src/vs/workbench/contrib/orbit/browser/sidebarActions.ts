@@ -25,7 +25,6 @@ import { IViewsService } from '../../../services/views/common/viewsService.js';
 import { StagingSelectionItem } from '../common/chatThreadServiceTypes.js';
 import { HISTORY_DROPDOWN_TOGGLE_EVENT } from './historyDropdownService.js';
 import { IAgentWindowService } from './agentWindowService.js';
-import { IAgentProjectWorkspaceService } from './agentProjectWorkspaceService.js';
 import { isAuxiliaryWindow } from '../../../../base/browser/window.js';
 import { getActiveWindow as getActiveDomWindow } from '../../../../base/browser/dom.js';
 
@@ -269,7 +268,6 @@ registerAction2(class extends Action2 {
 		const chatThreadsService = accessor.get(IChatThreadService)
 		const editorService = accessor.get(ICodeEditorService)
 		const agentWindowService = accessor.get(IAgentWindowService)
-		const agentProjectWorkspaceService = accessor.get(IAgentProjectWorkspaceService)
 		metricsService.capture('Chat Navigation', { type: 'Start New Chat' })
 
 		// Scope to the agent workspace ONLY when the command was invoked from the Agents window itself
@@ -296,10 +294,7 @@ registerAction2(class extends Action2 {
 
 		// open and focus new thread
 		if (invokedFromAgentWindow) {
-			chatThreadsService.openNewThread({
-				agentWorkspaceId: agentProjectWorkspaceService.getState().activeWorkspaceId,
-				forceNew: true,
-			})
+			agentWindowService.newAgent()
 		} else {
 			chatThreadsService.openNewThread({ forceNew: true })
 		}

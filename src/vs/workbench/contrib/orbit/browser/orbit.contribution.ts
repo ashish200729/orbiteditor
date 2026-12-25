@@ -94,6 +94,8 @@ import './fileService.js'
 // register source control management
 import './orbitSCMService.js'
 import './agentGitService.js'
+import './agentWorktreeService.js'
+import './agentAttentionService.js'
 
 // register native notifications
 import './nativeNotificationService.js'

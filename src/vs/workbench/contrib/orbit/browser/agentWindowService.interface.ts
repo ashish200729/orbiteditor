@@ -5,8 +5,26 @@
 
 import { Event } from '../../../../base/common/event.js';
 import { IDisposable } from '../../../../base/common/lifecycle.js';
+import { RawContextKey } from '../../../../platform/contextkey/common/contextkey.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import type { TextQuoteAttachment } from '../common/chatThreadServiceTypes.js';
+
+/** True while the Agents window has focus. Scopes its shortcuts so they never shadow the IDE's. */
+export const AgentWindowFocusedContext = new RawContextKey<boolean>('orbitAgentsWindowFocused', false);
+
+/** Commands that act inside the Agents window. */
+export const enum AgentWindowCommand {
+	NewAgent = 'orbit.agents.newAgent',
+	NextAgent = 'orbit.agents.nextAgent',
+	PreviousAgent = 'orbit.agents.previousAgent',
+	ToggleList = 'orbit.agents.toggleList',
+	ToggleWorkspace = 'orbit.agents.toggleWorkspace',
+	FocusComposer = 'orbit.agents.focusComposer',
+	OpenChanges = 'orbit.agents.openChanges',
+	OpenTerminal = 'orbit.agents.openTerminal',
+	OpenFiles = 'orbit.agents.openFiles',
+	OpenBrowser = 'orbit.agents.openBrowser',
+}
 
 export const IAgentWindowService = createDecorator<IAgentWindowService>('agentWindowService');
 
@@ -51,6 +69,21 @@ export interface IAgentWindowService {
 
 	/** Bring focus back to the main IDE window (the "IDE" button). */
 	focusMainWindow(): Promise<void>;
+
+	/** Bring a chat on screen in the window it belongs to, opening the Agents window if needed. */
+	showThread(threadId: string): Promise<void>;
+
+	/** Select a chat in the Agents window, switching project with it. Other agents keep running. */
+	selectThread(threadId: string): void;
+
+	/** Start an empty chat in the selected project (not in a worktree another agent works in). */
+	newAgent(): void;
+
+	/** Select the agent after (1) or before (-1) the current one, in the order of the list. */
+	selectAdjacentAgent(delta: 1 | -1): void;
+
+	/** Agents with something the user has not seen; shown in the window title. */
+	setAttentionCount(count: number): void;
 
 	/** Toggle the local (agent-window-only) chat-history sidebar. */
 	toggleSidebar(): void;

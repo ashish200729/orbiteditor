@@ -52,6 +52,8 @@ import { IAgentWindowTerminalStore } from '../../../agentWindowTerminalStore.js'
 import { IAgentWindowService } from '../../../agentWindowService.js'
 import { IAgentProjectWorkspaceService } from '../../../agentProjectWorkspaceService.js'
 import { IAgentGitService } from '../../../agentGitService.js'
+import { IAgentWorktreeService } from '../../../agentWorktreeService.js'
+import { IAgentAttentionService } from '../../../agentAttentionService.js'
 import type { AgentWorkspaceState } from '../../../../common/agentProjectWorkspaceTypes.js'
 import { ISubAgentService } from '../../../subAgentService.js'
 import { ISkillImportService } from '../../../skillImportService.js'
@@ -441,6 +443,8 @@ const getReactAccessor = (accessor: ServicesAccessor) => {
 		IAgentWindowService: accessor.get(IAgentWindowService),
 		IAgentProjectWorkspaceService: accessor.get(IAgentProjectWorkspaceService),
 		IAgentGitService: accessor.get(IAgentGitService),
+		IAgentWorktreeService: accessor.get(IAgentWorktreeService),
+		IAgentAttentionService: accessor.get(IAgentAttentionService),
 		IExtensionManagementService: accessor.get(IExtensionManagementService),
 		IExtensionTransferService: accessor.get(IExtensionTransferService),
 		IMCPService: accessor.get(IMCPService),
