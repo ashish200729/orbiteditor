@@ -14,7 +14,8 @@ case "$(uname -s)" in
 		SCRIPT=install-macos.sh
 		;;
 	*)
-		echo "Orbit's installer supports Linux and macOS. Detected: $(uname -s)" >&2
+		echo "This installer supports Linux and macOS, not $(uname -s)." >&2
+		echo "Windows installers: https://github.com/$REPO/releases/latest" >&2
 		exit 1
 		;;
 esac

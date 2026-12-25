@@ -51,6 +51,7 @@ debug.log
 /Orbit-*.deb
 /Orbit-*.rpm
 /Orbit-*-setup.exe
+/orbit-reh-*.tar.gz
 # Read-write DMG mountpoint artifacts (rw.<id>.Orbit-*.dmg)
 /rw.*.Orbit-*.dmg
 

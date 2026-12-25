@@ -8,6 +8,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
+if [[ "$(uname -s)" != Darwin ]]; then
+	echo "install-macos.sh: this script installs the macOS app. On Linux, use scripts/install-linux.sh." >&2
+	exit 1
+fi
+
 ARCH="$(uname -m)"
 case "$ARCH" in
 	arm64) PLATFORM_KEY="darwin-arm64" ;;

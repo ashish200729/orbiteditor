@@ -13,6 +13,7 @@ export interface ServerInstallOptions {
     commit: string;
     version: string;
     release?: string; // void specific
+    orbitVersion: string;
     extensionIds: string[];
     envVariables: string[];
     useSocketPath: boolean;
@@ -39,7 +40,8 @@ export class ServerInstallError extends Error {
     }
 }
 
-const DEFAULT_DOWNLOAD_URL_TEMPLATE = 'https://github.com/ashish200729/orbiteditor-binaries/releases/download/${version}/orbit-reh-${os}-${arch}-${version}.tar.gz';
+// Must match the asset names that scripts/build-remote-server.sh produces and the v<version> release tags.
+const DEFAULT_DOWNLOAD_URL_TEMPLATE = 'https://github.com/ashish200729/orbiteditor/releases/download/v${orbitVersion}/orbit-reh-${os}-${arch}-${orbitVersion}.tar.gz';
 
 export async function installCodeServer(conn: SSHConnection, serverDownloadUrlTemplate: string | undefined, extensionIds: string[], envVariables: string[], platform: string | undefined, useSocketPath: boolean, logger: Log): Promise<ServerInstallResult> {
     let shell = 'powershell';
@@ -80,6 +82,7 @@ export async function installCodeServer(conn: SSHConnection, serverDownloadUrlTe
         commit: vscodeServerConfig.commit,
         quality: vscodeServerConfig.quality,
         release: vscodeServerConfig.release,
+        orbitVersion: vscodeServerConfig.orbitVersion,
         extensionIds,
         envVariables,
         useSocketPath,
@@ -154,7 +157,7 @@ export async function installCodeServer(conn: SSHConnection, serverDownloadUrlTe
 
     const exitCode = parseInt(resultMap.exitCode, 10);
     if (exitCode !== 0) {
-        throw new ServerInstallError(`Couldn't install vscode server on remote server, install script returned non-zero exit status`);
+        throw new ServerInstallError(explainInstallFailure(commandOutput.stdout, vscodeServerConfig.commit));
     }
 
     const listeningOn = resultMap.listeningOn.match(/^\d+$/)
@@ -174,6 +177,23 @@ export async function installCodeServer(conn: SSHConnection, serverDownloadUrlTe
         tmpDir: resultMap.tmpDir,
         ...remoteEnvVars
     };
+}
+
+/** Turns the reason the install script printed into something a person can act on. */
+export function explainInstallFailure(output: string, clientCommit: string): string {
+    const reason = output.split(/\r?\n/).filter(line => line.startsWith('Error')).pop() ?? '';
+
+    const url = /^Error downloading server from (\S+)/.exec(reason)?.[1];
+    if (url) {
+        return `The Orbit server could not be downloaded from ${url}. Either the remote machine cannot reach that address, or this Orbit release was published without a server for its platform. To use a server you host yourself, set "remote.SSH.serverDownloadUrlTemplate".`;
+    }
+
+    const mismatch = /^Error server commit mismatch (\S+) in (.+)/.exec(reason);
+    if (mismatch) {
+        return `The server in ${mismatch[2]} was built from commit ${mismatch[1]}, but this Orbit only connects to a server built from its own commit, ${clientCommit}. A VS Code or VSCodium server cannot be used. Delete that folder and install the orbit-reh package of this Orbit release.`;
+    }
+
+    return reason ? `The Orbit server could not be installed on the remote machine. ${reason}` : 'The Orbit server could not be installed on the remote machine. The log has the output of the install script.';
 }
 
 function parseServerInstallOutput(str: string, scriptId: string): { [k: string]: string } | undefined {
@@ -202,7 +222,7 @@ function parseServerInstallOutput(str: string, scriptId: string): { [k: string]:
     return resultMap;
 }
 
-function generateBashInstallScript({ id, quality, version, commit, release, extensionIds, envVariables, useSocketPath, serverApplicationName, serverDataFolderName, serverDownloadUrlTemplate }: ServerInstallOptions) {
+function generateBashInstallScript({ id, quality, version, commit, release, orbitVersion, extensionIds, envVariables, useSocketPath, serverApplicationName, serverDataFolderName, serverDownloadUrlTemplate }: ServerInstallOptions) {
     const extensions = extensionIds.map(id => '--install-extension ' + id).join(' ');
     return `
 # Server installation script
@@ -322,7 +342,7 @@ if [[ $OS_RELEASE_ID = alpine ]]; then
     PLATFORM=$OS_RELEASE_ID
 fi
 
-SERVER_DOWNLOAD_URL="$(echo "${serverDownloadUrlTemplate.replace(/\$\{/g, '\\${')}" | sed "s/\\\${quality}/$DISTRO_QUALITY/g" | sed "s/\\\${version}/$DISTRO_VERSION/g" | sed "s/\\\${commit}/$DISTRO_COMMIT/g" | sed "s/\\\${os}/$PLATFORM/g" | sed "s/\\\${arch}/$SERVER_ARCH/g" | sed "s/\\\${release}/$DISTRO_VOID_RELEASE/g")"
+SERVER_DOWNLOAD_URL="$(echo "${serverDownloadUrlTemplate.replace(/\$\{/g, '\\${')}" | sed "s/\\\${quality}/$DISTRO_QUALITY/g" | sed "s/\\\${version}/$DISTRO_VERSION/g" | sed "s/\\\${commit}/$DISTRO_COMMIT/g" | sed "s/\\\${orbitVersion}/${orbitVersion}/g" | sed "s/\\\${os}/$PLATFORM/g" | sed "s/\\\${arch}/$SERVER_ARCH/g" | sed "s/\\\${release}/$DISTRO_VOID_RELEASE/g")"
 
 # Check if server script is already installed
 if [[ ! -f $SERVER_SCRIPT ]]; then
@@ -340,13 +360,14 @@ if [[ ! -f $SERVER_SCRIPT ]]; then
     if [[ ! -z $(which wget) ]]; then
         wget --tries=3 --timeout=10 --continue --no-verbose -O vscode-server.tar.gz $SERVER_DOWNLOAD_URL
     elif [[ ! -z $(which curl) ]]; then
-        curl --retry 3 --connect-timeout 10 --location --show-error --silent --output vscode-server.tar.gz $SERVER_DOWNLOAD_URL
+        curl --fail --retry 3 --connect-timeout 10 --location --show-error --silent --output vscode-server.tar.gz $SERVER_DOWNLOAD_URL
     else
         echo "Error no tool to download server binary"
         print_install_results_and_exit 1
     fi
 
     if (( $? > 0 )); then
+        rm -f vscode-server.tar.gz
         echo "Error downloading server from $SERVER_DOWNLOAD_URL"
         print_install_results_and_exit 1
     fi
@@ -367,6 +388,13 @@ if [[ ! -f $SERVER_SCRIPT ]]; then
     popd > /dev/null
 else
     echo "Server script already installed in $SERVER_SCRIPT"
+fi
+
+# A server refuses every client that was not built from the same commit
+SERVER_COMMIT="$(sed -n 's/.*"commit": *"\\([^"]*\\)".*/\\1/p' "$SERVER_DIR/product.json" 2>/dev/null | head -n 1)"
+if [[ -n $SERVER_COMMIT && $SERVER_COMMIT != $DISTRO_COMMIT ]]; then
+    echo "Error server commit mismatch $SERVER_COMMIT in $SERVER_DIR"
+    print_install_results_and_exit 1
 fi
 
 # Try to find if server is already running
@@ -426,12 +454,13 @@ print_install_results_and_exit 0
 `;
 }
 
-function generatePowerShellInstallScript({ id, quality, version, commit, release, extensionIds, envVariables, useSocketPath, serverApplicationName, serverDataFolderName, serverDownloadUrlTemplate }: ServerInstallOptions) {
+function generatePowerShellInstallScript({ id, quality, version, commit, release, orbitVersion, extensionIds, envVariables, useSocketPath, serverApplicationName, serverDataFolderName, serverDownloadUrlTemplate }: ServerInstallOptions) {
     const extensions = extensionIds.map(id => '--install-extension ' + id).join(' ');
     const downloadUrl = serverDownloadUrlTemplate
         .replace(/\$\{quality\}/g, quality)
         .replace(/\$\{version\}/g, version)
         .replace(/\$\{commit\}/g, commit)
+        .replace(/\$\{orbitVersion\}/g, orbitVersion)
         .replace(/\$\{os\}/g, 'win32')
         .replace(/\$\{arch\}/g, 'x64')
         .replace(/\$\{release\}/g, release ?? '');

@@ -62,6 +62,8 @@ export interface PlanDraft {
 	createdAt: string;
 	updatedAt: string;
 	savedPlanPath?: string;
+	/** What was written to `savedPlanPath` last, to merge a newer draft with edits made to the file. */
+	savedContent?: string;
 }
 
 export type ToolMessage<T extends ToolName> = {

@@ -1330,140 +1330,66 @@ select:-webkit-autofill:focus {
 	padding-inline: 0.25rem;
 }
 
-/* Allow the Save/Build labels to collapse (ellipsis) before the ModelDropdown
-   does, so controls stop getting clipped in the ~22px breadcrumb row at normal
-   widths. The dropdown keeps its own min-width via the className. */
-.plan-editor-breadcrumb-actions-inner > .plan-editor-btn {
-	min-width: 0;
-}
-
-.plan-editor-save-label,
-.plan-editor-build-label {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	min-width: 0;
-}
-
+/* The Build button: accent while it is the next thing to do, quiet once the plan has run. */
 .plan-editor-btn {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	gap: 0.3125rem;
-	height: 24px;
+	gap: 4px;
+	height: 22px;
 	min-width: 0;
-	border: 1px solid var(--void-border-2);
-	border-radius: 6px;
-	padding: 0 0.5rem;
-	font-size: 11px;
+	border: 1px solid transparent;
+	border-radius: 4px;
+	padding: 0 8px;
+	font-size: 12px;
 	line-height: 1;
-	font-weight: 500;
 	white-space: nowrap;
 	cursor: pointer;
-	/* Subdued default surface (matches the sidebar pill family) */
-	background-color: color-mix(in srgb, var(--void-bg-1) 45%, transparent);
-	color: var(--void-fg-1);
-	transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease, box-shadow 120ms ease;
+	background-color: transparent;
+	color: var(--vscode-foreground);
+}
+
+.plan-editor-btn:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: 1px;
 }
 
 .plan-editor-btn:disabled {
-	cursor: not-allowed;
-	opacity: 0.5;
+	cursor: default;
 }
 
-/* Hover is a subtle background lift, no color shift */
-.plan-editor-btn:not(:disabled):hover {
-	background-color: color-mix(in srgb, var(--void-bg-1) 70%, transparent);
-	border-color: var(--void-border-1);
-}
-
-.plan-editor-btn-secondary {
-	border-color: var(--void-border-2);
-	background-color: color-mix(in srgb, var(--void-bg-1) 45%, transparent);
-	color: var(--void-fg-2);
-}
-
-.plan-editor-btn-secondary:not(:disabled):hover {
-	border-color: var(--void-border-1);
-	background-color: color-mix(in srgb, var(--void-bg-1) 70%, transparent);
-	color: var(--void-fg-1);
-}
-
-/* Idle (default / primary) — quiet, neutral, VS Code-native. No saturated fill. */
 .plan-editor-btn-primary {
-	border-color: var(--void-border-2);
-	background-color: color-mix(in srgb, var(--void-bg-1) 45%, transparent);
-	color: var(--void-fg-1);
+	background-color: var(--vscode-button-background);
+	border-color: var(--vscode-button-border, transparent);
+	color: var(--vscode-button-foreground);
 }
 
 .plan-editor-btn-primary:not(:disabled):hover {
-	border-color: var(--void-border-1);
-	background-color: color-mix(in srgb, var(--void-bg-1) 70%, transparent);
+	background-color: var(--vscode-button-hoverBackground);
 }
 
-/* Building — quiet surface with a thin accent ring instead of a filled accent button. */
-.plan-editor-btn.is-building,
-.plan-editor-btn-primary.is-building {
-	border-color: color-mix(in srgb, var(--void-accent) 50%, var(--void-border-2) 50%);
-	background-color: color-mix(in srgb, var(--void-bg-1) 70%, transparent);
-	color: var(--void-fg-1);
-	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--void-accent) 25%, transparent);
+.plan-editor-btn-primary:disabled:not(.is-building) {
+	opacity: 0.5;
 }
 
-/* Built — subtle positive tint via a thin green border. Label stays primary. */
-.plan-editor-btn-built {
-	border-color: color-mix(in srgb, #22c55e 55%, transparent);
-	background-color: color-mix(in srgb, var(--void-bg-1) 45%, transparent);
-	color: var(--void-fg-1);
+.plan-editor-btn-quiet {
+	border-color: var(--void-border-2);
 }
 
-.plan-editor-btn-built:not(:disabled):hover {
-	border-color: color-mix(in srgb, #22c55e 70%, transparent);
-	background-color: color-mix(in srgb, var(--void-bg-1) 70%, transparent);
+.plan-editor-btn-quiet:not(:disabled):hover {
+	background-color: var(--void-toolbar-hover-bg);
 }
 
-/* Failed — small red dot accent + thin red border. Subordinate to the label. */
-.plan-editor-btn-failed {
-	border-color: color-mix(in srgb, #ef4444 55%, transparent);
-	background-color: color-mix(in srgb, var(--void-bg-1) 45%, transparent);
-	color: var(--void-fg-1);
+.plan-editor-btn-quiet .plan-editor-build-icon {
+	color: var(--vscode-charts-green);
 }
 
-.plan-editor-btn-failed:not(:disabled):hover {
-	border-color: color-mix(in srgb, #ef4444 70%, transparent);
-	background-color: color-mix(in srgb, var(--void-bg-1) 70%, transparent);
-}
-
-.plan-editor-btn-status-dot {
-	width: 6px;
-	height: 6px;
-	border-radius: 50%;
-	flex-shrink: 0;
-	background-color: var(--void-fg-3);
-}
-
-.plan-editor-btn-built .plan-editor-btn-status-dot {
-	background-color: #22c55e;
-}
-
-.plan-editor-btn-failed .plan-editor-btn-status-dot {
-	background-color: #ef4444;
+.plan-editor-btn-quiet.is-failed .plan-editor-build-icon {
+	color: var(--vscode-errorForeground);
 }
 
 .plan-editor-build-icon {
 	flex-shrink: 0;
-}
-
-/* Keyboard shortcut hint (e.g. ⌘↵) inside the Build button */
-.plan-editor-btn-kbd {
-	display: inline-flex;
-	align-items: center;
-	font-size: 9.5px;
-	font-family: var(--vscode-editor-font-family, var(--monaco-monospace-font, monospace));
-	opacity: 0.6;
-	letter-spacing: 0.02em;
-	font-weight: 400;
-	margin-left: 0.125rem;
 }
 
 .orbit-progress-wrap {
@@ -3334,3 +3260,78 @@ select:-webkit-autofill:focus {
 /* ==== settings: settings, onboarding, customize ==== */
 
 /* ==== plan: plan editor and runner cards ==== */
+
+.plan-document {
+	max-width: 760px;
+	margin: 0 auto;
+	padding: 24px 32px 48px;
+	font-size: 13px;
+	line-height: 1.6;
+	color: var(--vscode-foreground);
+}
+
+.plan-document h1,
+.plan-document h2,
+.plan-document h3,
+.plan-document h4 {
+	font-weight: 500;
+	line-height: 1.4;
+	margin: 20px 0 8px;
+	color: var(--vscode-foreground);
+}
+
+.plan-document h1 { font-size: 20px; margin-top: 0; }
+.plan-document h2 { font-size: 14px; }
+.plan-document h3,
+.plan-document h4 { font-size: 13px; }
+
+.plan-step {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	width: 100%;
+	padding: 4px 8px;
+	border-radius: 4px;
+	text-align: left;
+	font-size: 13px;
+	line-height: 20px;
+	color: var(--vscode-foreground);
+	background: none;
+	border: none;
+}
+
+button.plan-step { cursor: pointer; }
+button.plan-step:hover { background-color: var(--vscode-list-hoverBackground); }
+
+button.plan-step:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
+
+.plan-step.is-done {
+	color: var(--vscode-descriptionForeground);
+}
+
+.plan-step.is-cancelled {
+	color: var(--vscode-disabledForeground);
+	text-decoration: line-through;
+}
+
+.plan-step-input {
+	flex: 1;
+	min-width: 0;
+	border: none;
+	outline: none;
+	background: none;
+	font: inherit;
+	color: var(--vscode-input-foreground);
+}
+
+.plan-step-input::placeholder {
+	color: var(--vscode-input-placeholderForeground);
+}
+
+@media (max-width: 480px) {
+	.plan-document { padding-inline: 16px; }
+}
+

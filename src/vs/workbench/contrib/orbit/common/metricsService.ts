@@ -36,7 +36,8 @@ export class MetricsService implements IMetricsService {
 
 	// call capture on the channel
 	capture(...params: Parameters<IMetricsService['capture']>) {
-		this.metricsService.capture(...params);
+		// Metrics must never disturb the caller. The proxy returns a promise, whatever the interface says.
+		void Promise.resolve(this.metricsService.capture(...params)).catch(() => { });
 	}
 
 	setOptOut(...params: Parameters<IMetricsService['setOptOut']>) {
