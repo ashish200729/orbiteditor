@@ -128,6 +128,8 @@ export const sendChatCompletions = async (params: SendChatParams_Internal, { end
 		...(wantsUsage(providerName) && !applied.has('no-stream-usage') ? { stream_options: { include_usage: true } } : {}),
 		...(specialToolFormat && tools.length && !applied.has('xml-tools') ? { tools } : {}),
 		...(applied.has('no-reasoning-params') ? {} : reasoningParams),
+		// Claude caches nothing unless asked. OpenRouter then moves the cache point along as the conversation grows.
+		...(providerName === 'openRouter' && modelName.includes('claude') ? { cache_control: { type: 'ephemeral' } } : {}),
 		...additionalOpenAIPayload,
 	})
 	const isAfterTool = isLastMessageToolResult(messages)
