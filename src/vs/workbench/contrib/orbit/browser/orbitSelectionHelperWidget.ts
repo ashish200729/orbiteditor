@@ -6,7 +6,7 @@
 import { Disposable, IDisposable } from '../../../../base/common/lifecycle.js';
 import { ICodeEditor, IOverlayWidget, IOverlayWidgetPosition } from '../../../../editor/browser/editorBrowser.js';
 import { EditorContributionInstantiation, registerEditorContribution } from '../../../../editor/browser/editorExtensions.js';
-import { ICursorSelectionChangedEvent } from '../../../../editor/common/cursorEvents.js';
+import { CursorChangeReason, ICursorSelectionChangedEvent } from '../../../../editor/common/cursorEvents.js';
 import { IEditorContribution } from '../../../../editor/common/editorCommon.js';
 import { Selection } from '../../../../editor/common/core/selection.js';
 import { RunOnceScheduler } from '../../../../base/common/async.js';
@@ -129,6 +129,12 @@ export class SelectionHelperContribution extends Disposable implements IEditorCo
 		}
 
 		if (this._editor.getModel().uri.scheme !== 'file') {
+			return;
+		}
+
+		// text that moves under a selection, such as an edit by an agent, is not the user selecting something
+		if (e.reason === CursorChangeReason.RecoverFromMarkers || e.reason === CursorChangeReason.ContentFlush) {
+			this._hideHelper();
 			return;
 		}
 

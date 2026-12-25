@@ -940,7 +940,7 @@ export class ToolsService implements IToolsService {
 						await editCodeService.callBeforeApplyOrEdit(path)
 						// Await so the full rewrite is durably saved to disk (and any save failure
 						// surfaces as a tool error) before we report success. The Read tool reads disk.
-						await editCodeService.instantlyWriteFile({ uri: path, contents })
+						await editCodeService.instantlyWriteFile({ uri: path, contents, isNewFile: didCreateFile })
 						// Durable on disk now; release before the lint wait so other mutating
 						// tools aren't blocked for 2s+. The finally below is a no-op fallback.
 						releaseLockOnce();

@@ -13,6 +13,7 @@ import './sidebarPane.js'
 
 // register quick edit (Ctrl+K)
 import './quickEditActions.js'
+import './terminalQuickCommand.js'
 
 // register standalone Agents window (Cursor-style pop-out)
 import './agentWindowService.js'

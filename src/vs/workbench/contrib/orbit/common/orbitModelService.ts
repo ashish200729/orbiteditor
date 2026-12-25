@@ -1,4 +1,5 @@
 import { Disposable, IReference } from '../../../../base/common/lifecycle.js';
+import { Schemas } from '../../../../base/common/network.js';
 import { URI } from '../../../../base/common/uri.js';
 import { ITextModel } from '../../../../editor/common/model.js';
 import { IResolvedTextEditorModel, ITextModelService } from '../../../../editor/common/services/resolverService.js';
@@ -50,14 +51,20 @@ class VoidModelService extends Disposable implements IVoidModelService {
 	initializeModel = async (uri: URI) => {
 		const key = this._key(uri);
 		const fsKey = uri.fsPath;
-		if (key in this._modelRefOfURI || fsKey in this._modelRefOfURI) {
+		// other documents (the git side of a diff, a notebook cell) can have the fsPath of a file, and must not stand in for it
+		const hasAlias = uri.scheme === Schemas.file || uri.scheme === Schemas.vscodeRemote;
+		if (key in this._modelRefOfURI || (hasAlias && fsKey in this._modelRefOfURI)) {
 			return;
 		}
 		try {
 			const editorModelRef = await this._textModelService.createModelReference(uri);
+			if (key in this._modelRefOfURI) { // someone else opened it in the meantime
+				editorModelRef.dispose();
+				return;
+			}
 			this._modelRefOfURI[key] = editorModelRef;
 			// Legacy alias so getModelFromFsPath still works.
-			this._modelRefOfURI[fsKey] = editorModelRef;
+			if (hasAlias) this._modelRefOfURI[fsKey] = editorModelRef;
 		} catch (e) {
 			// Optional workspace files (e.g. `.orbitrules`) are often absent — treat as a
 			// no-op so startup contributions don't throw unhandled rejections.
@@ -89,13 +96,13 @@ class VoidModelService extends Disposable implements IVoidModelService {
 			const model = byUri.object.textEditorModel;
 			return { model: model ?? null, editorModel: byUri.object };
 		}
-		return this.getModelFromFsPath(uri.fsPath);
+		return uri.scheme === Schemas.file || uri.scheme === Schemas.vscodeRemote ? this.getModelFromFsPath(uri.fsPath) : { model: null, editorModel: null };
 	}
 
 
 	getModelSafe = async (uri: URI): Promise<VoidModelType> => {
 		const key = this._key(uri);
-		if (!(key in this._modelRefOfURI) && !(uri.fsPath in this._modelRefOfURI)) {
+		if (!(key in this._modelRefOfURI)) {
 			await this.initializeModel(uri);
 		}
 		return this.getModel(uri);
