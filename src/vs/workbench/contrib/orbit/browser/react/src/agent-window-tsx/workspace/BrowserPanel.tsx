@@ -56,8 +56,10 @@ const useCoveredByOverlay = (hostRef: React.RefObject<HTMLElement | null>, enabl
 					&& rect.left < area.right && rect.right > area.left && rect.top < area.bottom && rect.bottom > area.top;
 			}));
 		};
-		// From this realm: an observer created in the pop-out's own realm never reports.
-		const attributes = new MutationObserver(check);
+		// Measured on the next frame: a widget is made visible first and positioned after.
+		let frame = 0;
+		const checkSoon = () => { win.cancelAnimationFrame(frame); frame = win.requestAnimationFrame(check); };
+		const attributes = new MutationObserver(checkSoon);
 		const watchChildren = () => {
 			attributes.disconnect();
 			for (const el of Array.from(container.children)) {
@@ -65,12 +67,12 @@ const useCoveredByOverlay = (hostRef: React.RefObject<HTMLElement | null>, enabl
 					attributes.observe(el, { attributes: true, attributeFilter: ['class', 'style'], childList: true });
 				}
 			}
-			check();
+			checkSoon();
 		};
 		const children = new MutationObserver(watchChildren);
 		children.observe(container, { childList: true });
 		watchChildren();
-		return () => { children.disconnect(); attributes.disconnect(); };
+		return () => { children.disconnect(); attributes.disconnect(); win.cancelAnimationFrame(frame); };
 	}, [hostRef, enabled]);
 	return covered;
 };
