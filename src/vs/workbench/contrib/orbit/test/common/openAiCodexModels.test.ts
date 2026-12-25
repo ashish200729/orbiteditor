@@ -9,19 +9,21 @@ import { buildOpenAiCodexRequestHeaders } from '../../electron-main/llmMessage/o
 
 suite('OpenAI Codex models', () => {
 	const currentModels = [
-		'gpt-5.6-sol',
-		'gpt-5.6-terra',
-		'gpt-5.6-luna',
-		'gpt-5.5',
-		'gpt-5.4-mini',
+		'gpt-6.2-sol',
+		'gpt-6.3-astra',
+		'gpt-6.2-astra',
+		'gpt-6.1-sol',
+		'gpt-6.1-terra',
+		'gpt-6-luna',
 	]
+	const olderModels = ['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.4-mini']
 
 	test('lists the current ChatGPT Codex models in documented order', () => {
 		assert.deepStrictEqual(defaultModelsOfProvider.openAICodex, currentModels)
 	})
 
-	test('uses subscription-specific capabilities for every current model', () => {
-		for (const model of currentModels) {
+	test('uses subscription-specific capabilities for every current and older model', () => {
+		for (const model of [...currentModels, ...olderModels]) {
 			const capabilities = getModelCapabilities('openAICodex', model, undefined)
 			assert.strictEqual(capabilities.isUnrecognizedModel, false, model)
 			assert.strictEqual(capabilities.contextWindow, 272_000, model)

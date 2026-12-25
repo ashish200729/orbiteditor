@@ -47,7 +47,7 @@ type AnthropicImageMimeType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/
 
 export type AnthropicLLMChatMessage = {
 	role: 'assistant',
-	content: string | (AnthropicReasoning | { type: 'text'; text: string }
+	content: string | (AnthropicThinkingBlock | { type: 'text'; text: string }
 		| { type: 'tool_use'; name: string; input: Record<string, any>; id: string; }
 	)[];
 } | {
@@ -59,27 +59,32 @@ export type AnthropicLLMChatMessage = {
 	)[]
 }
 export type OpenAILLMChatMessage = {
-	role: 'system' | 'user' | 'developer';
+	role: 'system' | 'developer';
 	content: string;
 } | {
 	role: 'assistant',
-	content: string | (AnthropicReasoning | { type: 'text'; text: string })[];
+	content: string | (AnthropicThinkingBlock | { type: 'text'; text: string })[];
 	tool_calls?: { type: 'function'; id: string; function: { name: string; arguments: string; } }[];
+	/** Reasoning returned to chat-completions servers. Which fields are set depends on the provider. */
 	reasoning_content?: string;
+	reasoning?: string;
+	reasoning_details?: unknown[];
+	/** Read only by the Responses API transport, which turns these into `reasoning` input items. */
+	responsesReasoning?: OpenAIReasoningItem[];
 } | {
 	role: 'tool',
 	content: string;
 	tool_call_id: string;
 } | {
 	role: 'user';
-	content: Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
+	content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
 }
 
 export type GeminiLLMChatMessage = {
 	role: 'model'
 	parts: (
-		| { text: string; }
-		| { functionCall: { id: string; name: ToolName, args: Record<string, unknown> } }
+		| { text: string; thoughtSignature?: string }
+		| { functionCall: { id: string; name: ToolName, args: Record<string, unknown> }; thoughtSignature?: string }
 	)[];
 } | {
 	role: 'user';
@@ -112,7 +117,38 @@ export type RawToolCallObj = {
 	isDone: boolean;
 };
 
-export type AnthropicReasoning = ({ type: 'thinking'; thinking: any; signature: string; } | { type: 'redacted_thinking', data: any })
+export type AnthropicThinkingBlock = { type: 'thinking'; thinking: any; signature: string; } | { type: 'redacted_thinking', data: any }
+
+/** One encrypted reasoning item from an OpenAI-style Responses API. */
+export type OpenAIReasoningItem = {
+	type: 'openai_reasoning';
+	providerName: ProviderName; // encrypted reasoning is only readable by the service that wrote it
+	encrypted_content: string;
+	summary: { type: 'summary_text'; text: string }[];
+	beforeToolId?: string; // the tool call this item came before, if any; otherwise it came before the text
+}
+
+/**
+ * Opaque reasoning that a provider needs back, unchanged, on the next request. Stored on the assistant
+ * message; each transport replays only the kinds it wrote. The name is historical (it is persisted).
+ */
+export type AnthropicReasoning =
+	| AnthropicThinkingBlock
+	/** Original order of the blocks in one Anthropic response. `text` holds the length of that text block. */
+	| { type: 'anthropic_order'; order: ({ thinking: number } | { text: number } | { tool: string })[] }
+	| OpenAIReasoningItem
+	| { type: 'gemini_signature'; signature: string; toolId?: string }
+	| { type: 'openrouter_reasoning'; details: unknown[] }
+
+/** Set as the only tool parameter when the model's arguments could not be read as JSON. */
+export const MALFORMED_TOOL_ARGS_KEY = '_malformed_arguments'
+
+/** The error to give the model when its tool arguments were not valid JSON, or undefined when they were. */
+export const malformedToolArgsMessage = (rawParams: object): string | undefined => {
+	const raw = (rawParams as Record<string, unknown>)[MALFORMED_TOOL_ARGS_KEY]
+	if (typeof raw !== 'string') return undefined
+	return `The tool was not run: its arguments were not valid JSON, or were cut off before the end. Call it again with complete, valid JSON arguments. For a large file, write it in smaller pieces.`
+}
 
 /** Real token usage reported by a provider for a single completion. All fields optional
  * because providers report different subsets; consumers must tolerate missing values and
@@ -121,7 +157,7 @@ export type LLMUsage = {
 	promptTokens?: number;
 	completionTokens?: number;
 	totalTokens?: number;
-	/** Anthropic prompt-cache read/write token counts, when available. */
+	/** Prompt-cache read/write token counts, when available. Both are already included in promptTokens. */
 	cacheReadTokens?: number;
 	cacheWriteTokens?: number;
 }
@@ -242,6 +278,20 @@ export type OpenaiCompatibleModelResponse = {
 	owned_by: string;
 }
 
+/** What a provider's own API reports about one of its models. Every field is optional: servers report different subsets. */
+export type DetectedModelInfo = {
+	modelName: string;
+	contextWindow?: number;
+	maxOutputTokens?: number;
+	supportsTools?: boolean;
+	supportsVision?: boolean;
+	/** Whether the model can think, when the server says so. */
+	supportsReasoning?: boolean;
+	supportsFIM?: boolean;
+}
+
+export type TestConnectionResult = { ok: true, latencyMs: number, modelCount?: number } | { ok: false, message: string }
+
 export type ClinePassModelResponse = {
 	modelName: string;
 	contextWindow?: number;
@@ -259,14 +309,14 @@ export type ClinePassModelResponse = {
 export type ModelListParams<ModelResponse> = {
 	providerName: ProviderName;
 	settingsOfProvider: SettingsOfProvider;
-	onSuccess: (param: { models: ModelResponse[] }) => void;
+	onSuccess: (param: { models: ModelResponse[], detected?: DetectedModelInfo[] }) => void;
 	onError: (param: { error: string }) => void;
 }
 
 // params to the service
 export type ServiceModelListParams<modelResponse> = {
 	providerName: RefreshableProviderName;
-	onSuccess: (param: { models: modelResponse[] }) => void;
+	onSuccess: (param: { models: modelResponse[], detected?: DetectedModelInfo[] }) => void;
 	onError: (param: { error: any }) => void;
 }
 
