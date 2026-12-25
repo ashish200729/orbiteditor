@@ -106,10 +106,11 @@ export const ProviderStatus = ({ providerName }: { providerName: ProviderName })
 /** Shown wherever keys are entered while the system keyring is missing or locked. */
 export const SecretStorageCallout = () => {
 	const settingsService = useAccessor().get('IVoidSettingsService')
-	useSettingsState()
+	// The status can change while the settings stay the same, which useSettingsState would not notice.
+	const subscribe = useCallback((listener: () => void) => { const d = settingsService.onDidChangeState(listener); return () => d.dispose() }, [settingsService])
+	const status = useSyncExternalStore(subscribe, () => settingsService.secretStorageStatus)
 	const confirm = useConfirm()
 	const [busy, setBusy] = useState(false)
-	const status = settingsService.secretStorageStatus
 	if (status === 'encrypted') return null
 
 	const retry = async () => {
