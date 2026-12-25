@@ -111,7 +111,7 @@ export interface IVoidSCMService {
 	gitSampledDiffs(path: string): Promise<string>
 	/** Get the current git branch. */
 	gitBranch(path: string): Promise<string>
-	/** Get the last 5 commits excluding merges. */
+	/** Get the last 10 commits excluding merges. Empty before the first commit. */
 	gitLog(path: string): Promise<string>
 
 	/* ---- Changes panel: state ---- */

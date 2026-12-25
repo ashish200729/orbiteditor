@@ -4,7 +4,11 @@
  *--------------------------------------------------------------------------------------*/
 
 import { ThemeIcon } from '../../../../base/common/themables.js'
-import { localize2 } from '../../../../nls.js'
+import { CancellationToken, CancellationTokenSource } from '../../../../base/common/cancellation.js'
+import { isEqual } from '../../../../base/common/resources.js'
+import { URI } from '../../../../base/common/uri.js'
+import { localize, localize2 } from '../../../../nls.js'
+import { ICommandService } from '../../../../platform/commands/common/commands.js'
 import { Action2, MenuId, registerAction2 } from '../../../../platform/actions/common/actions.js'
 import { ContextKeyExpr, IContextKey, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js'
 import { ISCMService } from '../../scm/common/scm.js'
@@ -16,25 +20,20 @@ import { IConvertToLLMMessageService } from './convertToLLMMessageService.js'
 import { ILLMMessageService } from '../common/sendLLMMessageService.js'
 import { ModelSelection, OverridesOfModel, ModelSelectionOptions } from '../common/orbitSettingsTypes.js'
 import { gitCommitMessage_systemMessage, gitCommitMessage_userMessage } from '../common/prompt/prompts.js'
-import { LLMChatMessage } from '../common/sendLLMMessageTypes.js'
-import { generateUuid } from '../../../../base/common/uuid.js'
-import { ThrottledDelayer } from '../../../../base/common/async.js'
+import { getErrorMessage, LLMChatMessage } from '../common/sendLLMMessageTypes.js'
+import { extractCommitMessage } from '../common/gitHelpers.js'
+import { VOID_OPEN_SETTINGS_ACTION_ID } from './orbitSettingsPane.js'
 import { CancellationError, isCancellationError } from '../../../../base/common/errors.js'
 import { registerSingleton, InstantiationType } from '../../../../platform/instantiation/common/extensions.js'
 import { createDecorator, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js'
 import { Disposable } from '../../../../base/common/lifecycle.js'
-import { INotificationService } from '../../../../platform/notification/common/notification.js'
+import { INotificationService, Severity } from '../../../../platform/notification/common/notification.js'
 import { INativeHostService } from '../../../../platform/native/common/native.js'
-
-interface ModelOptions {
-	modelSelection: ModelSelection | null
-	modelSelectionOptions?: ModelSelectionOptions
-	overridesOfModel: OverridesOfModel
-}
 
 export interface IGenerateCommitMessageService {
 	readonly _serviceBrand: undefined
-	generateCommitMessage(): Promise<void>
+	/** Writes a message for the staged changes, or for all changes when nothing is staged, into the input box of the repository. */
+	generateCommitMessage(rootUri?: URI, token?: CancellationToken): Promise<void>
 	abort(): void
 }
 
@@ -44,9 +43,7 @@ const loadingContextKey = 'voidSCMGenerateCommitMessageLoading'
 
 class GenerateCommitMessageService extends Disposable implements IGenerateCommitMessageService {
 	readonly _serviceBrand: undefined;
-	private readonly execute = new ThrottledDelayer(300)
-	private llmRequestId: string | null = null
-	private currentRequestId: string | null = null
+	private current: CancellationTokenSource | undefined
 	private voidSCM: IVoidSCMService
 	private loadingContextKey: IContextKey<boolean>
 
@@ -58,6 +55,7 @@ class GenerateCommitMessageService extends Disposable implements IGenerateCommit
 		@ILLMMessageService private readonly llmMessageService: ILLMMessageService,
 		@IContextKeyService private readonly contextKeyService: IContextKeyService,
 		@INotificationService private readonly notificationService: INotificationService,
+		@ICommandService private readonly commandService: ICommandService,
 		@INativeHostService nativeHostService: INativeHostService,
 	) {
 		super()
@@ -65,122 +63,107 @@ class GenerateCommitMessageService extends Disposable implements IGenerateCommit
 		this.voidSCM = ProxyChannel.toService<IVoidSCMService>(mainProcessService.getChannel('void-channel-scm'), { context: nativeHostService.windowId })
 	}
 
-	override dispose() {
-		this.execute.dispose()
-		super.dispose()
-	}
-
-	async generateCommitMessage() {
+	async generateCommitMessage(rootUri?: URI, token: CancellationToken = CancellationToken.None) {
+		this.abort()
+		const run = this.current = new CancellationTokenSource(token)
 		this.loadingContextKey.set(true)
-		this.execute.trigger(async () => {
-			const requestId = generateUuid()
-			this.currentRequestId = requestId
-
-
-			try {
-				const { path, repo } = this.gitRepoInfo()
-				const [stat, sampledDiffs, branch, log] = await Promise.all([
-					this.voidSCM.gitStat(path),
-					this.voidSCM.gitSampledDiffs(path),
-					this.voidSCM.gitBranch(path),
-					this.voidSCM.gitLog(path)
-				])
-
-				if (!this.isCurrentRequest(requestId)) { throw new CancellationError() }
-
-				const modelSelection = this.voidSettingsService.state.modelSelectionOfFeature['SCM'] ?? null
-				const modelSelectionOptions = modelSelection ? this.voidSettingsService.state.optionsOfModelSelection['SCM'][modelSelection?.providerName]?.[modelSelection.modelName] : undefined
-				const overridesOfModel = this.voidSettingsService.state.overridesOfModel
-
-				const modelOptions: ModelOptions = { modelSelection, modelSelectionOptions, overridesOfModel }
-
-				const prompt = gitCommitMessage_userMessage(stat, sampledDiffs, branch, log)
-
-				const simpleMessages = [{ role: 'user', content: prompt } as const]
-				const { messages, separateSystemMessage } = this.convertToLLMMessageService.prepareLLMSimpleMessages({
-					simpleMessages,
-					systemMessage: gitCommitMessage_systemMessage,
-					modelSelection: modelOptions.modelSelection,
-					featureName: 'SCM',
-				})
-
-				const commitMessage = await this.sendLLMMessage(messages, separateSystemMessage!, modelOptions)
-
-				if (!this.isCurrentRequest(requestId)) { throw new CancellationError() }
-
-				repo.input.setValue(commitMessage, false)
-			} catch (error) {
-				this.onError(error)
-			} finally {
-				if (this.isCurrentRequest(requestId)) {
-					this.loadingContextKey.set(false)
-				}
+		let restoreInput: (() => void) | undefined
+		try {
+			const { modelSelectionOfFeature, optionsOfModelSelection, overridesOfModel } = this.voidSettingsService.state
+			const modelSelection = modelSelectionOfFeature['SCM']
+			if (!modelSelection) {
+				this.showNoModel()
+				return
 			}
-		})
+			const { path, input } = this.gitRepoInfo(rootUri)
+			const [stat, sampledDiffs, branch, log] = await Promise.all([
+				this.voidSCM.gitStat(path),
+				this.voidSCM.gitSampledDiffs(path),
+				this.voidSCM.gitBranch(path),
+				this.voidSCM.gitLog(path)
+			])
+			if (run.token.isCancellationRequested) return
+			if (!stat && !sampledDiffs) throw new Error('There are no changes to describe.')
+
+			const { messages, separateSystemMessage } = this.convertToLLMMessageService.prepareLLMSimpleMessages({
+				simpleMessages: [{ role: 'user', content: gitCommitMessage_userMessage(stat, sampledDiffs, branch, log) }],
+				systemMessage: gitCommitMessage_systemMessage,
+				modelSelection,
+				featureName: 'SCM',
+			})
+
+			const before = input.value
+			restoreInput = () => input.setValue(before, false)
+			const answer = await this.sendLLMMessage({
+				messages,
+				separateSystemMessage,
+				modelSelection,
+				modelSelectionOptions: optionsOfModelSelection['SCM'][modelSelection.providerName]?.[modelSelection.modelName],
+				overridesOfModel,
+			}, partial => {
+				const message = extractCommitMessage(partial, false)
+				if (message) input.setValue(message, false)
+			}, run.token)
+			const message = extractCommitMessage(answer, true)
+			if (!message) throw new Error('The model did not return a commit message.')
+			input.setValue(message, false)
+		} catch (error) {
+			restoreInput?.() // do not leave half a message in place of what the user had typed
+			if (!isCancellationError(error)) {
+				const message = getErrorMessage(error)
+				console.error('[Orbit] Commit message:', error)
+				this.notificationService.error(localize('orbitCommitMessageFailed', "Could not generate a commit message. {0}", message))
+			}
+		} finally {
+			if (this.current === run) {
+				this.current = undefined
+				this.loadingContextKey.set(false)
+			}
+			run.dispose()
+		}
 	}
 
 	abort() {
-		if (this.llmRequestId) {
-			this.llmMessageService.abort(this.llmRequestId)
-		}
-		this.execute.cancel()
-		this.loadingContextKey.set(false)
-		this.currentRequestId = null
+		this.current?.cancel()
 	}
 
-	private gitRepoInfo() {
-		const repo = Array.from(this.scmService.repositories || []).find((r: any) => r.provider.contextValue === 'git')
-		if (!repo) { throw new Error('No git repository found') }
-		if (!repo.provider.rootUri?.fsPath) { throw new Error('No git repository root path found') }
-		return { path: repo.provider.rootUri.fsPath, repo }
+	private showNoModel() {
+		this.notificationService.prompt(
+			Severity.Info,
+			localize('orbitCommitMessageNoModel', "Choose a model for commit messages first."),
+			[{ label: localize('orbitOpenSettings', "Open Orbit Settings"), run: () => this.commandService.executeCommand(VOID_OPEN_SETTINGS_ACTION_ID) }],
+		)
 	}
 
-	/** LLM Functions */
+	/** The repository whose input box was used, otherwise the first one. */
+	private gitRepoInfo(rootUri: URI | undefined) {
+		const repos = [...this.scmService.repositories].filter(repo => repo.provider.contextValue === 'git')
+		const repo = repos.find(repo => isEqual(repo.provider.rootUri, rootUri)) ?? repos[0]
+		if (!repo?.provider.rootUri) { throw new Error('No git repository is open.') }
+		return { path: repo.provider.rootUri.fsPath, input: repo.input }
+	}
 
-	private sendLLMMessage(messages: LLMChatMessage[], separateSystemMessage: string, modelOptions: ModelOptions): Promise<string> {
+	private sendLLMMessage(
+		request: { messages: LLMChatMessage[], separateSystemMessage: string | undefined, modelSelection: ModelSelection, modelSelectionOptions: ModelSelectionOptions | undefined, overridesOfModel: OverridesOfModel },
+		onPartial: (fullText: string) => void,
+		token: CancellationToken,
+	): Promise<string> {
 		return new Promise((resolve, reject) => {
-
-			this.llmRequestId = this.llmMessageService.sendLLMMessage({
+			const requestId = this.llmMessageService.sendLLMMessage({
+				...request,
 				messagesType: 'chatMessages',
-				messages,
-				separateSystemMessage,
 				chatMode: null,
-				modelSelection: modelOptions.modelSelection,
-				modelSelectionOptions: modelOptions.modelSelectionOptions,
-				overridesOfModel: modelOptions.overridesOfModel,
-				onText: () => { },
-				onFinalMessage: (params: { fullText: string }) => {
-					const match = params.fullText.match(/<output>([\s\S]*?)<\/output>/i)
-					const commitMessage = match ? match[1].trim() : ''
-					resolve(commitMessage)
-				},
-				onError: (error) => {
-					console.error(error)
-					reject(error)
-				},
-				onAbort: () => {
-					reject(new CancellationError())
-				},
+				onText: ({ fullText }) => { if (!token.isCancellationRequested) onPartial(fullText) },
+				onFinalMessage: ({ fullText }) => resolve(fullText),
+				onError: ({ message, fullError }) => reject(fullError ?? new Error(message)),
+				onAbort: () => reject(new CancellationError()),
 				logging: { loggingName: 'VoidSCM - Commit Message' },
 			})
+			token.onCancellationRequested(() => {
+				if (requestId) this.llmMessageService.abort(requestId)
+				reject(new CancellationError())
+			})
 		})
-	}
-
-
-	/** Request Helpers */
-
-	private isCurrentRequest(requestId: string) {
-		return requestId === this.currentRequestId
-	}
-
-
-	/** UI Functions */
-
-	private onError(error: any) {
-		if (!isCancellationError(error)) {
-			console.error(error)
-			this.notificationService.error(localize2('voidFailedToGenerateCommitMessage', 'Failed to generate commit message.').value)
-		}
 	}
 }
 
@@ -200,9 +183,9 @@ class GenerateCommitMessageAction extends Action2 {
 		})
 	}
 
-	async run(accessor: ServicesAccessor): Promise<void> {
+	async run(accessor: ServicesAccessor, rootUri?: URI, _context?: unknown, token?: CancellationToken): Promise<void> {
 		const generateCommitMessageService = accessor.get(IGenerateCommitMessageService)
-		generateCommitMessageService.generateCommitMessage()
+		await generateCommitMessageService.generateCommitMessage(rootUri, token)
 	}
 }
 

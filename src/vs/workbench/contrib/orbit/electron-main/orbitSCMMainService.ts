@@ -39,23 +39,21 @@ import {
 	GitCheckoutRemoteOptions,
 	GitDiffOptions,
 	GitFetchOptions,
-	GitFileChange,
 	GitPushOptions,
 	GitRepoStatus,
 	IVoidSCMService,
 } from '../common/orbitSCMTypes.js'
-
-interface NumStat {
-	file: string
-	added: number
-	removed: number
-}
+import { GitNumStat, parseGitNumStat, parseGitStatus } from '../common/gitHelpers.js'
 
 const execFile = promisify(_execFile)
 
 //8000 and 10 were chosen after some experimentation on small-to-moderately sized changes
 const MAX_DIFF_LENGTH = 8000
 const MAX_DIFF_FILES = 10
+const MAX_STAT_LENGTH = 8000
+const MAX_LISTED_FILES = 100
+/** The tree without files. Stands in for HEAD before the first commit. */
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 const MAX_BUFFER = 64 * 1024 * 1024 // 64MB — full-context diffs of large files
 // Bounds every git invocation so a hung credential/GPG/hook prompt or a stalled
 // network push can't wedge the renderer's commit/push button forever.
@@ -70,7 +68,8 @@ interface RunResult { code: number; stdout: string; stderr: string }
  * callers can distinguish "diff found changes" (exit 1) from a real failure.
  */
 const runGit = async (root: string, args: string[], input?: string): Promise<RunResult> => {
-	const fullArgs = ['-c', 'core.quotePath=false', ...args]
+	// --literal-pathspecs: a file may be called `*` or `:(top)`, and must not select other files.
+	const fullArgs = ['--literal-pathspecs', '-c', 'core.quotePath=false', ...args]
 	// GIT_TERMINAL_PROMPT=0 makes a missing-credential push/fetch fail fast
 	// instead of hanging on an interactive prompt nothing can answer; the
 	// timeout is a backstop for stalled networks, GPG, or pre-commit hooks.
@@ -111,23 +110,13 @@ const hasStagedChanges = async (root: string): Promise<boolean> => {
 	return r.stdout.trim().length > 0
 }
 
-const getNumStat = async (root: string, useStagedChanges: boolean): Promise<NumStat[]> => {
-	const args = ['diff', '--numstat']
-	if (useStagedChanges) { args.push('--staged') }
-	const r = await runGit(root, args)
-	return r.stdout
-		.split('\n')
-		.filter(Boolean)
-		.map((line) => {
-			const [added, removed, file] = line.split('\t')
-			return {
-				file,
-				added: parseInt(added, 10) || 0,
-				removed: parseInt(removed, 10) || 0,
-			}
-		})
-		.filter((s) => !!s.file)
-}
+const hasCommits = async (root: string): Promise<boolean> => (await runGit(root, ['rev-parse', '--verify', '-q', 'HEAD'])).code === 0
+
+const getNumStat = async (root: string, useStagedChanges: boolean): Promise<GitNumStat[]> =>
+	parseGitNumStat((await runGit(root, ['diff', '--numstat', '-z', ...(useStagedChanges ? ['--staged'] : [])])).stdout)
+
+const getUntrackedFiles = async (root: string): Promise<string[]> =>
+	(await runGit(root, ['ls-files', '--others', '--exclude-standard', '-z'])).stdout.split('\0').filter(Boolean)
 
 // `file` may be attacker-controlled (a filename inside a cloned repo the user
 // opens) — it MUST reach git as its own argv element, never interpolated into
@@ -146,106 +135,20 @@ const isSafeRefName = (name: string): boolean => /^[^\s\-~^:?*\\[\]][^\s~^:?*\\[
 /** Reject remote names that git would parse as options (e.g. `--upload-pack=…`). */
 const isSafeRemoteName = (name: string): boolean => /^[^\s\-~^:?*\\[\]][^\s~^:?*\\[\]]*$/.test(name)
 
-/** Parse `git status --porcelain=v2 --branch`. */
-const parseStatus = (root: string, out: string): GitRepoStatus => {
-	const status: GitRepoStatus = {
-		root,
-		branch: null,
-		detachedHead: null,
-		upstream: null,
-		ahead: 0,
-		behind: 0,
-		hasRemote: false,
-		files: [],
-	}
-	const lines = out.split('\n')
-	for (const line of lines) {
-		if (!line) { continue }
-		if (line.startsWith('# ')) {
-			const rest = line.slice(2)
-			if (rest.startsWith('branch.head ')) {
-				const head = rest.slice('branch.head '.length).trim()
-				status.branch = head === '(detached)' ? null : head
-			} else if (rest.startsWith('branch.oid ')) {
-				const oid = rest.slice('branch.oid '.length).trim()
-				status.detachedHead = oid === '(initial)' ? null : oid.slice(0, 7)
-			} else if (rest.startsWith('branch.upstream ')) {
-				status.upstream = rest.slice('branch.upstream '.length).trim() || null
-			} else if (rest.startsWith('branch.ab ')) {
-				const ab = rest.slice('branch.ab '.length).trim().split(' ')
-				for (const tok of ab) {
-					if (tok.startsWith('+')) { status.ahead = parseInt(tok.slice(1), 10) || 0 }
-					else if (tok.startsWith('-')) { status.behind = parseInt(tok.slice(1), 10) || 0 }
-				}
-			}
-			continue
-		}
-		const type = line[0]
-		if (type === '1') {
-			// 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
-			const xy = line.slice(2, 4)
-			const parts = line.split(' ')
-			const filePath = parts.slice(8).join(' ')
-			status.files.push(makeChange(xy, filePath))
-		} else if (type === '2') {
-			// 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>\t<origPath>
-			const xy = line.slice(2, 4)
-			const parts = line.split(' ')
-			const pathField = parts.slice(9).join(' ')
-			const [newPath, origPath] = pathField.split('\t')
-			const change = makeChange(xy, newPath)
-			change.origPath = origPath
-			status.files.push(change)
-		} else if (type === 'u') {
-			// u <XY> ... <path>  (unmerged / conflicted)
-			const xy = line.slice(2, 4)
-			const parts = line.split(' ')
-			const filePath = parts.slice(10).join(' ')
-			const change = makeChange(xy, filePath)
-			change.conflicted = true
-			status.files.push(change)
-		} else if (type === '?') {
-			status.files.push({
-				path: line.slice(2),
-				index: '?',
-				worktree: '?',
-				staged: false,
-				unstaged: true,
-				untracked: true,
-				conflicted: false,
-			})
-		}
-		// '!' ignored — skipped
-	}
-	return status
-}
-
-const makeChange = (xy: string, path: string): GitFileChange => {
-	const index = xy[0] ?? ' '
-	const worktree = xy[1] ?? ' '
-	return {
-		path,
-		index,
-		worktree,
-		staged: index !== '.' && index !== ' ' && index !== '?',
-		unstaged: worktree !== '.' && worktree !== ' ',
-		untracked: false,
-		conflicted: false,
-	}
-}
-
 export class VoidSCMService implements IVoidSCMService {
 	readonly _serviceBrand: undefined
 
 	/* ---------------- existing read-only summaries ---------------- */
 
+	// Both describe what a commit would contain: the staged changes, or everything when nothing is staged.
 	async gitStat(path: string): Promise<string> {
 		const useStagedChanges = await hasStagedChanges(path)
-		const args = ['diff', '--stat']
-		if (useStagedChanges) { args.push('--staged') }
-		const r = await runGit(path, args)
+		const r = await runGit(path, ['diff', '--stat', ...(useStagedChanges ? ['--staged'] : [])])
 		if (r.code !== 0) { throw new Error((r.stderr || 'git diff --stat failed').trim()) }
-		return r.stdout.trim()
+		const untracked = useStagedChanges ? [] : await getUntrackedFiles(path)
+		const newFiles = untracked.slice(0, MAX_LISTED_FILES).map(file => ` ${file} (new file)`)
+		if (untracked.length > newFiles.length) { newFiles.push(` ... and ${untracked.length - newFiles.length} more new files`) }
+		return [r.stdout.trimEnd().slice(0, MAX_STAT_LENGTH), ...newFiles].filter(Boolean).join('\n')
 	}
 
 	async gitSampledDiffs(path: string): Promise<string> {
@@ -255,6 +158,10 @@ export class VoidSCMService implements IVoidSCMService {
 			.sort((a, b) => (b.added + b.removed) - (a.added + a.removed))
 			.slice(0, MAX_DIFF_FILES)
 		const diffs = await Promise.all(topFiles.map(async ({ file }) => ({ file, diff: await getSampledDiff(file, path, useStagedChanges) })))
+		if (!useStagedChanges && diffs.length < MAX_DIFF_FILES) {
+			const newFiles = (await getUntrackedFiles(path)).slice(0, MAX_DIFF_FILES - diffs.length)
+			diffs.push(...await Promise.all(newFiles.map(async file => ({ file, diff: (await this.getDiff(path, { file, untracked: true })).slice(0, MAX_DIFF_LENGTH) }))))
+		}
 		return diffs.map(({ file, diff }) => `==== ${file} ====\n${diff}`).join('\n\n')
 	}
 
@@ -265,7 +172,8 @@ export class VoidSCMService implements IVoidSCMService {
 	}
 
 	async gitLog(path: string): Promise<string> {
-		const r = await runGit(path, ['log', '--pretty=format:%h|%s|%ad', '--date=short', '--no-merges', '-n', '5'])
+		if (!(await hasCommits(path))) { return '' }
+		const r = await runGit(path, ['log', '--pretty=format:%h|%s|%ad', '--date=short', '--no-merges', '-n', '10'])
 		if (r.code !== 0) { throw new Error((r.stderr || 'git log failed').trim()) }
 		return r.stdout.trim()
 	}
@@ -280,11 +188,11 @@ export class VoidSCMService implements IVoidSCMService {
 	}
 
 	async getStatus(root: string): Promise<GitRepoStatus> {
-		const r = await runGit(root, ['status', '--porcelain=v2', '--branch'])
+		const r = await runGit(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'])
 		if (r.code !== 0) {
 			throw new Error((r.stderr || 'git status failed').trim())
 		}
-		const status = parseStatus(root, r.stdout)
+		const status = parseGitStatus(root, r.stdout)
 		const remotes = await runGit(root, ['remote'])
 		status.hasRemote = remotes.code === 0 && remotes.stdout.trim().length > 0
 		return status
@@ -321,17 +229,13 @@ export class VoidSCMService implements IVoidSCMService {
 	}
 
 	async getTotals(root: string): Promise<{ added: number; removed: number }> {
-		const r = await runGit(root, ['diff', 'HEAD', '--numstat'])
+		const r = await runGit(root, ['diff', await hasCommits(root) ? 'HEAD' : EMPTY_TREE, '--numstat', '-z'])
 		let added = 0
 		let removed = 0
 		if (r.code === 0) {
-			for (const line of r.stdout.split('\n')) {
-				if (!line) { continue }
-				const [a, d] = line.split('\t')
-				const na = parseInt(a, 10)
-				const nd = parseInt(d, 10)
-				if (!isNaN(na)) { added += na }
-				if (!isNaN(nd)) { removed += nd }
+			for (const file of parseGitNumStat(r.stdout)) {
+				added += file.added
+				removed += file.removed
 			}
 		}
 		return { added, removed }
@@ -392,7 +296,9 @@ export class VoidSCMService implements IVoidSCMService {
 
 	async unstage(root: string, files: string[]): Promise<GitCommandResult> {
 		if (files.length === 0) { return { ok: true, stdout: '' } }
-		return toResult(await runGit(root, ['reset', '-q', 'HEAD', '--', ...files]))
+		return toResult(await runGit(root, await hasCommits(root)
+			? ['reset', '-q', 'HEAD', '--', ...files]
+			: ['rm', '--cached', '-r', '-q', '--', ...files]))
 	}
 
 	async stageAll(root: string): Promise<GitCommandResult> {
@@ -402,7 +308,7 @@ export class VoidSCMService implements IVoidSCMService {
 	async unstageAll(root: string): Promise<GitCommandResult> {
 		// `git reset HEAD` clears the whole index staging area. Avoid a trailing
 		// bare `--` which some git builds treat as an empty pathspec error.
-		return toResult(await runGit(root, ['reset', '-q', 'HEAD']))
+		return toResult(await runGit(root, await hasCommits(root) ? ['reset', '-q', 'HEAD'] : ['rm', '--cached', '-r', '-q', '.']))
 	}
 
 	async discard(root: string, files: string[], untrackedFiles: string[]): Promise<GitCommandResult> {
@@ -410,7 +316,7 @@ export class VoidSCMService implements IVoidSCMService {
 		if (files.length > 0) {
 			// Unstage first (non-destructive/reversible) — needed so the HEAD-membership
 			// check below and the mutating batches after it see accurate tracked state.
-			await runGit(root, ['reset', '-q', 'HEAD', '--', ...files])
+			await this.unstage(root, files)
 			// Split into tracked-in-HEAD vs newly-added *before* mutating anything, so a
 			// staged-new file (no HEAD blob) can't make a single `checkout HEAD --` call
 			// fail for every other file. Each category is then reverted as one batch
