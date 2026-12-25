@@ -20,7 +20,15 @@ export type AgentHistoryListPrefs = {
 	ordering: AgentHistoryOrdering;
 };
 
+/** The Agents window watches several projects at once, so it lists all of them by default. */
 export const DEFAULT_AGENT_HISTORY_LIST_PREFS: AgentHistoryListPrefs = {
+	filterMode: 'all',
+	grouping: 'workspace',
+	ordering: 'updated',
+};
+
+/** The IDE's own chat history. It has no Organize menu. */
+export const IDE_HISTORY_LIST_PREFS: AgentHistoryListPrefs = {
 	filterMode: 'scoped',
 	grouping: 'updated',
 	ordering: 'updated',
@@ -178,7 +186,7 @@ export function groupThreads<T extends {
 export const GROUPING_LABELS: Record<AgentHistoryGrouping, string> = {
 	updated: 'Updated',
 	created: 'Created',
-	workspace: 'Workspace',
+	workspace: 'Project',
 	none: 'None',
 };
 
@@ -189,14 +197,14 @@ export const ORDERING_LABELS: Record<AgentHistoryOrdering, string> = {
 };
 
 export const SHOW_LABELS: Record<AgentHistoryFilterMode, string> = {
-	scoped: 'Current workspace',
-	all: 'All workspaces',
-	unassigned: 'Unassigned',
+	scoped: 'Current project',
+	all: 'All projects',
+	unassigned: 'IDE chats',
 };
 
 /** Compact labels for the parent Organize menu value column. */
 export const SHOW_SHORT_LABELS: Record<AgentHistoryFilterMode, string> = {
 	scoped: 'Current',
 	all: 'All',
-	unassigned: 'Unassigned',
+	unassigned: 'IDE chats',
 };

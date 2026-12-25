@@ -56,7 +56,7 @@ type RadioOption<T extends string> = {
 const GROUPING_OPTIONS: RadioOption<AgentHistoryGrouping>[] = [
 	{ id: 'updated', label: 'Updated', icon: <Clock size={14} strokeWidth={1.75} aria-hidden /> },
 	{ id: 'created', label: 'Created', icon: <PencilLine size={14} strokeWidth={1.75} aria-hidden /> },
-	{ id: 'workspace', label: 'Workspace', icon: <FolderOpen size={14} strokeWidth={1.75} aria-hidden /> },
+	{ id: 'workspace', label: 'Project', icon: <FolderOpen size={14} strokeWidth={1.75} aria-hidden /> },
 	{ id: 'none', label: 'None', icon: <LayoutList size={14} strokeWidth={1.75} aria-hidden /> },
 ];
 
@@ -67,9 +67,9 @@ const ORDERING_OPTIONS: RadioOption<AgentHistoryOrdering>[] = [
 ];
 
 const SHOW_OPTIONS: { id: AgentHistoryFilterMode; label: string; hint: string; icon: React.ReactNode }[] = [
-	{ id: 'scoped', label: 'Current workspace', hint: 'Threads in this workspace', icon: <Folder size={14} strokeWidth={1.75} aria-hidden /> },
-	{ id: 'all', label: 'All workspaces', hint: 'Every thread', icon: <FolderOpen size={14} strokeWidth={1.75} aria-hidden /> },
-	{ id: 'unassigned', label: 'Unassigned', hint: 'No workspace attached', icon: <LayoutList size={14} strokeWidth={1.75} aria-hidden /> },
+	{ id: 'scoped', label: 'Current project', hint: 'Agents of the selected project', icon: <Folder size={14} strokeWidth={1.75} aria-hidden /> },
+	{ id: 'all', label: 'All projects', hint: 'Agents of every project', icon: <FolderOpen size={14} strokeWidth={1.75} aria-hidden /> },
+	{ id: 'unassigned', label: 'IDE chats', hint: 'Chats without a project', icon: <LayoutList size={14} strokeWidth={1.75} aria-hidden /> },
 ];
 
 /**

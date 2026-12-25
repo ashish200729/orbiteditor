@@ -305,12 +305,20 @@ class AgentGitService extends Disposable implements IAgentGitService {
 	async removeAgentWorktree(root: string, worktreePath: string, branch: string, force: boolean): Promise<AgentWorktreeRemoveResult> { return this.mutate(this.channel.removeAgentWorktree(root, worktreePath, branch, force)); }
 
 	async generateCommitMessage(root: string): Promise<string> {
-		const [stat, sampledDiffs, branch, log] = await Promise.all([
+		const [trackedStat, trackedDiffs, branch, log, status] = await Promise.all([
 			this.channel.gitStat(root),
 			this.channel.gitSampledDiffs(root),
 			this.channel.gitBranch(root),
-			this.channel.gitLog(root),
+			// Fails before the first commit.
+			this.channel.gitLog(root).catch(() => ''),
+			this.channel.getStatus(root),
 		]);
+		// With nothing staged, new files are committed too, but `git diff` does not mention them.
+		const newFiles = status.files.some(f => f.staged) ? [] : status.files.filter(f => f.untracked).map(f => f.path);
+		const newDiffs = await Promise.all(newFiles.slice(0, 5).map(async file =>
+			`==== ${file} (new file) ====\n${(await this.channel.getDiff(root, { file, untracked: true, contextLines: 0 })).slice(0, 4000)}`));
+		const stat = [trackedStat, ...newFiles.slice(0, 100).map(file => ` ${file} (new file)`)].filter(Boolean).join('\n');
+		const sampledDiffs = [trackedDiffs, ...newDiffs].filter(Boolean).join('\n\n');
 
 		const modelSelection = this.voidSettingsService.state.modelSelectionOfFeature['SCM'] ?? null;
 		const modelSelectionOptions = modelSelection

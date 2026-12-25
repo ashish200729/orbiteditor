@@ -49,7 +49,7 @@ suite('agentWorkspaceThreadFilter', () => {
 		assert.deepStrictEqual(filterThreadsByWorkspaceId(all, 'tree', 'scoped', workspaces).map(t => t.id).sort(), expected);
 	});
 
-	test('all returns every thread', () => {
-		assert.strictEqual(filterThreadsByWorkspaceId(threads, 'ws-a', 'all').length, threads.length);
+	test('all returns every project, but not the chats of the IDE window', () => {
+		assert.deepStrictEqual(filterThreadsByWorkspaceId(threads, 'ws-a', 'all').map(t => t.id), threads.filter(t => t.id !== 'legacy').map(t => t.id));
 	});
 });

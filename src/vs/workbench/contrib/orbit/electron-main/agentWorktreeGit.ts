@@ -5,7 +5,7 @@
 
 import { execFile } from 'child_process';
 import { createHash, randomBytes } from 'crypto';
-import { copyFile, mkdir, mkdtemp, realpath, rm } from 'fs/promises';
+import { copyFile, mkdir, mkdtemp, realpath, rm, stat, utimes } from 'fs/promises';
 import { homedir, tmpdir } from 'os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import type { AgentWorktreeApplyResult, AgentWorktreeCreateResult, AgentWorktreeRemoveResult, AgentWorktreeState } from '../common/orbitSCMTypes.js';
@@ -108,7 +108,15 @@ const snapshot = async (cwd: string): Promise<Snapshot> => {
 	try {
 		const env = { GIT_INDEX_FILE: join(dir, 'index') };
 		const realIndex = resolve(cwd, await gitOrThrow(cwd, ['rev-parse', '--git-path', 'index']));
-		await copyFile(realIndex, env.GIT_INDEX_FILE).catch(() => gitOrThrow(cwd, ['read-tree', 'HEAD'], { env }));
+		try {
+			await copyFile(realIndex, env.GIT_INDEX_FILE);
+			// Git trusts a cached file state only if it is older than the index file. A fresh timestamp on the
+			// copy would hide edits made right after the index was written.
+			const { atime, mtime } = await stat(realIndex);
+			await utimes(env.GIT_INDEX_FILE, atime, mtime);
+		} catch {
+			await gitOrThrow(cwd, ['read-tree', 'HEAD'], { env });
+		}
 		await gitOrThrow(cwd, ['add', '-A'], { env });
 		const tree = await gitOrThrow(cwd, ['write-tree'], { env });
 		const commit = await gitOrThrow(cwd, ['-c', 'user.name=Orbit', '-c', 'user.email=orbit@localhost', '-c', 'commit.gpgSign=false', 'commit-tree', tree, '-p', 'HEAD', '-m', 'Orbit snapshot']);

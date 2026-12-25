@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronRight, Folder, FolderPlus, Home, Laptop, Loader2, Search, X } from 'lucide-react';
 import { URI } from '../../../../../../../base/common/uri.js';
 import { isMacintosh, isWindows } from '../../../../../../../base/common/platform.js';
-import { isValidWorkspaceFolderName, normalizeFolderUriKey } from '../../../../common/agentWorkspaceHelpers.js';
+import { getProjectId, isValidWorkspaceFolderName, normalizeFolderUriKey } from '../../../../common/agentWorkspaceHelpers.js';
 import { useAccessor, useAgentWorkspaceState } from '../util/services.js';
 import { getConnectedDocument, getConnectedWindow, getThemedPortalHost } from '../util/connectedWindow.js';
 
@@ -182,59 +182,31 @@ export const AgentWorkspacePicker = ({ open, onClose, anchorRef }: AgentWorkspac
 		};
 	}, [open, onClose, anchorRef, computePos]);
 
-	const guardRunningAgent = useCallback(async (fromWorkspaceId: string | null): Promise<boolean> => {
-		if (!chatThreadsService.hasRunningThreadInWorkspace(fromWorkspaceId)) {
-			return true;
-		}
-		const result = await dialogService.confirm({
-			type: 'warning',
-			message: 'An agent is still running in this workspace.',
-			detail: 'Switching will leave it running in the background and open a new agent in the selected workspace.',
-			primaryButton: 'Switch Anyway',
-			cancelButton: 'Stay',
-		});
-		return result.confirmed;
-	}, [chatThreadsService, dialogService]);
-
 	const switchToWorkspace = useCallback(async (id: string | null) => {
 		const current = state.activeWorkspaceId;
 		if (current === id) {
 			onClose();
 			return;
 		}
-		const ok = await guardRunningAgent(current);
-		if (!ok) {
-			return;
-		}
 		workspaceService.setActiveWorkspace(id);
 		chatThreadsService.openNewThread({ agentWorkspaceId: id });
 		onClose();
-	}, [state.activeWorkspaceId, guardRunningAgent, workspaceService, chatThreadsService, onClose]);
+	}, [state.activeWorkspaceId, workspaceService, chatThreadsService, onClose]);
 
 	const openRecentFolder = useCallback(async (uri: URI) => {
-		const current = state.activeWorkspaceId;
-		const ok = await guardRunningAgent(current);
-		if (!ok) {
-			return;
-		}
 		const ws = workspaceService.createWorkspaceFromFolders([uri]);
 		chatThreadsService.openNewThread({ agentWorkspaceId: ws.id });
 		onClose();
-	}, [state.activeWorkspaceId, guardRunningAgent, workspaceService, chatThreadsService, onClose]);
+	}, [workspaceService, chatThreadsService, onClose]);
 
 	const openFolderPicker = useCallback(async () => {
-		const current = state.activeWorkspaceId;
-		const ok = await guardRunningAgent(current);
-		if (!ok) {
-			return;
-		}
 		onClose();
 		const uri = await workspaceService.openFolderPicker();
 		if (uri) {
 			const active = workspaceService.getActiveWorkspace();
 			chatThreadsService.openNewThread({ agentWorkspaceId: active?.id ?? null });
 		}
-	}, [state.activeWorkspaceId, guardRunningAgent, workspaceService, chatThreadsService, onClose]);
+	}, [workspaceService, chatThreadsService, onClose]);
 
 	const createNewFolder = useCallback(async () => {
 		onClose();
@@ -267,10 +239,6 @@ export const AgentWorkspacePicker = ({ open, onClose, anchorRef }: AgentWorkspac
 			return;
 		}
 		const current = state.activeWorkspaceId;
-		const ok = await guardRunningAgent(current);
-		if (!ok) {
-			return;
-		}
 		const created = await workspaceService.createNewFolder(parentUri, name);
 		if (!created) {
 			void dialogService.info('Could not create folder', `Failed to create "${name}" in the selected parent.`);
@@ -281,10 +249,11 @@ export const AgentWorkspacePicker = ({ open, onClose, anchorRef }: AgentWorkspac
 		if (nextId !== current) {
 			chatThreadsService.openNewThread({ agentWorkspaceId: nextId });
 		}
-	}, [fileDialogService, dialogService, workspaceService, chatThreadsService, guardRunningAgent, state.activeWorkspaceId, onClose]);
+	}, [fileDialogService, dialogService, workspaceService, chatThreadsService, state.activeWorkspaceId, onClose]);
 
 	const activeFolderKeys = useMemo(() => {
-		const ws = state.activeWorkspaceId ? state.workspaces[state.activeWorkspaceId] : null;
+		const projectId = getProjectId(state.activeWorkspaceId, state.workspaces);
+		const ws = projectId ? state.workspaces[projectId] : null;
 		return new Set((ws?.folders ?? []).map(f => normalizeFolderUriKey(f.uri)));
 	}, [state]);
 

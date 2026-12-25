@@ -143,8 +143,7 @@
 }
 /* Only the interactive controls opt out of dragging; the title text and empty
    space stay draggable so the window can be moved by any header. */
-.agent-window .agent-window-pane-header button,
-.agent-window .agent-window-pane-header .agent-window-ide-btn {
+.agent-window .agent-window-pane-header button {
 	-webkit-app-region: no-drag;
 }
 
@@ -197,34 +196,68 @@
 	padding-right: 140px;
 }
 
-/* --- Header icon buttons (sidebar / workspace / expand) --- */
-.agent-window .agent-window-titlebar-icon {
+/* --- Header controls: one size, one baseline, for every column --- */
+.agent-window .agent-window-titlebar-icon,
+.agent-window .agent-window-ide-btn,
+.agent-window .agent-window-worktree,
+.void-agent-workspace-add-btn {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	flex: 0 0 auto;
-	width: 26px;
+	width: 24px;
 	height: 24px;
+	padding: 0;
 	border: none;
-	border-radius: 5px;
+	border-radius: 4px;
 	background: transparent;
-	color: var(--vscode-foreground);
+	color: var(--vscode-icon-foreground, var(--vscode-foreground));
+	font-size: 12px;
+	line-height: 1;
 	cursor: pointer;
-	opacity: 0.72;
-	transition: background-color 100ms ease, opacity 100ms ease;
+	transition: background-color 100ms ease-out;
 }
-.agent-window .agent-window-titlebar-icon:hover {
+.agent-window .agent-window-titlebar-icon:hover,
+.agent-window .agent-window-ide-btn:hover,
+.agent-window .agent-window-worktree:hover,
+.void-agent-workspace-add-btn:hover {
 	background: var(--vscode-toolbar-hoverBackground);
-	opacity: 1;
+	color: var(--vscode-foreground);
 }
-.agent-window .agent-window-titlebar-icon:active {
+.agent-window .agent-window-titlebar-icon:active,
+.agent-window .agent-window-ide-btn:active,
+.void-agent-workspace-add-btn:active {
 	background: var(--vscode-toolbar-activeBackground);
 }
-.agent-window .agent-window-titlebar-icon .codicon {
-	font-size: 15px;
+.agent-window .agent-window-titlebar-icon.codicon {
+	font-size: 16px;
 }
-.agent-window.sidebar-collapsed .agent-window-sidebar-header .agent-window-sidebar-toggle {
-	opacity: 0.5;
+.agent-window .agent-window-ide-btn {
+	width: auto;
+	gap: 4px;
+	padding: 0 8px;
+	font-family: inherit;
+}
+.agent-window .agent-window-ide-btn .codicon {
+	font-size: 14px;
+}
+.agent-window .agent-window-worktree {
+	flex: 0 1 auto;
+	width: auto;
+	min-width: 24px;
+	gap: 4px;
+	padding: 0 6px;
+	font-family: inherit;
+	color: var(--vscode-descriptionForeground);
+}
+.agent-window .agent-window-worktree .codicon {
+	font-size: 14px;
+	flex: 0 0 auto;
+}
+.agent-window .agent-window-worktree-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 /* Alt sidebar toggle: only present in the chat header while the sidebar is
    collapsed, so the control never vanishes with its column. */
@@ -239,11 +272,9 @@
 .agent-window .agent-window-chat-title {
 	min-width: 0;
 	flex: 0 1 auto;
-	font-size: 12.5px;
+	font-size: 13px;
 	font-weight: 500;
-	letter-spacing: 0.01em;
 	color: var(--vscode-foreground);
-	opacity: 0.92;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -258,41 +289,6 @@
 /* Inactive-window dimming. */
 .agent-window.inactive .agent-window-pane-header {
 	opacity: 0.86;
-}
-
-/* --- IDE button --- */
-.agent-window .agent-window-ide-btn {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	flex: 0 0 auto;
-	height: 24px;
-	padding: 0 10px;
-	border: 1px solid var(--vscode-panel-border);
-	border-radius: 12px;
-	background: transparent;
-	color: var(--vscode-foreground);
-	font-size: 11px;
-	font-weight: 500;
-	cursor: pointer;
-	opacity: 0.82;
-	transition: background-color 100ms ease, border-color 100ms ease, opacity 100ms ease;
-}
-.agent-window .agent-window-ide-btn:hover {
-	background: var(--vscode-toolbar-hoverBackground);
-	border-color: var(--vscode-focusBorder);
-	opacity: 1;
-}
-.agent-window .agent-window-ide-btn:active {
-	background: var(--vscode-toolbar-activeBackground);
-}
-.agent-window .agent-window-ide-btn .agent-window-ide-label {
-	font-size: 11px;
-	letter-spacing: 0.02em;
-}
-.agent-window .agent-window-ide-btn .codicon {
-	font-size: 12px;
-	opacity: 0.85;
 }
 
 /* Draggable empty area of the workspace tab strip (its own top-of-column header). */
@@ -310,7 +306,8 @@
 		display: none;
 	}
 	.agent-window .agent-window-ide-btn {
-		padding: 0 7px;
+		width: 24px;
+		padding: 0;
 	}
 }
 
@@ -354,6 +351,8 @@
 .monaco-workbench .agent-window-pill:focus-visible,
 .agent-window .agent-window-titlebar-icon:focus-visible,
 .agent-window .agent-window-ide-btn:focus-visible,
+.agent-window .agent-window-worktree:focus-visible,
+.void-agent-workspace-add-btn:focus-visible,
 .agent-window .agent-window-divider:focus-visible {
 	outline: 1px solid var(--vscode-focusBorder);
 	outline-offset: -1px;
@@ -406,7 +405,7 @@
    messages, composer, and the empty/new-agent state — so the layout stays simple
    and consistent. The vertical scrollbar sits at this column's right edge. */
 .agent-window .agent-window-main-content > .void-scope {
-	max-width: 720px;
+	max-width: 760px;
 	margin-left: auto;
 	margin-right: auto;
 }
@@ -477,10 +476,6 @@
 	display: none;
 }
 
-/* Workspace toggle dims when the workspace is hidden (shares the base icon look). */
-.agent-window.workspace-collapsed .agent-window-titlebar-icon.agent-window-workspace-toggle {
-	opacity: 0.5;
-}
 
 /* The portal mounts <AgentWorkspace/> directly into the pane; make it fill.
    NOTE: the workspace React classNames are scope-tailwind–prefixed (`void-…`) by the
@@ -654,24 +649,6 @@
 	align-items: center;
 	padding: 0 4px;
 }
-.void-agent-workspace-add-btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 26px;
-	height: 26px;
-	border: none;
-	border-radius: 4px;
-	background: transparent;
-	color: var(--vscode-foreground);
-	opacity: 0.8;
-	cursor: pointer;
-	transition: background-color 100ms ease, opacity 100ms ease;
-}
-.void-agent-workspace-add-btn:hover {
-	background: var(--vscode-toolbar-hoverBackground);
-	opacity: 1;
-}
 .void-agent-workspace-add-menu {
 	position: absolute;
 	top: 32px;
@@ -680,29 +657,36 @@
 	   terminal header). Native WebContentsView is temporarily hidden while this
 	   menu is open, so CSS z-index alone is sufficient for the rest. */
 	z-index: 1000;
-	min-width: 168px;
+	min-width: 220px;
 	padding: 4px;
 	border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border));
-	border-radius: 8px;
+	border-radius: 6px;
 	background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
-	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
 	display: flex;
 	flex-direction: column;
-	gap: 1px;
 }
 .void-agent-workspace-add-menu-item {
 	display: flex;
 	align-items: center;
-	gap: 9px;
-	padding: 7px 9px;
+	gap: 8px;
+	height: 28px;
+	padding: 0 8px;
 	border: none;
-	border-radius: 5px;
+	border-radius: 4px;
 	background: transparent;
 	color: var(--vscode-menu-foreground, var(--vscode-foreground));
-	font-size: 12.5px;
+	font-size: 13px;
 	text-align: left;
 	cursor: pointer;
 }
+.void-agent-workspace-add-menu-label {
+	flex: 1 1 auto;
+}
+.void-agent-workspace-add-menu-item:focus-visible {
+	outline: none;
+}
+.void-agent-workspace-add-menu-item:focus-visible,
 .void-agent-workspace-add-menu-item:hover {
 	background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
 	color: var(--vscode-menu-selectionForeground, var(--vscode-foreground));
@@ -764,51 +748,64 @@
 	height: 14px;
 }
 
-/* --- Empty-state launcher (2×2 grid) --- */
+/* --- Launcher shown while no tab is open --- */
 .void-agent-workspace-empty {
 	position: absolute;
 	inset: 0;
-	flex: 1 1 auto;
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	padding: 24px;
+	padding: 24px 16px;
 }
-.void-agent-workspace-empty-grid {
-	display: grid;
-	grid-template-columns: 1fr 1fr;
-	gap: 12px;
-	width: 100%;
-	max-width: 320px;
-}
-.void-agent-workspace-launch-card {
+.void-agent-workspace-launch-list {
 	display: flex;
 	flex-direction: column;
+	width: 100%;
+	max-width: 340px;
+}
+.void-agent-workspace-launch-row {
+	display: flex;
 	align-items: center;
-	justify-content: center;
 	gap: 8px;
-	aspect-ratio: 1 / 0.72;
-	padding: 16px;
-	border: 1px solid var(--vscode-panel-border);
-	border-radius: 12px;
-	background: var(--vscode-editorWidget-background, transparent);
+	height: 32px;
+	padding: 0 8px;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
 	color: var(--vscode-foreground);
+	font-size: 13px;
+	text-align: left;
 	cursor: pointer;
-	transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+	transition: background-color 100ms ease-out;
 }
-.void-agent-workspace-launch-card:hover {
+.void-agent-workspace-launch-row:hover {
 	background: var(--vscode-list-hoverBackground);
-	border-color: var(--vscode-focusBorder);
 }
-.void-agent-workspace-launch-card:active {
-	transform: translateY(1px);
+.void-agent-workspace-launch-row:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
 }
 .void-agent-workspace-launch-icon {
-	opacity: 0.85;
+	flex: 0 0 auto;
+	color: var(--vscode-icon-foreground, var(--vscode-foreground));
 }
 .void-agent-workspace-launch-label {
-	font-size: 12.5px;
-	font-weight: 500;
+	flex: 0 0 auto;
+}
+.void-agent-workspace-launch-hint {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground);
+}
+.void-agent-workspace-launch-kbd {
+	flex: 0 0 auto;
+	font-family: inherit;
+	font-size: 11px;
+	color: var(--vscode-descriptionForeground);
 }
 
 /* --- Placeholder body (panels awaiting their real implementation) --- */
@@ -1399,7 +1396,7 @@
 	font-size: 12px;
 	color: var(--vscode-foreground);
 	background: var(--vscode-editor-background);
-	--agent-git-radius: 8px;
+	--agent-git-radius: 4px;
 	--agent-git-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 .void-agent-git *::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -1423,15 +1420,14 @@
 /* generic icon buttons — modifiers must use void- (scope-tailwind) */
 .void-agent-git-iconbtn {
 	display: inline-flex; align-items: center; justify-content: center;
-	width: 27px; height: 27px; border: none; border-radius: 6px;
+	width: 24px; height: 24px; padding: 0; border: none; border-radius: 4px;
 	background: transparent; color: var(--vscode-icon-foreground, var(--vscode-foreground));
-	opacity: 0.72; cursor: pointer; flex: 0 0 auto;
+	cursor: pointer; flex: 0 0 auto;
 	transition: background-color 0.14s var(--agent-git-ease), color 0.14s var(--agent-git-ease), opacity 0.14s var(--agent-git-ease);
 }
-.void-agent-git-iconbtn.void-sm { width: 22px; height: 22px; border-radius: 5px; }
+.void-agent-git-iconbtn.void-sm { width: 22px; height: 22px; }
 .void-agent-git-iconbtn:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
-.void-agent-git-iconbtn:active { transform: translateY(0.5px); }
-.void-agent-git-iconbtn:disabled { opacity: 0.25; cursor: default; background: transparent; transform: none; }
+.void-agent-git-iconbtn:disabled { opacity: 0.4; cursor: default; background: transparent; }
 .void-agent-git-iconbtn.void-active { color: var(--vscode-inputOption-activeForeground, var(--vscode-foreground)); background: var(--vscode-inputOption-activeBackground, var(--vscode-toolbar-hoverBackground)); opacity: 1; }
 .void-agent-git-iconbtn.void-danger:hover { color: var(--vscode-errorForeground, #e5534b); background: color-mix(in srgb, var(--vscode-errorForeground, #e5534b) 12%, transparent); }
 .void-agent-git-iconbtn:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
@@ -1440,24 +1436,15 @@
 .void-agent-git-topbar {
 	flex: 0 0 auto;
 	display: flex; align-items: center; gap: 8px;
-	height: 44px; padding: 0 12px;
+	height: 36px; padding: 0 8px;
 	border-bottom: 1px solid var(--vscode-panel-border);
 	background: var(--vscode-editor-background);
 }
-.void-agent-git-scope {
-	display: inline-flex; align-items: center; gap: 5px;
-	height: 22px; padding: 0 8px; border-radius: 999px;
-	background: color-mix(in srgb, var(--vscode-badge-background, var(--vscode-button-secondaryBackground)) 80%, transparent);
-	color: var(--vscode-badge-foreground, var(--vscode-foreground));
-	font-size: 11px; font-weight: 500; flex: 0 0 auto; letter-spacing: 0.01em;
-}
-.void-agent-git-scope svg { opacity: 0.85; }
-.void-agent-git-repo { color: var(--vscode-foreground); font-weight: 600; flex: 0 0 auto; letter-spacing: 0.01em; }
 .void-agent-git-branch-wrap { position: relative; min-width: 0; flex: 0 1 auto; }
 .void-agent-git-branch {
-	display: inline-flex; align-items: center; gap: 3px; max-width: 100%;
-	height: 24px; padding: 0 6px; border: none; border-radius: 6px;
-	background: transparent; color: var(--vscode-descriptionForeground);
+	display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+	height: 24px; padding: 0 6px; border: none; border-radius: 4px;
+	background: transparent; color: var(--vscode-foreground);
 	font-size: 12px; cursor: pointer;
 	transition: background-color 0.14s var(--agent-git-ease), color 0.14s var(--agent-git-ease);
 }
@@ -1471,35 +1458,68 @@
 .void-agent-git-primary { position: relative; display: flex; flex: 0 0 auto; }
 .void-agent-git-primary-btn {
 	display: inline-flex; align-items: center; gap: 6px;
-	height: 28px; padding: 0 12px; border: none; border-radius: var(--agent-git-radius) 0 0 var(--agent-git-radius);
-	background: var(--vscode-button-secondaryBackground, rgba(127,127,127,0.14));
-	color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
-	font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer;
+	height: 28px; padding: 0 12px; justify-content: center; flex: 1 1 auto; border: none; border-radius: var(--agent-git-radius) 0 0 var(--agent-git-radius);
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+	font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer;
 	transition: background-color 0.14s var(--agent-git-ease), filter 0.14s var(--agent-git-ease);
 }
-.void-agent-git-primary-btn:hover { background: var(--vscode-button-secondaryHoverBackground, rgba(127,127,127,0.22)); }
+.void-agent-git-primary-btn:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
 .void-agent-git-primary-btn:active { filter: brightness(0.96); }
 .void-agent-git-primary-btn:disabled { opacity: 0.45; cursor: default; }
 .void-agent-git-primary-caret {
 	display: inline-flex; align-items: center; justify-content: center;
 	width: 24px; height: 28px; border: none; border-radius: 0 var(--agent-git-radius) var(--agent-git-radius) 0;
-	border-left: 1px solid color-mix(in srgb, var(--vscode-foreground) 12%, transparent);
-	background: var(--vscode-button-secondaryBackground, rgba(127,127,127,0.14));
-	color: var(--vscode-button-secondaryForeground, var(--vscode-foreground)); cursor: pointer;
+	border-left: 1px solid var(--vscode-button-separator, transparent);
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground); cursor: pointer;
 	transition: background-color 0.14s var(--agent-git-ease);
 }
-.void-agent-git-primary-caret:hover { background: var(--vscode-button-secondaryHoverBackground, rgba(127,127,127,0.22)); }
+.void-agent-git-primary-caret:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
 .void-agent-git-primary-caret:disabled { opacity: 0.45; cursor: default; }
 .void-agent-git-primary-btn:focus-visible, .void-agent-git-primary-caret:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+
+/* secondary text button */
+.void-agent-git-btn {
+	display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto;
+	height: 24px; padding: 0 8px; border: 1px solid var(--vscode-button-border, transparent); border-radius: 4px;
+	background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground);
+	font-size: 12px; white-space: nowrap; cursor: pointer;
+	transition: background-color 100ms ease-out;
+}
+.void-agent-git-btn:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
+.void-agent-git-btn:disabled { opacity: 0.5; cursor: default; }
+.void-agent-git-btn:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+
+/* commit box, below the diffs so it stays in reach while scrolling */
+.void-agent-git-commit {
+	flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px;
+	padding: 8px; border-top: 1px solid var(--vscode-panel-border);
+}
+.void-agent-git-commit-box { position: relative; display: flex; }
+.void-agent-git-commit-input {
+	flex: 1 1 auto; min-width: 0; padding: 6px 32px 6px 8px; resize: none;
+	border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px;
+	background: var(--vscode-input-background); color: var(--vscode-input-foreground);
+	font-family: inherit; font-size: 13px; line-height: 18px; outline: none;
+}
+.void-agent-git-commit-input::placeholder { color: var(--vscode-input-placeholderForeground); }
+.void-agent-git-commit-input:focus { border-color: var(--vscode-focusBorder); }
+.void-agent-git-iconbtn.void-agent-git-commit-ai { position: absolute; top: 5px; right: 5px; }
+.void-agent-git-more {
+	display: block; width: 100%; height: 32px; border: none; background: transparent;
+	color: var(--vscode-textLink-foreground); font-size: 12px; cursor: pointer;
+}
+.void-agent-git-more:hover { background: var(--vscode-list-hoverBackground); }
 
 /* dropdown menus */
 .void-agent-git-menu {
 	position: absolute; top: calc(100% + 6px); left: 0; z-index: 80;
-	min-width: 200px; max-height: min(420px, 70vh); overflow-y: auto; overflow-x: visible; padding: 6px;
-	border: 1px solid var(--vscode-menu-border, color-mix(in srgb, var(--vscode-foreground) 12%, transparent));
-	border-radius: 10px;
+	min-width: 200px; max-height: min(420px, 70vh); overflow-y: auto; overflow-x: visible; padding: 4px;
+	border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border));
+	border-radius: 6px;
 	background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
-	box-shadow: 0 10px 28px rgba(0,0,0,0.38), 0 1px 4px rgba(0,0,0,0.2);
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
 	animation: void-agent-git-menu-in 0.12s var(--agent-git-ease);
 }
 @keyframes void-agent-git-menu-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
@@ -1508,6 +1528,7 @@
 	.void-agent-git-spin { animation: none; }
 }
 .void-agent-git-menu.void-right { left: auto; right: 0; }
+.void-agent-git-menu.void-up { top: auto; bottom: calc(100% + 4px); }
 .void-agent-git-menu.void-wide { min-width: 252px; }
 /* Inline submenu rows — nested flyouts were clipped by overflow-y on the parent menu. */
 .void-agent-git-menu-item.void-has-sub.void-open { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); color: var(--vscode-menu-selectionForeground, var(--vscode-foreground)); }
@@ -1516,14 +1537,13 @@
 .void-agent-git-menu-item.void-has-sub .void-agent-git-menu-value svg { transition: transform 0.12s var(--agent-git-ease); }
 .void-agent-git-menu-item {
 	position: relative; display: flex; align-items: center; gap: 9px; width: 100%;
-	min-height: 30px; padding: 0 9px; border: none; border-radius: 6px; background: transparent;
+	min-height: 28px; padding: 0 8px; border: none; border-radius: 4px; background: transparent;
 	color: var(--vscode-menu-foreground, var(--vscode-foreground));
-	font-size: 12.5px; text-align: left; cursor: pointer; white-space: nowrap;
+	font-size: 13px; text-align: left; cursor: pointer; white-space: nowrap;
 	transition: background-color 0.1s var(--agent-git-ease), color 0.1s var(--agent-git-ease);
 	outline: none;
 }
 .void-agent-git-menu-item:hover, .void-agent-git-menu-item:focus-visible { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); color: var(--vscode-menu-selectionForeground, var(--vscode-foreground)); }
-.void-agent-git-menu-item.void-active { color: var(--vscode-charts-green, #4a9c4a); }
 .void-agent-git-menu-item.void-has-sub { padding-right: 9px; }
 .void-agent-git-menu-item[aria-disabled="true"] { opacity: 0.4; pointer-events: none; }
 .void-agent-git-menu-label { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
@@ -1546,11 +1566,12 @@
 /* row 2: summary */
 .void-agent-git-summary {
 	flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
-	min-height: 36px; padding: 4px 12px;
+	min-height: 32px; padding: 4px 8px;
 	border-bottom: 1px solid var(--vscode-panel-border);
 	font-size: 12px;
 }
-.void-agent-git-summary-count { color: var(--vscode-foreground); font-weight: 500; }
+.void-agent-git-summary-count { color: var(--vscode-foreground); font-weight: 500; white-space: nowrap; }
+.void-agent-git-summary-commits { color: var(--vscode-descriptionForeground); }
 .void-agent-git-summary-totals { display: inline-flex; gap: 7px; font-family: var(--vscode-editor-font-family, monospace); font-size: 11.5px; font-weight: 600; }
 .void-agent-git-summary-totals .void-add,
 .void-agent-git-file-stats .void-add { color: var(--vscode-gitDecoration-addedResourceForeground, #4a9c4a); }
@@ -1602,7 +1623,7 @@
 .void-agent-git-find-input:focus { border-color: var(--vscode-focusBorder); }
 
 .void-agent-git-error {
-	flex: 0 0 auto; padding: 7px 12px; font-size: 11.5px;
+	flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; font-size: 12px;
 	color: var(--vscode-errorForeground, #e5534b);
 	background: color-mix(in srgb, var(--vscode-errorForeground, #e5534b) 8%, transparent);
 	border-bottom: 1px solid var(--vscode-panel-border); white-space: pre-wrap;
@@ -1662,7 +1683,8 @@
 .void-agent-git-file-dir { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; opacity: 0.48; }
 .void-agent-git-file-stats { flex: 0 0 auto; display: inline-flex; gap: 6px; font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; font-weight: 600; }
 .void-agent-git-file-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 1px; opacity: 0; transition: opacity 0.1s var(--agent-git-ease); }
-.void-agent-git-file-head:hover .void-agent-git-file-actions { opacity: 1; }
+.void-agent-git-file-head:hover .void-agent-git-file-actions,
+.void-agent-git-file-head:focus-within .void-agent-git-file-actions { opacity: 1; }
 .void-agent-git-file-badge {
 	flex: 0 0 auto; width: 14px; text-align: center; margin-left: 2px;
 	font-size: 11px; font-weight: 700; font-family: var(--vscode-editor-font-family, monospace);
@@ -2218,7 +2240,7 @@
 	display: flex;
 	flex-wrap: nowrap;
 	align-items: center;
-	gap: 2px;
+	gap: 4px;
 	height: auto;
 	min-height: 0;
 	padding: 0 2px;
@@ -2239,10 +2261,10 @@
 	flex-direction: row !important;
 	align-items: center;
 	gap: 4px;
-	height: 22px;
+	height: 24px;
 	padding: 0 6px;
 	border: none;
-	border-radius: 5px;
+	border-radius: 4px;
 	background: transparent;
 	color: var(--vscode-foreground);
 	font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, "Ubuntu", "Droid Sans", sans-serif);
@@ -2251,10 +2273,8 @@
 	line-height: 1;
 	letter-spacing: 0;
 	cursor: pointer;
-	/* Shrinks first: the workspace name is the least load-bearing of the three
-	   controls, and it keeps a readable floor. */
 	flex: 0 1 auto;
-	min-width: 4.5rem;
+	min-width: 40px;
 	max-width: 200px;
 	overflow: hidden;
 	white-space: nowrap;
@@ -2304,6 +2324,11 @@
 	outline: none;
 	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder, #0078d4);
 }
+
+/* --- Agent list markers --- */
+.void-agent-thread-failed { flex: 0 0 auto; color: var(--vscode-errorForeground); }
+.void-agent-thread-worktree { flex: 0 0 auto; display: inline-flex; color: var(--vscode-descriptionForeground); }
+.void-agent-thread-unread { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--vscode-charts-blue); }
 
 /* ============================ Picker ======================================
    FORCE opaque fill. Theme tokens on vibrancy windows often carry alpha, which
@@ -2360,6 +2385,19 @@
 @media (prefers-reduced-motion: reduce) {
 	.void-agent-workspace-picker { animation: none; }
 }
+
+/* Menu rows with a second line (checkout picker). */
+.void-agent-menu .void-agent-workspace-picker-body { padding: 4px; }
+.void-agent-menu .void-agent-workspace-picker-item { flex: 1 1 auto; min-width: 0; width: auto; margin: 0; border-radius: 4px; }
+.void-agent-menu .void-agent-workspace-picker-section-label { padding: 4px 8px; }
+.void-agent-menu .void-agent-menu-section { margin-top: 4px; padding: 4px 0 0; border-top: 1px solid var(--vscode-menu-separatorBackground, var(--vscode-panel-border)); }
+.void-agent-menu-row { position: relative; display: flex; align-items: center; }
+.void-agent-menu-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.void-agent-menu-detail { font-size: 12px; color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.void-agent-menu .void-agent-menu-discard { position: absolute; right: 28px; opacity: 0; }
+.void-agent-menu-row:hover .void-agent-menu-discard,
+.void-agent-menu-row:focus-within .void-agent-menu-discard { opacity: 1; }
+.void-agent-menu .void-agent-workspace-picker-item:focus-visible { background-color: var(--vscode-list-hoverBackground); }
 
 .void-agent-workspace-picker-search {
 	display: flex;

@@ -141,6 +141,7 @@ suite('agentWorktreeGit', function () {
 		writeFileSync(join(repo, 'feature/one.ts'), '1\n');
 		writeFileSync(join(repo, 'feature/two.ts'), '2\n');
 		assert.deepStrictEqual((await scm.getStatus(repo)).files.map(f => f.path), ['feature/one.ts', 'feature/two.ts']);
+		assert.deepStrictEqual(await scm.getTotals(repo), { added: 2, removed: 0 }, 'new files count too');
 		git(repo, 'mv', 'src/a.ts', 'src/b.ts');
 		const renamed = (await scm.getStatus(repo)).files.find(f => f.path === 'src/b.ts')!;
 		const diff = await scm.getDiff(repo, { file: renamed.path, origPath: renamed.origPath, staged: true });

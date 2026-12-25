@@ -10,6 +10,7 @@ import { StorageScope, StorageTarget } from '../../../../../../../platform/stora
 import { ConnectedWindowProvider, useConnectedDocument } from '../sidebar-tsx/contexts/ConnectedWindowContext.js';
 import { useAccessor, useAgentWorkspaceState } from '../util/services.js';
 import { VsCodeFileIcon } from '../sidebar-tsx/utils/fileIcons.js';
+import { onMenuArrowKeys } from './AgentMenu.js';
 import {
 	PANEL_METAS,
 	PanelKind,
@@ -78,6 +79,7 @@ const AgentWorkspaceInner = () => {
 	const textFileService = accessor.get('ITextFileService');
 	const dialogService = accessor.get('IDialogService');
 	const chatThreadService = accessor.get('IChatThreadService');
+	const keybindingService = accessor.get('IKeybindingService');
 
 	const [tabs, setTabs] = React.useState<WorkspaceTab[]>([]);
 	const tabsRef = React.useRef(tabs);
@@ -99,6 +101,16 @@ const AgentWorkspaceInner = () => {
 			return true;
 		}
 	});
+	const [focusRequest, setFocusRequest] = React.useState({ kind: '' as PanelKind | '', count: 0 });
+	const browserUrlRefs = React.useRef(new Map<string, { current: string | undefined }>());
+	const browserUrlRefFor = (id: string) => {
+		let ref = browserUrlRefs.current.get(id);
+		if (!ref) {
+			ref = { current: undefined };
+			browserUrlRefs.current.set(id, ref);
+		}
+		return ref;
+	};
 	// Force re-render for dirty tab markers without storing full dirty maps.
 	const [, setDirtyTick] = React.useState(0);
 	// Per-tab file close handles (see FileCloseHandle) — lets a `files` panel
@@ -299,6 +311,7 @@ const AgentWorkspaceInner = () => {
 
 	const openPanel = React.useCallback((kind: PanelKind, resource?: string, opts?: { reuseExisting?: boolean; sideChat?: WorkspacePanelRequest['sideChat'] }) => {
 		setAddMenuOpen(false);
+		setFocusRequest(prev => ({ kind, count: prev.count + 1 }));
 		const meta = panelMetaFor(kind);
 		let sideThreadId: string | undefined;
 		let sideParentThreadId: string | undefined;
@@ -342,12 +355,12 @@ const AgentWorkspaceInner = () => {
 				}
 			}
 
-			// External "show me a browser" requests focus an existing browser tab
-			// instead of stacking another. Decided INSIDE the updater so two
+			// External "show me a browser / terminal / the files" requests focus an
+			// existing tab instead of stacking another. Decided INSIDE the updater so two
 			// requests landing in the same tick can't both see "no browser yet"
 			// (the old check read tabsRef, which is stale within a batch).
-			if (kind === 'browser' && opts?.reuseExisting) {
-				const existing = prev.find(t => t.kind === 'browser');
+			if (opts?.reuseExisting && !(kind === 'files' && resource)) {
+				const existing = [...prev].reverse().find(t => t.kind === kind);
 				if (existing) {
 					setActiveId(existing.id);
 					return prev;
@@ -398,16 +411,16 @@ const AgentWorkspaceInner = () => {
 	}, [agentWorkspaceState.activeWorkspaceId, chatThreadService]);
 
 	// Open panels requested from outside the workspace column — e.g. the chat
-	// composer's browser button opens the Browser tab here instead of a Simple
-	// Browser in the main IDE window. If a Browser tab is already open, focus it
-	// rather than stacking another (the composer button is a "show me a browser"
-	// affordance, not "open N browsers").
+	// composer's browser button, or a shortcut.
 	React.useEffect(() => {
 		const handleRequest = ({ kind, resource, sideChat }: WorkspacePanelRequest) => {
-			// Browser: focus an existing tab rather than stacking another. The
-			// dedup happens inside openPanel's setTabs updater so concurrent
-			// requests in one tick can't both create a tab.
-			openPanel(kind as PanelKind, resource, { reuseExisting: kind === 'browser', sideChat });
+			// Focus an existing tab rather than stacking another. The dedup happens
+			// inside openPanel's setTabs updater so concurrent requests in one tick
+			// can't both create a tab.
+			openPanel(kind as PanelKind, resource, { reuseExisting: kind !== 'sideChat', sideChat });
+			if (kind === 'files' && !resource) {
+				setExplorerVisible(true);
+			}
 		};
 		const sub = agentWindowService.onDidRequestWorkspacePanel(handleRequest);
 		// Drain requests that fired before this component mounted (e.g. an MCP
@@ -587,6 +600,7 @@ const AgentWorkspaceInner = () => {
 			}
 
 			pendingTerminalIdsRef.current.delete(id);
+			browserUrlRefs.current.delete(id);
 			setTabs(prev => {
 				const idx = prev.findIndex(t => t.id === id);
 				if (idx === -1) {
@@ -798,14 +812,15 @@ const AgentWorkspaceInner = () => {
 						type="button"
 						className="agent-workspace-add-btn"
 						aria-label="Open panel"
+						title="Open panel"
 						aria-haspopup="menu"
 						aria-expanded={addMenuOpen}
 						onClick={() => setAddMenuOpen(v => !v)}
 					>
-						<Plus size={15} strokeWidth={2} />
+						<Plus size={16} strokeWidth={1.75} />
 					</button>
 					{addMenuOpen && (
-						<div ref={addMenuRef} role="menu" className="agent-workspace-add-menu">
+						<div ref={addMenuRef} role="menu" aria-label="Open panel" className="agent-workspace-add-menu" onKeyDown={onMenuArrowKeys}>
 							{PANEL_METAS.map(meta => {
 								const Icon = meta.icon;
 								return (
@@ -813,11 +828,13 @@ const AgentWorkspaceInner = () => {
 										key={meta.kind}
 										type="button"
 										role="menuitem"
+										autoFocus={meta === PANEL_METAS[0]}
 										className="agent-workspace-add-menu-item"
 										onClick={() => openPanel(meta.kind)}
 									>
 										<Icon size={14} strokeWidth={1.75} />
-										<span>{meta.label}</span>
+										<span className="agent-workspace-add-menu-label">{meta.label}</span>
+										<kbd className="agent-workspace-launch-kbd">{keybindingService.lookupKeybinding(meta.command)?.getLabel()}</kbd>
 									</button>
 								);
 							})}
@@ -834,6 +851,7 @@ const AgentWorkspaceInner = () => {
 						const commonProps: WorkspacePanelProps = {
 							tab,
 							isActive,
+							focusRequest: isActive && focusRequest.kind === tab.kind ? focusRequest.count : 0,
 							overlayOpen: addMenuOpen || layoutDragging,
 							setTitle: (t) => setTitle(tab.id, t),
 							close: () => { void closeTab(tab.id); },
@@ -868,7 +886,7 @@ const AgentWorkspaceInner = () => {
 										}}
 									/>
 								) : (
-									<BrowserPanel {...commonProps} />
+									<BrowserPanel {...commonProps} lastUrlRef={browserUrlRefFor(tab.id)} />
 								)}
 							</div>
 						);

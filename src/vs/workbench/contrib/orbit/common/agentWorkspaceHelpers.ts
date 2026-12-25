@@ -354,7 +354,8 @@ export function filterThreadsByWorkspaceId<T extends { agentWorkspaceId?: string
 	workspaces: Readonly<Record<string, AgentWorkspaceConfig | undefined>> = {},
 ): T[] {
 	if (mode === 'all') {
-		return threads;
+		// Every project. Chats of the IDE window are not agents of any project; 'unassigned' lists them.
+		return threads.filter(t => t.agentWorkspaceId !== undefined);
 	}
 	if (mode === 'unassigned') {
 		// Legacy/IDE threads only — explicit No Repo (`null`) is its own scoped bucket.

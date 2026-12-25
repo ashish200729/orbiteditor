@@ -5,7 +5,7 @@
 
 import { promisify } from 'util'
 import { execFile as _execFile } from 'child_process'
-import { readFile, realpath } from 'fs/promises'
+import { readFile, realpath, stat } from 'fs/promises'
 import { basename, dirname, resolve, relative, isAbsolute, sep } from 'path'
 import { Event } from '../../../../base/common/event.js'
 import { IServerChannel } from '../../../../base/parts/ipc/common/ipc.js'
@@ -335,6 +335,17 @@ export class VoidSCMService implements IVoidSCMService {
 				if (!isNaN(na)) { added += na }
 				if (!isNaN(nd)) { removed += nd }
 			}
+		}
+		// New files are part of the change but not of `git diff`. Bounded: a build output that is not
+		// ignored can hold thousands of them.
+		const untracked = (await runGit(root, ['ls-files', '--others', '--exclude-standard', '-z'])).stdout.split('\0').filter(Boolean).slice(0, 200)
+		for (const file of untracked) {
+			try {
+				const abs = resolveInsideRoot(root, file)
+				if ((await stat(abs)).size > 1_000_000) { continue }
+				const content = await readFile(abs)
+				if (!content.includes(0)) { added += content.toString('latin1').split('\n').length - (content[content.length - 1] === 10 ? 1 : 0) }
+			} catch { /* gone since listing */ }
 		}
 		return { added, removed }
 	}

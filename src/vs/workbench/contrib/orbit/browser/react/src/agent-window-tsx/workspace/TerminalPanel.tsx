@@ -52,7 +52,7 @@ const resolveCwd = (
 	return undefined;
 };
 
-export const TerminalPanel = ({ tab, isActive, setTitle }: WorkspacePanelProps) => {
+export const TerminalPanel = ({ tab, isActive, setTitle, focusRequest = 0 }: WorkspacePanelProps) => {
 	const accessor = useAccessor();
 	const terminalInstanceService = accessor.get('ITerminalInstanceService');
 	const terminalService = accessor.get('ITerminalService');
@@ -77,6 +77,8 @@ export const TerminalPanel = ({ tab, isActive, setTitle }: WorkspacePanelProps) 
 	// through this ref instead of the effect's captured `isActive`.
 	const isActiveRef = React.useRef(isActive);
 	isActiveRef.current = isActive;
+	const focusRequestRef = React.useRef(focusRequest);
+	focusRequestRef.current = focusRequest;
 
 	// Create (or adopt a reattached) terminal once and attach its xterm surface
 	// into this pane's DOM. The instance is NOT registered with
@@ -226,7 +228,7 @@ export const TerminalPanel = ({ tab, isActive, setTitle }: WorkspacePanelProps) 
 				// created — we're resuming after an `await`, and the user may have
 				// already switched to a different tab by now.
 				instance.setVisible(isActiveRef.current);
-				if (isActiveRef.current && canStealFocus(host)) {
+				if (isActiveRef.current && (focusRequestRef.current > 0 || canStealFocus(host))) {
 					instance.focus();
 				}
 
@@ -372,6 +374,12 @@ export const TerminalPanel = ({ tab, isActive, setTitle }: WorkspacePanelProps) 
 			}
 		}
 	}, [isActive]);
+
+	React.useEffect(() => {
+		if (focusRequest > 0) {
+			instanceRef.current?.focus();
+		}
+	}, [focusRequest]);
 
 	return (
 		<div className="agent-workspace-terminal">

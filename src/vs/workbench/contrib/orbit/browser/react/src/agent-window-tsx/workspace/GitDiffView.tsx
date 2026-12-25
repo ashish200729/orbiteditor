@@ -19,6 +19,8 @@ interface GitDiffViewProps {
 	/** Diff the staged (index) side rather than the working tree. */
 	staged: boolean;
 	untracked: boolean;
+	/** Old path of a renamed file. */
+	origPath?: string;
 	/** Bumped by the parent to force a re-fetch after external changes. */
 	refreshKey: number;
 	/** Called after a hunk-level stage/unstage/discard so the panel reloads. */
@@ -48,18 +50,19 @@ type Segment =
 	| { kind: 'hunk'; hunk: DiffHunk; index: number };
 
 export const GitDiffView = ({
-	root, file, staged, untracked, refreshKey, onChanged,
+	root, file, staged, untracked, origPath, refreshKey, onChanged,
 	layout = 'unified', wordWrap = false, ignoreWhitespace = false, onStats,
 }: GitDiffViewProps) => {
 	const accessor = useAccessor();
 	const gitService = accessor.get('IAgentGitService');
 	const notificationService = accessor.get('INotificationService');
+	const dialogService = accessor.get('IDialogService');
 	// This panel is portaled into the pop-out Agent Window; the bare global
 	// `IntersectionObserver`/`window` resolve to the MAIN window's realm, whose
 	// document doesn't contain this element, so the observer would never fire
 	// and lazy diffs would never load in the pop-out. Use the window this
 	// subtree is actually connected to instead.
-	const connectedWindow = useConnectedWindow();
+	const connectedWindow = useConnectedWindow() as Window & typeof globalThis;
 
 	const hostRef = React.useRef<HTMLDivElement | null>(null);
 	const [visible, setVisible] = React.useState(false);
@@ -114,7 +117,7 @@ export const GitDiffView = ({
 		setError(null);
 		(async () => {
 			try {
-				const diff = await gitService.getDiff(root, { file, staged, untracked, contextLines: 3, ignoreWhitespace });
+				const diff = await gitService.getDiff(root, { file, staged, untracked, origPath, contextLines: 3, ignoreWhitespace });
 				if (cancelled) { return; }
 				// The backend returns the diff unbounded; a huge generated/untracked
 				// file would render one DOM row per line and freeze the window.
@@ -158,7 +161,7 @@ export const GitDiffView = ({
 			}
 		})();
 		return () => { cancelled = true; };
-	}, [gitService, root, file, staged, untracked, refreshKey, ignoreWhitespace, visible]);
+	}, [gitService, root, file, staged, untracked, origPath, refreshKey, ignoreWhitespace, visible]);
 
 	const segments = React.useMemo<Segment[]>(() => {
 		if (!parsed) { return []; }
@@ -187,6 +190,15 @@ export const GitDiffView = ({
 
 	const applyHunk = React.useCallback(async (hunk: DiffHunk, index: number, action: 'stage' | 'unstage' | 'discard') => {
 		if (!parsed) { return; }
+		if (action === 'discard') {
+			const { confirmed } = await dialogService.confirm({
+				type: 'warning',
+				message: `Discard this change to ${file.slice(file.lastIndexOf('/') + 1)}?`,
+				detail: 'These lines go back to the last staged or committed version. This cannot be undone.',
+				primaryButton: 'Discard',
+			});
+			if (!confirmed) { return; }
+		}
 		setBusyHunk(index);
 		try {
 			const patch = buildHunkPatch(parsed, hunk);
@@ -207,7 +219,7 @@ export const GitDiffView = ({
 		} finally {
 			setBusyHunk(null);
 		}
-	}, [parsed, gitService, root, onChanged, notificationService]);
+	}, [parsed, gitService, root, file, onChanged, notificationService, dialogService]);
 
 	return (
 		<div className={`agent-git-diff${layout === 'split' ? ' split' : ''}${wordWrap ? ' wrap' : ''}`} ref={hostRef}>
@@ -217,13 +229,13 @@ export const GitDiffView = ({
 			{!visible || (loading && !parsed && !tooLarge && !error) ? (
 				<div className="agent-git-diff-status">Loading diff…</div>
 			) : tooLarge ? (
-				<div className="agent-git-diff-status">Diff too large to display.</div>
+				<div className="agent-git-diff-status">This diff is too large to show. Open the file to see its content.</div>
 			) : error && !parsed ? (
 				<div className="agent-git-diff-status error">{error}</div>
 			) : !parsed || parsed.isEmpty ? (
-				<div className="agent-git-diff-status">No changes to display.</div>
+				<div className="agent-git-diff-status">{origPath ? `Renamed from ${origPath}, content unchanged.` : ignoreWhitespace ? 'Only whitespace changed.' : 'No text changes.'}</div>
 			) : parsed.isBinary ? (
-				<div className="agent-git-diff-status">Binary file — not shown.</div>
+				<div className="agent-git-diff-status">Binary file, not shown.</div>
 			) : (
 				segments.map(seg => {
 					if (seg.kind === 'band') {

@@ -296,9 +296,12 @@ class AgentProjectWorkspaceService extends Disposable implements IAgentProjectWo
 	async getRecentFolderUris(): Promise<URI[]> {
 		const seen = new Set<string>();
 		const result: URI[] = [];
+		// A worktree opened in its own window lands in the IDE's history; it is not a project.
+		const worktrees = new Set(Object.values(this._state.workspaces)
+			.flatMap(ws => ws.worktree ? ws.folders.map(f => normalizeFolderUriKey(f.uri)) : []));
 		const push = (uri: URI) => {
 			const key = normalizeFolderUriKey(uri);
-			if (seen.has(key)) {
+			if (seen.has(key) || worktrees.has(key)) {
 				return;
 			}
 			seen.add(key);

@@ -16,11 +16,13 @@ import {
 	compareThreadsByOrdering,
 	DEFAULT_AGENT_HISTORY_LIST_PREFS,
 	groupThreads,
+	IDE_HISTORY_LIST_PREFS,
 	parseAgentHistoryListPrefs,
 } from '../../../../common/agentHistoryListHelpers.js';
 import { AGENT_HISTORY_LIST_PREFS_STORAGE_KEY } from '../../../../common/storageKeys.js';
 import { AgentChatHistoryFilterMenu } from '../agent-window-tsx/AgentChatHistoryFilterMenu.js';
 import { AgentWorkspacePicker } from '../agent-window-tsx/AgentWorkspacePicker.js';
+import { FailedThreadIcon, onAgentListKeyDown, ThreadUnreadDot, ThreadWorktreeIcon, useUnreadThreads } from '../agent-window-tsx/AgentThreadIndicator.js';
 import { RunnerThreadCloudIcon } from '../sidebar-tsx/components/runner/RunnerThreadCloudIcon.js';
 import { ThreadStatusIcon } from '../util/ThreadStatusIcon.js';
 import { StorageScope, StorageTarget } from '../../../../../../../platform/storage/common/storage.js';
@@ -72,6 +74,8 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 	const chatThreadsService = accessor.get('IChatThreadService');
 	const workspaceService = accessor.get('IAgentProjectWorkspaceService');
 	const storageService = accessor.get('IStorageService');
+	const agentWindowService = accessor.get('IAgentWindowService');
+	const unreadThreads = useUnreadThreads();
 	const agentWorkspaceState = useAgentWorkspaceState();
 
 	const [listPrefs, setListPrefs] = useState<AgentHistoryListPrefs>(() => {
@@ -100,7 +104,7 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 	}, [storageService]);
 
 	const filterMode = listPrefs.filterMode;
-	const effectiveListPrefs = inAgentWindow ? listPrefs : DEFAULT_AGENT_HISTORY_LIST_PREFS;
+	const effectiveListPrefs = inAgentWindow ? listPrefs : IDE_HISTORY_LIST_PREFS;
 
 	const threadsState = useChatThreadsState();
 	const { allThreads } = threadsState;
@@ -142,10 +146,7 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 	const handleNewThread = () => {
 		try {
 			if (inAgentWindow) {
-				chatThreadsService.openNewThread({
-					agentWorkspaceId: workspaceService.getState().activeWorkspaceId,
-					forceNew: true,
-				});
+				agentWindowService.newAgent();
 				void chatThreadsService.focusSelectedChat(true);
 			} else {
 				chatThreadsService.openNewThread({ forceNew: true });
@@ -181,11 +182,12 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 				threads,
 				agentWorkspaceState.activeWorkspaceId,
 				filterMode,
+				agentWorkspaceState.workspaces,
 			);
 		}
 
 		return threads.sort((a, b) => compareThreadsByOrdering(a, b, effectiveListPrefs.ordering));
-	}, [allThreads, searchQuery, inAgentWindow, agentWorkspaceState.activeWorkspaceId, filterMode, effectiveListPrefs.ordering]);
+	}, [allThreads, searchQuery, inAgentWindow, agentWorkspaceState.activeWorkspaceId, agentWorkspaceState.workspaces, filterMode, effectiveListPrefs.ordering]);
 
 	const unassignedCount = useMemo(() => {
 		if (!inAgentWindow || !allThreads) {
@@ -372,7 +374,7 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 	}
 
 	const isSearching = searchQuery.trim().length > 0;
-	const showWorkspaceBadge = inAgentWindow && filterMode === 'all';
+	const showWorkspaceBadge = inAgentWindow && filterMode === 'all' && effectiveListPrefs.grouping !== 'workspace';
 
 	return (
 		<div className="flex flex-col h-full relative">
@@ -408,7 +410,7 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 				</div>
 			)}
 
-			<div className="flex-1 overflow-y-auto overflow-x-hidden">
+			<div className="flex-1 overflow-y-auto overflow-x-hidden" onKeyDown={onAgentListKeyDown}>
 				{inAgentWindow && sortedThreads.length === 0 && (
 					<div className="agent-history-section-toolbar agent-history-section-toolbar--empty">
 						{historyActions}
@@ -486,6 +488,7 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 											key={thread.id}
 											pastThread={thread}
 											isRunning={runningThreadIds[thread.id]}
+											isUnread={unreadThreads.has(thread.id)}
 											isActive={currentThreadId === thread.id}
 											inAgentWindow={inAgentWindow}
 											workspaceBadge={showWorkspaceBadge
@@ -739,62 +742,40 @@ const TrashButton = ({ threadId }: { threadId: string }) => {
 const PastThreadElement = memo(({
 	pastThread,
 	isRunning,
+	isUnread,
 	isActive,
 	inAgentWindow,
 	workspaceBadge,
 }: {
 	pastThread: ThreadType;
 	isRunning: IsRunningType | undefined;
+	isUnread: boolean;
 	isActive?: boolean;
 	inAgentWindow: boolean;
 	workspaceBadge?: string;
 }) => {
 	const accessor = useAccessor();
 	const chatThreadsService = accessor.get('IChatThreadService');
-	const agentWorkspaceService = accessor.get('IAgentProjectWorkspaceService');
+	const agentWindowService = accessor.get('IAgentWindowService');
 	const agentWorkspaceState = useAgentWorkspaceState();
-	const dialogService = accessor.get('IDialogService');
 
 	const firstUserMsgIdx = pastThread.messages.findIndex((msg) => msg.role === 'user');
 	const firstMsg = firstUserMsgIdx !== -1
 		? (pastThread.messages[firstUserMsgIdx].role === 'user' && pastThread.messages[firstUserMsgIdx].displayContent) || ''
 		: 'New Chat';
 
-	const handleClick = async (e: React.MouseEvent) => {
+	const handleClick = (e: React.MouseEvent) => {
 		// Prevent click if clicking on action buttons
 		if ((e.target as HTMLElement).closest('[data-action-button]')) {
 			return;
 		}
 		try {
-			// Only the Agents (auxiliary) window should mutate its own workspace
-			// selection from a thread click. The main IDE sidebar must NOT silently
-			// switch the agent workspace behind the user's back — an IDE click is a
-			// browse action, not a workspace-switch command. S1/#13.
-			if (inAgentWindow && pastThread.agentWorkspaceId !== undefined) {
-				const current = agentWorkspaceService.getState().activeWorkspaceId;
-				const next = pastThread.agentWorkspaceId;
-				if (current !== next) {
-					// Match AgentWorkspacePicker: confirm before leaving a workspace
-					// that still has a running (or background) agent.
-					if (chatThreadsService.hasRunningThreadInWorkspace(current)) {
-						const result = await dialogService.confirm({
-							type: 'warning',
-							message: 'An agent is still running in this workspace.',
-							detail: 'Switching will leave it running in the background and open a new agent in the selected workspace.',
-							primaryButton: 'Switch Anyway',
-							cancelButton: 'Stay',
-						});
-						if (!result.confirmed) {
-							return;
-						}
-					}
-					agentWorkspaceService.setActiveWorkspace(next);
-				}
+			// The Agents window switches project along with the chat; the IDE only browses. S1/#13.
+			if (inAgentWindow) {
+				agentWindowService.selectThread(pastThread.id);
+			} else {
+				chatThreadsService.switchToThread(pastThread.id);
 			}
-			chatThreadsService.switchToThread(pastThread.id, {
-				inAgentWindow,
-				adoptWorkspaceId: inAgentWindow ? agentWorkspaceService.getState().activeWorkspaceId : undefined,
-			});
 		} catch (error) {
 			console.error('Error switching thread:', error);
 		}
@@ -809,7 +790,7 @@ const PastThreadElement = memo(({
 		}
 		if (e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault();
-			void handleClick(e as unknown as React.MouseEvent);
+			handleClick(e as unknown as React.MouseEvent);
 		}
 	};
 
@@ -833,17 +814,20 @@ const PastThreadElement = memo(({
 			onKeyDown={handleKeyDown}
 			role="button"
 			tabIndex={0}
+			data-agent-row
 			aria-current={isActive ? 'true' : undefined}
 			aria-label={threadAriaLabel}
 		>
 		<div className="flex items-center gap-2 min-w-0 overflow-hidden flex-1">
 			{/* Status indicator: same glyph as local (OrbitProgressIndicator when running) */}
-			<ThreadStatusIcon
-				isRunning={isRunning}
-				isDraft={isDraftThread(pastThread)}
-				idleDisplay="completed"
-				size="xs"
-			/>
+			<FailedThreadIcon threadId={pastThread.id} isRunning={!!isRunning}>
+				<ThreadStatusIcon
+					isRunning={isRunning}
+					isDraft={isDraftThread(pastThread)}
+					idleDisplay="completed"
+					size="xs"
+				/>
+			</FailedThreadIcon>
 
 			{/* Self-hosted Runner badge — unified via RunnerThreadCloudIcon (U5) */}
 			{pastThread.runnerProfile?.hasRemoteTurns && (
@@ -856,11 +840,13 @@ const PastThreadElement = memo(({
 			)}
 			{/* Thread title */}
 			<span
-				className="truncate opacity-90"
+				className={`truncate ${isUnread ? 'font-medium' : 'opacity-90'}`}
 				title={firstMsg}
 			>
 				{firstMsg}
 			</span>
+				{inAgentWindow && <ThreadWorktreeIcon workspaceId={pastThread.agentWorkspaceId} workspaces={agentWorkspaceState.workspaces} />}
+				{isUnread && <ThreadUnreadDot />}
 				{workspaceBadge && (
 					<span className="agent-history-workspace-badge" title={workspaceBadge}>{workspaceBadge}</span>
 				)}

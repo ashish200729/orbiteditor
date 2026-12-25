@@ -3,7 +3,6 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import { getActiveWindow } from '../../../../base/browser/dom.js';
 import { mainWindow } from '../../../../base/browser/window.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableMap, toDisposable } from '../../../../base/common/lifecycle.js';
@@ -50,7 +49,7 @@ class AgentAttentionService extends Disposable implements IAgentAttentionService
 	constructor(
 		@IChatThreadService private readonly chatThreadService: IChatThreadService,
 		@IAgentWindowService private readonly agentWindowService: IAgentWindowService,
-		@IHostService private readonly hostService: IHostService,
+		@IHostService hostService: IHostService,
 		@IVoidSettingsService private readonly settingsService: IVoidSettingsService,
 		@IVoidNativeNotificationService private readonly nativeNotificationService: IVoidNativeNotificationService,
 	) {
@@ -65,8 +64,8 @@ class AgentAttentionService extends Disposable implements IAgentAttentionService
 			}
 		}));
 		this._register(this.chatThreadService.onDidChangeCurrentThread(() => this.markVisibleRead()));
-		this._register(this.hostService.onDidChangeFocus(() => this.markVisibleRead()));
-		this._register(this.hostService.onDidChangeActiveWindow(() => this.markVisibleRead()));
+		this._register(hostService.onDidChangeFocus(() => this.markVisibleRead()));
+		this._register(hostService.onDidChangeActiveWindow(() => this.markVisibleRead()));
 	}
 
 	private statusOf(threadId: string): AgentRunStatus {
@@ -98,13 +97,9 @@ class AgentAttentionService extends Disposable implements IAgentAttentionService
 	}
 
 	private isOnScreen(threadId: string): boolean {
-		if (!this.hostService.hasFocus) {
-			return false;
-		}
 		const { agentWindowThreadId, currentThreadId } = this.chatThreadService.state;
-		const active = getActiveWindow();
-		return active === mainWindow ? threadId === currentThreadId
-			: active === this.agentWindowService.getAuxiliaryDomWindow() && threadId === agentWindowThreadId;
+		return (threadId === currentThreadId && mainWindow.document.hasFocus())
+			|| (threadId === agentWindowThreadId && !!this.agentWindowService.getAuxiliaryDomWindow()?.document.hasFocus());
 	}
 
 	private markVisibleRead(): void {

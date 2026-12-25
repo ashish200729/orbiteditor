@@ -32,9 +32,7 @@ import { IChatThreadService } from './chatThreadService.js';
 import { IAgentWindowTerminalStore } from './agentWindowTerminalStore.js';
 import { IAgentProjectWorkspaceService } from './agentProjectWorkspaceService.js';
 import { ipcRenderer } from '../../../../base/parts/sandbox/electron-sandbox/globals.js';
-import { BROWSER_AUTOMATION_IPC_CHANNELS, IBrowserViewService } from '../../../../platform/browserView/common/browserView.js';
-import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js';
-import { ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
+import { BROWSER_AUTOMATION_IPC_CHANNELS } from '../../../../platform/browserView/common/browserView.js';
 import { AgentWindowCommand, AgentWindowFocusedContext, IAgentWindowService, type WorkspacePanelKind, type WorkspacePanelRequest } from './agentWindowService.interface.js';
 import { IContextKey, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
@@ -260,7 +258,6 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 		@IKeybindingService private readonly keybindingService: IKeybindingService,
 		@ILogService private readonly logService: ILogService,
 		@IChatThreadService private readonly chatThreadService: IChatThreadService,
-		@IMainProcessService private readonly mainProcessService: IMainProcessService,
 		@IAgentWindowTerminalStore private readonly terminalStore: IAgentWindowTerminalStore,
 		@IAgentProjectWorkspaceService private readonly agentProjectWorkspaceService: IAgentProjectWorkspaceService,
 		@IFileService private readonly fileService: IFileService,
@@ -1620,7 +1617,6 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 			return;
 		}
 
-		void this.teardownAuxBrowserViews();
 		for (const threadId of this.chatThreadService.getSessionSideThreadIds()) {
 			void this.chatThreadService.disposeSessionSideThread(threadId);
 		}
@@ -1631,6 +1627,7 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 			this._pendingOpenTab.reject(new Error('Agents window closed.'));
 			this._pendingOpenTab = undefined;
 		}
+		// The main process closes the native browser views together with the window.
 		this._browserViews.clear();
 		this._pendingPanelRequests = [];
 		this._openTabChain = Promise.resolve();
@@ -1672,28 +1669,6 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 		this.worktreeEl = undefined;
 
 		this._onDidChangeState.fire();
-	}
-
-	/** Close native browser views owned by the agents pop-out so they cannot leak. */
-	private async teardownAuxBrowserViews(): Promise<void> {
-		const auxId = this.getAuxiliaryWindowId();
-		if (auxId === undefined || this._browserViews.size === 0) {
-			return;
-		}
-		const bv = ProxyChannel.toService<IBrowserViewService>(
-			this.mainProcessService.getChannel('browserView'),
-			{ context: auxId },
-		);
-		const count = this._browserViews.size;
-		for (const id of [...this._browserViews.keys()]) {
-			try {
-				await bv.setVisible(id, false);
-				await bv.close(id);
-			} catch (err) {
-				this.logService.warn(`[AgentWindow] failed to close browser view ${id}`, err);
-			}
-		}
-		this.logService.trace(`[AgentWindow] teardownAuxBrowserViews closed ${count} browser view(s).`);
 	}
 
 	override dispose(): void {

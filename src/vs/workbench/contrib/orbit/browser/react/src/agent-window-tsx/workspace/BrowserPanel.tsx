@@ -11,6 +11,7 @@ import {
 import { ProxyChannel } from '../../../../../../../../base/parts/ipc/common/ipc.js';
 import { DisposableStore } from '../../../../../../../../base/common/lifecycle.js';
 import { generateUuid } from '../../../../../../../../base/common/uuid.js';
+import { isMacintosh } from '../../../../../../../../base/common/platform.js';
 import { onDidChangeZoomLevel } from '../../../../../../../../base/browser/browser.js';
 import { ColorScheme } from '../../../../../../../../platform/theme/common/theme.js';
 import { URI } from '../../../../../../../../base/common/uri.js';
@@ -23,11 +24,16 @@ import { useAccessor } from '../../util/services.js';
 import { getConnectedWindow } from '../../util/connectedWindow.js';
 import type { WorkspacePanelProps } from './workspaceTypes.js';
 
+const mod = isMacintosh ? '⌘' : 'Ctrl+';
+
 const HOME_URL = 'https://www.google.com';
 
 type ConnectedWindow = Window & typeof globalThis & { vscodeWindowId?: number };
 
-export const BrowserPanel = ({ tab, isActive, overlayOpen = false, setTitle, close }: WorkspacePanelProps) => {
+export const BrowserPanel = ({ tab, isActive, overlayOpen = false, setTitle, close, lastUrlRef }: WorkspacePanelProps & {
+	/** Survives switching to another project and back, which unmounts the panel. */
+	lastUrlRef: { current: string | undefined };
+}) => {
 	const accessor = useAccessor();
 	const mainProcessService = accessor.get('IMainProcessService');
 	const themeService = accessor.get('IThemeService');
@@ -209,8 +215,11 @@ export const BrowserPanel = ({ tab, isActive, overlayOpen = false, setTitle, clo
 		// Events (unfiltered across windows — always filter by our id).
 		store.add(bv.onDidNavigate(e => {
 			if (e.id !== id) return;
-			if (!urlFocusedRef.current && shouldDisplayBrowserUrl(e.url)) {
-				setUrlInput(e.url);
+			if (shouldDisplayBrowserUrl(e.url)) {
+				lastUrlRef.current = e.url;
+				if (!urlFocusedRef.current) {
+					setUrlInput(e.url);
+				}
 			}
 			setCanGoBack(e.canGoBack);
 			setCanGoForward(e.canGoForward);
@@ -410,7 +419,7 @@ export const BrowserPanel = ({ tab, isActive, overlayOpen = false, setTitle, clo
 			viewOpened = true;
 			try {
 				const state = await bv.open(id, {
-					url: resolveBrowserNavigationTarget(tab.resource || HOME_URL),
+					url: resolveBrowserNavigationTarget(lastUrlRef.current || tab.resource || HOME_URL),
 					bounds: rect,
 					keepHidden: !isActiveRef.current || overlayOpenRef.current,
 				});
@@ -677,7 +686,7 @@ export const BrowserPanel = ({ tab, isActive, overlayOpen = false, setTitle, clo
 				<button
 					type="button"
 					className="agent-workspace-browser-navbtn"
-					title={isLoading ? 'Stop (Cmd+R)' : 'Reload (Cmd+R)'}
+					title={isLoading ? `Stop (${mod}R)` : `Reload (${mod}R)`}
 					aria-label={isLoading ? 'Stop' : 'Reload'}
 					onClick={() => { if (isLoading) { nav((bv, id) => bv.stop(id)); } else { setIsLoading(true); nav((bv, id) => bv.reload(id)); } }}
 				>
@@ -711,7 +720,7 @@ export const BrowserPanel = ({ tab, isActive, overlayOpen = false, setTitle, clo
 			<button
 				type="button"
 				className={`agent-workspace-browser-zoom-pill${zoomChanged ? ' @@is-changed' : ''}`}
-				title={`Zoom: ${zoomPct}% (click to reset, Cmd +/- to zoom)`}
+				title={`Zoom: ${zoomPct}% (click to reset, ${mod}+ and ${mod}- to zoom)`}
 				aria-label="Zoom level"
 				onClick={() => shortcutHelpersRef.current?.setZoom(1)}
 			>
