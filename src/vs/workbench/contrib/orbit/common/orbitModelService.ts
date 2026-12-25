@@ -19,6 +19,8 @@ export interface IVoidModelService {
 	getModelFromFsPath(fsPath: string): VoidModelType;
 	getModelSafe(uri: URI): Promise<VoidModelType>;
 	saveModel(uri: URI): Promise<void>;
+	/** Let go of a file that was deleted, so that language servers close it and drop its errors. */
+	releaseModel(uri: URI): void;
 
 }
 
@@ -66,6 +68,13 @@ class VoidModelService extends Disposable implements IVoidModelService {
 			}
 			throw e;
 		}
+	};
+
+	releaseModel = (uri: URI): void => {
+		const ref = this._modelRefOfURI[this._key(uri)];
+		delete this._modelRefOfURI[this._key(uri)];
+		delete this._modelRefOfURI[uri.fsPath];
+		ref?.dispose();
 	};
 
 	getModelFromFsPath = (fsPath: string): VoidModelType => {

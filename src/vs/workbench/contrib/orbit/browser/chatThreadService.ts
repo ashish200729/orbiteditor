@@ -2897,8 +2897,6 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		// add a change for all the URIs in the checkpoint history
 		const { lastIdxOfURI } = this._getCheckpointsBetween({ threadId, loIdx: 0, hiIdx: lastCheckpointIdx, }) ?? {}
 		for (const fsPath in lastIdxOfURI ?? {}) {
-			const { model } = this._voidModelService.getModelFromFsPath(fsPath)
-			if (!model) continue
 			const checkpoint2 = thread.messages[lastIdxOfURI[fsPath]] || null
 			if (!checkpoint2) continue
 			if (checkpoint2.role !== 'checkpoint') continue
@@ -2908,7 +2906,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 
 			// if there was any change to the str or diffAreaSnapshot, update. rough approximation of equality, oldDiffAreasSnapshot === diffAreasSnapshot is not perfect
 			const voidFileSnapshot = this._fileCheckpointService.current(URI.file(fsPath))
-			if (oldVoidFileSnapshot === voidFileSnapshot) continue
+			if (!voidFileSnapshot || oldVoidFileSnapshot === voidFileSnapshot) continue
 			voidFileSnapshotOfURI[fsPath] = voidFileSnapshot
 		}
 

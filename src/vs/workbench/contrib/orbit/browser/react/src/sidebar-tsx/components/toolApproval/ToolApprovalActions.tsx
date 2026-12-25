@@ -134,7 +134,7 @@ export const ToolApprovalActions = ({
 	const runAria = approveAriaOverride ?? getApproveAriaLabel(approvalType);
 	const skipLabel = getSkipLabel();
 	const skipAria = getSkipAriaLabel(approvalType);
-	const alwaysRunLabel = webHost ? `Always allow ${webHost}` : getAlwaysRunLabel(approvalType);
+	const alwaysRunLabel = webHost ? 'Always allow site' : getAlwaysRunLabel(approvalType);
 	const alwaysRunAria = getAlwaysRunAriaLabel(approvalType);
 
 	return (

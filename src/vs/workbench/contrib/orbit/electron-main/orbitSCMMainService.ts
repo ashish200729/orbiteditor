@@ -204,8 +204,8 @@ export class VoidSCMService implements IVoidSCMService {
 		if (options.untracked) {
 			// Untracked files have no index/HEAD version — diff against /dev/null.
 			// `--no-index` bypasses git's repo-membership check, so validate containment ourselves.
-			const abs = resolveInsideRoot(root, options.file)
-			const r = await runGit(root, ['diff', '--no-color', `--unified=${context}`, ...ws, '--no-index', '--', '/dev/null', abs])
+			resolveInsideRoot(root, options.file)
+			const r = await runGit(root, ['diff', '--no-color', `--unified=${context}`, ...ws, '--no-index', '--', '/dev/null', options.file])
 			// exit 1 = differences found (expected); >1 = error
 			return r.stdout
 		}

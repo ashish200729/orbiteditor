@@ -305,5 +305,8 @@ function describeStartError(error: unknown, stderr: string, entry: MCPConfigFile
 	if ((error as { code?: unknown } | undefined)?.code === 'ENOENT' && entry.command) {
 		return `"${entry.command}" was not found. Install it, or use its full path in mcp.json.`;
 	}
+	if (entry.command && /Connection closed/.test(message)) {
+		return `The server exited while starting.${stderr.trim() ? `\n${stderr.trim()}` : ''}`;
+	}
 	return `${message}${cause}${stderr.trim() ? `\n${stderr.trim()}` : ''}`;
 }

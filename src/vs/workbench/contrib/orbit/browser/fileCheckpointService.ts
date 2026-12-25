@@ -22,8 +22,8 @@ export interface IFileCheckpointService {
 	readonly _serviceBrand: undefined;
 	/** The file as it is before a tool changes it. Undefined when it cannot be restored as text (binary). */
 	capture(uri: URI): Promise<VoidFileSnapshot | undefined>;
-	/** The state of a file that is already loaded in the editor. */
-	current(uri: URI): VoidFileSnapshot;
+	/** The state of a file that is loaded in the editor, or that was deleted through this service. Undefined for other files. */
+	current(uri: URI): VoidFileSnapshot | undefined;
 	/** Put the file back, on disk as well as in open editors. */
 	restore(uri: URI, snapshot: VoidFileSnapshot): Promise<void>;
 	/** Delete one file, to the trash when possible. Resolves to whether the trash was used. */
@@ -37,6 +37,7 @@ const ABSENT: VoidFileSnapshot = { snapshottedDiffAreaOfId: {}, entireFileCode: 
 class FileCheckpointService implements IFileCheckpointService {
 	readonly _serviceBrand: undefined;
 	private readonly queue = new SequencerByKey<string>();
+	private readonly deleted = new Set<string>();
 
 	constructor(
 		@IFileService private readonly fileService: IFileService,
@@ -56,13 +57,13 @@ class FileCheckpointService implements IFileCheckpointService {
 		} catch {
 			return undefined; // binary or unreadable
 		}
-		return this.voidModelService.getModel(uri).model ? this.current(uri) : undefined;
+		return this.current(uri);
 	}
 
-	current(uri: URI): VoidFileSnapshot {
-		return this.textFileService.files.get(uri)?.hasState(TextFileEditorModelState.ORPHAN)
-			? ABSENT
-			: this.editCodeService.getVoidFileSnapshot(uri);
+	current(uri: URI): VoidFileSnapshot | undefined {
+		if (this.textFileService.files.get(uri)?.hasState(TextFileEditorModelState.ORPHAN)) { return ABSENT; }
+		if (this.voidModelService.getModel(uri).model) { return this.editCodeService.getVoidFileSnapshot(uri); }
+		return this.deleted.has(uri.toString()) ? ABSENT : undefined;
 	}
 
 	restore(uri: URI, snapshot: VoidFileSnapshot): Promise<void> {
@@ -87,6 +88,13 @@ class FileCheckpointService implements IFileCheckpointService {
 	}
 
 	async deleteFile(uri: URI): Promise<boolean> {
+		const usedTrash = await this.removeFromDisk(uri);
+		this.deleted.add(uri.toString());
+		this.voidModelService.releaseModel(uri);
+		return usedTrash;
+	}
+
+	private async removeFromDisk(uri: URI): Promise<boolean> {
 		// Pending diffs belong to a file that is about to go away.
 		if (this.editCodeService.diffAreasOfURI[uri.fsPath]?.size) {
 			this.editCodeService.acceptOrRejectAllDiffAreas({ uri, removeCtrlKs: true, behavior: 'accept', _addToHistory: false });
