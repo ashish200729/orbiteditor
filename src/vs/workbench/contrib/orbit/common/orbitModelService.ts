@@ -30,6 +30,7 @@ class VoidModelService extends Disposable implements IVoidModelService {
 	_serviceBrand: undefined;
 	static readonly ID = 'voidVoidModelService';
 	private readonly _modelRefOfURI: Record<string, IReference<IResolvedTextEditorModel>> = {};
+	private readonly _loadingOfURI = new Map<string, Promise<void>>();
 
 	constructor(
 		@ITextModelService private readonly _textModelService: ITextModelService,
@@ -49,12 +50,23 @@ class VoidModelService extends Disposable implements IVoidModelService {
 		return uri.toString();
 	}
 
-	initializeModel = async (uri: URI) => {
+	initializeModel = (uri: URI): Promise<void> => {
+		const key = this._key(uri);
+		if (key in this._modelRefOfURI || uri.fsPath in this._modelRefOfURI) {
+			return Promise.resolve();
+		}
+		// Several features ask for a new file at the same moment. A second reference would never be released.
+		let loading = this._loadingOfURI.get(key);
+		if (!loading) {
+			loading = this._loadModel(uri).finally(() => this._loadingOfURI.delete(key));
+			this._loadingOfURI.set(key, loading);
+		}
+		return loading;
+	};
+
+	private _loadModel = async (uri: URI) => {
 		const key = this._key(uri);
 		const fsKey = uri.fsPath;
-		if (key in this._modelRefOfURI || fsKey in this._modelRefOfURI) {
-			return;
-		}
 		try {
 			const editorModelRef = await this._textModelService.createModelReference(uri);
 			this._modelRefOfURI[key] = editorModelRef;
