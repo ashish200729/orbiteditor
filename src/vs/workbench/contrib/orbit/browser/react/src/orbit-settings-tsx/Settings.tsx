@@ -100,7 +100,7 @@ export const Settings = () => {
 						if (next) { e.preventDefault(); next.focus() }
 					}}>
 						{tabs.map(({ tab: t, label, icon: Icon }) => (
-							<button key={t} type='button' className='@@orbit-set-nav-item' aria-current={!isSearching && t === tab ? 'page' : undefined} onClick={() => goTo(t)}>
+							<button key={t} type='button' aria-label={label} className='@@orbit-set-nav-item' aria-current={!isSearching && t === tab ? 'page' : undefined} onClick={() => goTo(t)}>
 								<Icon size={16} strokeWidth={1.75} aria-hidden />
 								<span>{label}</span>
 							</button>
