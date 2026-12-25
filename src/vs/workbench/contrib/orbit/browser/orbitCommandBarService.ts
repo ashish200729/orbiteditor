@@ -3,7 +3,7 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import { Disposable, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, IDisposable } from '../../../../base/common/lifecycle.js';
 import { createDecorator, IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { URI } from '../../../../base/common/uri.js';
 import * as dom from '../../../../base/browser/dom.js';
@@ -11,7 +11,7 @@ import { Widget } from '../../../../base/browser/ui/widget.js';
 import { IOverlayWidget, ICodeEditor, OverlayWidgetPositionPreference } from '../../../../editor/browser/editorBrowser.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { ICodeEditorService } from '../../../../editor/browser/services/codeEditorService.js';
-import { mountVoidCommandBar } from './react/out/orbit-editor-widgets-tsx/index.js'
+import { mountReactLazily } from './helpers/mountReactLazily.js';
 import { deepClone } from '../../../../base/common/objects.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { IEditCodeService } from './editCodeServiceInterface.js';
@@ -542,16 +542,14 @@ class AcceptRejectAllFloatingWidget extends Widget implements IOverlayWidget {
 		this._domNode = root;
 		editor.addOverlayWidget(this);
 
-		this.instantiationService.invokeFunction(accessor => {
-			const uri = editor.getModel()?.uri || null
-			const res = mountVoidCommandBar(root, accessor, { uri, editor } satisfies VoidCommandBarProps)
-			if (!res) return
-			this._register(toDisposable(() => res.dispose?.()))
-			this._register(editor.onWillChangeModel((model) => {
-				const uri = model.newModelUrl
-				res.rerender({ uri, editor } satisfies VoidCommandBarProps)
-			}))
-		})
+		const mount = this._register(mountReactLazily(
+			this.instantiationService, root,
+			async () => (await import('./react/out/orbit-editor-widgets-tsx/index.js')).mountVoidCommandBar,
+			{ uri: editor.getModel()?.uri || null, editor } satisfies VoidCommandBarProps,
+		));
+		this._register(editor.onWillChangeModel((model) => {
+			mount.rerender({ uri: model.newModelUrl, editor } satisfies VoidCommandBarProps)
+		}))
 	}
 
 
