@@ -9,7 +9,7 @@ import { createDecorator, IInstantiationService } from '../../../../platform/ins
 import { generateUuid } from '../../../../base/common/uuid.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { ILLMMessageService } from '../common/sendLLMMessageService.js';
-import { approvalTypeOfBuiltinToolName, IToolsService } from '../common/toolsServiceTypes.js';
+import { approvalTypeOfBuiltinToolName, BuiltinToolName, IToolsService } from '../common/toolsServiceTypes.js';
 import { IVoidSettingsService } from '../common/orbitSettingsService.js';
 import { IMCPService } from '../common/mcpService.js';
 import { SubAgentDefinition, getEffectiveDisallowedTools } from '../common/subAgentRegistry.js';
@@ -20,6 +20,8 @@ import { RawMCPToolCall } from '../common/mcpServiceTypes.js';
 import { IConvertToLLMMessageService } from './convertToLLMMessageService.js';
 import { IVoidNativeNotificationService } from './nativeNotificationService.js';
 import { withTimeout } from '../common/asyncUtils.js';
+import { LLMErrorLike, llmRetryDelayMs } from '../common/llmRetryPolicy.js';
+import { timeout } from '../../../../base/common/async.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { getPathAccessApprovalReason } from '../common/agentToolSecurity.js';
 import { IChatThreadService } from './chatThreadService.js';
@@ -180,6 +182,12 @@ export class SubAgentService extends Disposable implements ISubAgentService {
 		return count;
 	}
 
+	private _notify(title: string, body: string): void {
+		if (this._settingsService.state.globalSettings.enableAgentCompletionNotification) {
+			void this._notificationService.showNotification(title, body);
+		}
+	}
+
 	private _throwIfCancelled(activeRun: ActiveSubAgentRun | undefined): void {
 		if (activeRun?.cancelRequested) {
 			throw new SubAgentCancelledError();
@@ -192,6 +200,10 @@ export class SubAgentService extends Disposable implements ISubAgentService {
 		}
 		if (abortRef) {
 			abortRef.current = cancel;
+		}
+		// cancelled while the request or tool was still being set up
+		if (activeRun?.cancelRequested) {
+			cancel?.();
 		}
 	}
 
@@ -219,7 +231,7 @@ export class SubAgentService extends Disposable implements ISubAgentService {
 			void this._runLoop({ agent, prompt, description, toolId, threadId, modelOverride, abortRef, activeRun, isBackground: true }).then(result => {
 				const completedResult = { ...result, status: 'completed' as const };
 				this._onBackgroundComplete.fire({ toolId, threadId, description, result: completedResult });
-				this._notificationService.showNotification(
+				this._notify(
 					`Agent done: ${description}`,
 					`${agent.agentType} completed in ${result.durationMs < 1000 ? `${result.durationMs}ms` : `${(result.durationMs / 1000).toFixed(1)}s`} · ${result.toolUseCount} tools used`,
 				);
@@ -236,7 +248,7 @@ export class SubAgentService extends Disposable implements ISubAgentService {
 					err instanceof SubAgentFailedError ? err.toolUseCount : activeRun.toolUseCount,
 				);
 				this._onBackgroundComplete.fire({ toolId, threadId, description, result });
-				this._notificationService.showNotification(
+				this._notify(
 					status === 'cancelled' ? `Agent stopped: ${description}` : `Agent failed: ${description}`,
 					output,
 				);
@@ -360,14 +372,16 @@ export class SubAgentService extends Disposable implements ISubAgentService {
 				agentWorkspaceId,
 			});
 
+			this._throwIfCancelled(activeRun);
+
 			const agentSystemPrompt = agent.getSystemPrompt();
 			const finalSystemMessage = separateSystemMessage
 				? `${agentSystemPrompt}\n\n${separateSystemMessage}`
 				: agentSystemPrompt;
 
-			const result = await new Promise<
+			const requestLLM = () => new Promise<
 				| { type: 'done'; fullText: string; fullReasoning: string; anthropicReasoning: AnthropicReasoning[] | null; toolCalls: RawToolCallObj[] }
-				| { type: 'error'; message: string }
+				| { type: 'error'; error: LLMErrorLike }
 				| { type: 'aborted' }
 			>((resolve) => {
 				const cancelToken = this._llmMessageService.sendLLMMessage({
@@ -387,7 +401,7 @@ export class SubAgentService extends Disposable implements ISubAgentService {
 						const all = toolCalls && toolCalls.length > 0 ? toolCalls : (toolCall ? [toolCall] : []);
 						resolve({ type: 'done', fullText, fullReasoning, anthropicReasoning, toolCalls: all });
 					},
-					onError: ({ message }) => resolve({ type: 'error', message }),
+					onError: error => resolve({ type: 'error', error }),
 					onAbort: () => resolve({ type: 'aborted' }),
 				});
 
@@ -395,13 +409,20 @@ export class SubAgentService extends Disposable implements ISubAgentService {
 					this._setCancelable(activeRun, abortRef, () => this._llmMessageService.abort(cancelToken));
 				}
 			});
+			let result = await requestLLM();
+			for (let nFailed = 1; result.type === 'error'; nFailed++) {
+				this._throwIfCancelled(activeRun);
+				const delayMs = llmRetryDelayMs(result.error, nFailed);
+				if (delayMs === null) {
+					throw new SubAgentFailedError(`Sub-agent error: ${result.error.message}`, Date.now() - startTime, toolUseCount);
+				}
+				await timeout(delayMs);
+				this._throwIfCancelled(activeRun);
+				result = await requestLLM();
+			}
 			this._setCancelable(activeRun, abortRef, null);
-
 			if (result.type === 'aborted') {
 				throw new SubAgentCancelledError();
-			}
-			if (result.type === 'error') {
-				throw new SubAgentFailedError(`Sub-agent error: ${result.message}`, Date.now() - startTime, toolUseCount);
 			}
 
 			lastText = result.fullText;
@@ -490,23 +511,23 @@ export class SubAgentService extends Disposable implements ISubAgentService {
 						// Scope Glob/Grep/Shell/CodebaseSearch to THIS parent thread —
 						// not whichever thread the user is currently viewing.
 						toolsService.currentToolThreadId = threadId;
-						if (builtinName === 'Shell') {
+						if (builtinName === 'Shell' || builtinName === 'AwaitShell') {
 							toolsService.currentShellThreadId = threadId;
 						}
+						let dispatched: Awaited<ReturnType<IToolsService['callTool'][BuiltinToolName]>>;
 						try {
-							const { result: toolResult, interruptTool } = await toolsService.callTool[builtinName](params as any);
-							this._setCancelable(activeRun, abortRef, interruptTool ?? null);
-							const resolved = await toolResult;
-							this._throwIfCancelled(activeRun);
-							this._setCancelable(activeRun, abortRef, null);
-							resultStr = toolsService.stringOfResult[builtinName](params as any, resolved as any);
-							appendChatMessage({ role: 'tool', type: 'success', name: builtinName, params: params as any, result: resolved as any, content: resultStr, id: callId, rawParams: toolCall.rawParams, mcpServerName: undefined });
+							dispatched = await toolsService.callTool[builtinName](params as any);
 						} finally {
-							if (builtinName === 'Shell') {
-								toolsService.currentShellThreadId = null;
-							}
-							toolsService.currentToolThreadId = null;
+							// another chat may have started a tool meanwhile
+							if (toolsService.currentShellThreadId === threadId) { toolsService.currentShellThreadId = null; }
+							if (toolsService.currentToolThreadId === threadId) { toolsService.currentToolThreadId = null; }
 						}
+						this._setCancelable(activeRun, abortRef, dispatched.interruptTool ?? null);
+						const resolved = await dispatched.result;
+						this._throwIfCancelled(activeRun);
+						this._setCancelable(activeRun, abortRef, null);
+						resultStr = toolsService.stringOfResult[builtinName](params as any, resolved as any);
+						appendChatMessage({ role: 'tool', type: 'success', name: builtinName, params: params as any, result: resolved as any, content: resultStr, id: callId, rawParams: toolCall.rawParams, mcpServerName: undefined });
 					} else {
 						const agentWorkspaceId = this._getChatThreadService().getThread(threadId)?.agentWorkspaceId;
 						const mcpTool = this._mcpService.getMCPTools(agentWorkspaceId)?.find(t => t.name === toolName);

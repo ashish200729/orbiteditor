@@ -26,6 +26,7 @@ import { AuxiliaryWindowMode, IAuxiliaryWindow, IAuxiliaryWindowService } from '
 import { ILifecycleService } from '../../../services/lifecycle/common/lifecycle.js';
 import { ServicesAccessor } from '../../../../editor/browser/editorExtensions.js';
 import { isMacintosh, isWindows, isLinux } from '../../../../base/common/platform.js';
+import { getThreadTitle } from '../common/agentHistoryListHelpers.js';
 import { IChatThreadService } from './chatThreadService.js';
 import { IAgentWindowTerminalStore } from './agentWindowTerminalStore.js';
 import { IAgentProjectWorkspaceService } from './agentProjectWorkspaceService.js';
@@ -1607,13 +1608,8 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 		try {
 			const threadId = this.chatThreadService.getSelectedThreadId(true);
 			const thread = threadId ? this.chatThreadService.getThread(threadId) : undefined;
-			const firstUser = thread?.messages?.find(m => m.role === 'user');
-			const content = firstUser && firstUser.role === 'user' ? firstUser.displayContent : undefined;
-			// Collapse newlines/runs of whitespace so a multi-line prompt reads as one tidy line
-			// (the history list truncates the same text with CSS).
-			const singleLine = content?.replace(/\s+/g, ' ').trim();
-			if (singleLine) {
-				title = singleLine;
+			if (thread) {
+				title = getThreadTitle(thread);
 			}
 		} catch { /* best-effort */ }
 		// This runs on every stream tick (the stream-state event fires per token); skip the

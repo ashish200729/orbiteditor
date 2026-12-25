@@ -9,7 +9,7 @@ import { getThreadTitle } from './agentHistoryListHelpers.js';
 export type ChatSearchSnippet = { before: string; match: string; after: string };
 export type ChatSearchHit<T> = { thread: T; inTitle: boolean; snippet: ChatSearchSnippet | undefined };
 
-const SNIPPET_BEFORE = 24;
+const SNIPPET_BEFORE = 16;
 const SNIPPET_AFTER = 80;
 
 const textOfMessage = (m: ChatMessage): string => m.role === 'user' || m.role === 'assistant' ? m.displayContent : '';
@@ -23,7 +23,7 @@ function lowered(m: ChatMessage): string {
 }
 
 function snippetAt(text: string, index: number, length: number): ChatSearchSnippet {
-	const oneLine = (s: string) => s.replace(/\s+/g, ' ');
+	const oneLine = (s: string) => s.replace(/[*`#|]+/g, '').replace(/\s+/g, ' ');
 	const start = Math.max(0, index - SNIPPET_BEFORE);
 	return {
 		before: (start > 0 ? '…' : '') + oneLine(text.slice(start, index)).replace(/^ /, ''),

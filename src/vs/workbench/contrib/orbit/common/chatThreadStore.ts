@@ -5,8 +5,9 @@
 
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
+import { generateUuid } from '../../../../base/common/uuid.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
-import { isWorthStoring, needsStoring, parseLegacyThreads, parseThread, serializeThread, StoredThread, threadIdsBeyondLimit } from './chatThreadPersistence.js';
+import { authorOfStoredThread, isWorthStoring, needsStoring, parseLegacyThreads, parseThread, serializeThread, StoredThread, threadIdsBeyondLimit } from './chatThreadPersistence.js';
 import { CHAT_THREAD_STORAGE_PREFIX, THREAD_STORAGE_KEY } from './storageKeys.js';
 
 /** Reading every chat happens while the window starts, so the number of stored chats is bounded. */
@@ -16,6 +17,8 @@ export const MAX_PERSISTED_THREADS = 200;
 export class ChatThreadStore<T extends StoredThread> extends Disposable {
 	/** The version of each chat that storage holds. Threads are immutable, so identity tells what changed. */
 	private readonly _stored = new Map<string, T>();
+	private readonly _savedAt = new Map<string, number>();
+	private readonly _windowId = generateUuid();
 
 	private readonly _onDidChangeInOtherWindow = this._register(new Emitter<{ id: string; thread: T | undefined }>());
 	readonly onDidChangeInOtherWindow: Event<{ id: string; thread: T | undefined }> = this._onDidChangeInOtherWindow.event;
@@ -25,6 +28,9 @@ export class ChatThreadStore<T extends StoredThread> extends Disposable {
 		this._register(this._storage.onDidChangeValue(StorageScope.APPLICATION, undefined, this._store)(e => {
 			if (!e.external || !e.key.startsWith(CHAT_THREAD_STORAGE_PREFIX)) { return; }
 			const id = e.key.slice(CHAT_THREAD_STORAGE_PREFIX.length);
+			// The main process reports every write to every window, also to its author. By then this window may be a version ahead.
+			const author = authorOfStoredThread(this._storage.get(e.key, StorageScope.APPLICATION));
+			if (author?.windowId === this._windowId || (author && author.savedAt < (this._savedAt.get(id) ?? 0))) { return; }
 			const thread = this._read(id);
 			if (thread) { this._stored.set(id, thread); } else { this._stored.delete(id); }
 			this._onDidChangeInOtherWindow.fire({ id, thread });
@@ -37,7 +43,9 @@ export class ChatThreadStore<T extends StoredThread> extends Disposable {
 	}
 
 	private _write(thread: T): void {
-		this._storage.store(CHAT_THREAD_STORAGE_PREFIX + thread.id, serializeThread(thread), StorageScope.APPLICATION, StorageTarget.USER);
+		const savedAt = Date.now();
+		this._savedAt.set(thread.id, savedAt);
+		this._storage.store(CHAT_THREAD_STORAGE_PREFIX + thread.id, serializeThread(thread, { windowId: this._windowId, savedAt }), StorageScope.APPLICATION, StorageTarget.USER);
 		this._stored.set(thread.id, thread);
 	}
 

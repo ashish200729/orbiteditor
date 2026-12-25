@@ -34,6 +34,12 @@ function setDropdownVisible(visible: boolean) {
 function toggleDropdown() {
 	if (!dropdownContainer) { return; }
 	const isVisible = dropdownContainer.style.display !== 'none';
+	// hang below the title bar buttons of the chat panel
+	const buttons = document.querySelector('.part.auxiliarybar > .composite.title > .title-actions')?.getBoundingClientRect();
+	if (!isVisible && buttons?.width) {
+		dropdownContainer.style.top = `${buttons.bottom}px`;
+		dropdownContainer.style.right = `${Math.max(8, Math.min(window.innerWidth - buttons.right, window.innerWidth - 328))}px`;
+	}
 	setDropdownVisible(!isVisible);
 }
 
@@ -97,13 +103,13 @@ export class HistoryDropdownContribution extends Disposable implements IWorkbenc
 			this.chatHistoryVisibleKey.set(isVisible);
 		};
 
-		// Poll periodically for visibility changes (layout service fires internal events but
-		// they're not easily accessible from here; polling is lightweight and catches all changes)
-		const visibilityInterval = setInterval(checkVisibility, 500);
+		// The part does not announce every change (a reload restores it silently), but each one ends in a layout.
+		this._register(this.layoutService.onDidChangePartVisibility(checkVisibility));
+		this._register(this.layoutService.onDidLayoutMainContainer(checkVisibility));
+		checkVisibility();
 
 		this._register(toDisposable(() => {
 			document.removeEventListener(HISTORY_DROPDOWN_TOGGLE_EVENT, toggleHandler);
-			clearInterval(visibilityInterval);
 			if (dropdownContainer?.parentElement) {
 				dropdownContainer.parentElement.removeChild(dropdownContainer);
 			}

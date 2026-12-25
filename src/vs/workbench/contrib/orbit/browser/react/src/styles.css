@@ -939,12 +939,6 @@
 	from { transform: rotate(0deg); }
 	to { transform: rotate(360deg); }
 }
-/* Focus ring for keyboard-accessible thread rows / "More" (a11y). */
-.agent-history-thread-row:focus-visible,
-.agent-history-more-row:focus-visible {
-	outline: none;
-	box-shadow: 0 0 0 1px var(--vscode-focusBorder, #0078d4);
-}
 @media (prefers-reduced-motion: reduce) {
 	.orbit-spin,
 	.orbit-shimmer,
@@ -3326,6 +3320,348 @@ select:-webkit-autofill:focus {
 /* ==== transcript: messages, markdown, tool cards, approvals ==== */
 
 /* ==== history: chat list, tabs, thread menus ==== */
+
+.orbit-chat-ellipsis {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
+
+.orbit-chat-row {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-height: 28px;
+	margin: 0 4px;
+	padding: 4px 4px 4px 8px;
+	border-radius: 4px;
+	font-size: 13px;
+	line-height: 20px;
+	color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
+	cursor: pointer;
+	user-select: none;
+}
+.orbit-chat-row:hover,
+.orbit-chat-row:focus-within {
+	background: var(--vscode-list-hoverBackground);
+}
+.orbit-chat-row-active {
+	background: var(--vscode-list-inactiveSelectionBackground);
+	color: var(--vscode-list-inactiveSelectionForeground, var(--vscode-foreground));
+}
+.orbit-chat-row:focus-visible,
+.orbit-chat-tab:focus-visible,
+.orbit-chat-icon-btn:focus-visible,
+.orbit-chat-tab-close:focus-visible,
+.orbit-chat-subhead:focus-visible,
+.orbit-chat-more:focus-visible,
+.orbit-chat-link:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
+.orbit-chat-row-status {
+	flex: 0 0 16px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+.orbit-chat-row-text {
+	flex: 1 1 auto;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+}
+.orbit-chat-row-title {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+}
+.orbit-chat-row-snippet {
+	font-size: 12px;
+	line-height: 16px;
+	color: var(--vscode-descriptionForeground);
+}
+.orbit-chat-row-age,
+.orbit-chat-count {
+	flex: 0 0 auto;
+	padding: 0 4px;
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	color: var(--vscode-descriptionForeground);
+}
+.orbit-chat-badge {
+	flex: 0 0 auto;
+	max-width: 96px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11px;
+	color: var(--vscode-descriptionForeground);
+}
+/* Takes the place of the age, so the title does not move. Reachable by Tab while invisible. */
+.orbit-chat-row-actions {
+	position: absolute;
+	right: 4px;
+	top: 0;
+	height: 28px;
+	display: flex;
+	align-items: center;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 100ms ease-out;
+}
+.orbit-chat-row:hover .orbit-chat-row-actions,
+.orbit-chat-row:focus-within .orbit-chat-row-actions {
+	opacity: 1;
+	pointer-events: auto;
+}
+.orbit-chat-row:hover .orbit-chat-row-text,
+.orbit-chat-row:focus-within .orbit-chat-row-text {
+	margin-right: 44px;
+}
+.orbit-chat-row:hover .orbit-chat-row-age,
+.orbit-chat-row:focus-within .orbit-chat-row-age {
+	visibility: hidden;
+}
+.orbit-chat-icon-btn {
+	flex: 0 0 auto;
+	width: 24px;
+	height: 24px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 4px;
+	color: var(--void-icon-fg);
+}
+.orbit-chat-icon-btn:hover {
+	background: var(--void-toolbar-hover-bg);
+}
+.orbit-chat-match {
+	background: var(--vscode-editor-findMatchHighlightBackground);
+	color: inherit;
+	border-radius: 2px;
+}
+.orbit-chat-rename {
+	flex: 1 1 auto;
+	min-width: 0;
+	height: 20px;
+	padding: 0 4px;
+	font: inherit;
+	color: var(--vscode-input-foreground);
+	background: var(--vscode-input-background);
+	border-radius: 2px;
+	outline: 1px solid var(--vscode-focusBorder);
+}
+
+.orbit-chat-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--vscode-charts-blue);
+}
+.orbit-chat-dot-attention {
+	background: var(--vscode-charts-yellow);
+}
+
+.orbit-chat-search {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 28px;
+	padding: 0 2px 0 8px;
+	border: 1px solid var(--vscode-input-border, transparent);
+	border-radius: 4px;
+	background: var(--vscode-input-background);
+	color: var(--void-icon-fg);
+}
+.orbit-chat-search:focus-within {
+	border-color: var(--vscode-focusBorder);
+}
+.orbit-chat-search input {
+	flex: 1 1 auto;
+	min-width: 0;
+	background: transparent;
+	font-size: 13px;
+	color: var(--vscode-input-foreground);
+}
+.orbit-chat-search input::placeholder {
+	color: var(--vscode-input-placeholderForeground);
+}
+.orbit-chat-kbd {
+	font-family: inherit;
+	font-size: 11px;
+	color: var(--vscode-descriptionForeground);
+}
+
+.orbit-chat-subhead,
+.orbit-chat-more {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 28px;
+	margin: 4px;
+	padding: 0 8px;
+	border-radius: 4px;
+	font-size: 13px;
+	text-align: left;
+	color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
+}
+.orbit-chat-subhead > svg {
+	color: var(--void-icon-fg);
+}
+.orbit-chat-subhead > .orbit-chat-count {
+	margin-left: auto;
+}
+.orbit-chat-more {
+	padding-left: 28px;
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground);
+}
+.orbit-chat-subhead:hover,
+.orbit-chat-more:hover {
+	background: var(--vscode-list-hoverBackground);
+}
+.orbit-chat-group {
+	padding: 8px 12px 4px;
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground);
+}
+.orbit-chat-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+	padding: 24px 16px;
+	font-size: 13px;
+	text-align: center;
+	overflow-wrap: anywhere;
+	color: var(--vscode-descriptionForeground);
+}
+.orbit-chat-link {
+	border-radius: 2px;
+	color: var(--vscode-textLink-foreground);
+}
+.orbit-chat-link:hover {
+	text-decoration: underline;
+}
+.orbit-chat-notice {
+	flex: 0 0 auto;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-height: 32px;
+	margin: 4px 8px 8px;
+	padding: 0 12px;
+	border: 1px solid var(--vscode-widget-border, var(--void-border-2));
+	border-radius: 6px;
+	font-size: 12px;
+	background: var(--vscode-editorWidget-background);
+	color: var(--vscode-editorWidget-foreground);
+	animation: orbit-chat-notice-in 120ms ease-out;
+}
+@keyframes orbit-chat-notice-in {
+	from { opacity: 0; transform: translateY(4px); }
+}
+
+.orbit-chat-dropdown {
+	display: flex;
+	flex-direction: column;
+	width: 320px;
+	max-height: min(480px, 70vh);
+	overflow: hidden;
+	border: 1px solid var(--vscode-widget-border, var(--void-border-2));
+	border-radius: 6px;
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
+	background: var(--vscode-editorWidget-background);
+	color: var(--vscode-editorWidget-foreground);
+}
+.orbit-chat-dropdown > .orbit-chat-search {
+	margin: 8px 8px 0;
+	flex-shrink: 0;
+}
+.orbit-chat-dropdown-list {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	padding-bottom: 4px;
+}
+
+/* Sits in the title bar of the chat panel, left of its buttons. */
+.orbit-chat-tabs {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	width: 100%;
+	height: 35px;
+	padding: 0 4px;
+	overflow-x: auto;
+}
+.orbit-chat-tab {
+	position: relative;
+	flex: 0 1 auto;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 88px;
+	max-width: 160px;
+	height: 24px;
+	padding: 0 8px;
+	border-radius: 4px;
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground);
+	cursor: pointer;
+	user-select: none;
+	transition: opacity 100ms ease-out;
+}
+.orbit-chat-tab:hover {
+	background: var(--vscode-list-hoverBackground);
+	color: var(--vscode-foreground);
+}
+.orbit-chat-tab-active,
+.orbit-chat-tab-active:hover {
+	background: var(--void-toolbar-hover-bg);
+	color: var(--vscode-foreground);
+}
+.orbit-chat-tab-dragged {
+	opacity: 0.5;
+}
+.orbit-chat-tab-status {
+	flex: 0 0 auto;
+	display: inline-flex;
+}
+.orbit-chat-tab-close {
+	position: absolute;
+	right: 2px;
+	top: 2px;
+	width: 20px;
+	height: 20px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	border-radius: 4px;
+	opacity: 0;
+	color: var(--void-icon-fg);
+	background: var(--vscode-sideBar-background);
+}
+.orbit-chat-tab:hover .orbit-chat-tab-close,
+.orbit-chat-tab:focus-visible .orbit-chat-tab-close {
+	opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.orbit-chat-notice { animation: none; }
+	.orbit-chat-tab,
+	.orbit-chat-row-actions { transition: none; }
+}
+@media (forced-colors: active) {
+	.orbit-chat-row-active,
+	.orbit-chat-tab-active { outline: 1px solid Highlight; outline-offset: -1px; }
+}
 
 /* ==== agents: Agents window React surfaces ==== */
 

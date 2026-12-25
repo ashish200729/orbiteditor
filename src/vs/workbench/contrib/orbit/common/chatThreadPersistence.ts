@@ -66,7 +66,15 @@ function serializeMessage(m: ChatMessage): string {
 /** Messages are replaced, never mutated, so each one has to be serialized once. */
 const serializedMessages = new WeakMap<ChatMessage, string>();
 
-export function serializeThread(thread: StoredThread): string {
+/** Which window wrote a stored chat, and when. */
+export type StoredThreadAuthor = { windowId: string; savedAt: number };
+
+export function authorOfStoredThread(serialized: string | undefined): StoredThreadAuthor | undefined {
+	const m = serialized?.slice(-120).match(/"savedBy":\{"windowId":"([^"]+)","savedAt":(\d+)\}\}$/);
+	return m ? { windowId: m[1], savedAt: Number(m[2]) } : undefined;
+}
+
+export function serializeThread(thread: StoredThread, savedBy?: StoredThreadAuthor): string {
 	const { messages, ...rest } = thread;
 	const { mountedInfo: _m, ...state } = rest.state;
 	const head = JSON.stringify({ ...rest, state }, storageStringifyReplacer);
@@ -78,7 +86,7 @@ export function serializeThread(thread: StoredThread): string {
 		}
 		return s;
 	}).join(',');
-	return `${head.slice(0, -1)},"messages":[${body}]}`;
+	return `${head.slice(0, -1)},"messages":[${body}]${savedBy ? `,"savedBy":${JSON.stringify(savedBy)}` : ''}}`;
 }
 
 /** JSON.parse that restores marshalled URIs. */
@@ -120,10 +128,11 @@ export function normalizeThread<T extends StoredThread>(value: unknown, id: stri
 		.map(normalizeMessage);
 	const state = isRecord(value.state) ? value.state as StoredThread['state'] : undefined;
 	const { mountedInfo: _m, ...storedState } = state ?? { mountedInfo: undefined };
+	const { savedBy: _savedBy, ...fields } = value;
 	const createdAt = typeof value.createdAt === 'string' ? value.createdAt : new Date(0).toISOString();
 	const checkpointIdx = state?.currCheckpointIdx;
 	return {
-		...value,
+		...fields,
 		id,
 		createdAt,
 		lastModified: typeof value.lastModified === 'string' ? value.lastModified : createdAt,

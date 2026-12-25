@@ -89,6 +89,21 @@ suite('Chat storage', () => {
 		assert.deepStrictEqual(seen, [idOf(2)]);
 	});
 
+	test('the echo of an own, older write does not bring back the older version', () => {
+		const storage = newStorage();
+		const store = newStore(storage);
+		const seen: unknown[] = [];
+		disposables.add(store.onDidChangeInOtherWindow(e => seen.push(e)));
+		const v1 = thread(1);
+		store.save([v1]);
+		const key = CHAT_THREAD_STORAGE_PREFIX + v1.id;
+		const written = storage.get(key, SCOPE)!;
+		store.save([{ ...v1, title: 'newer' }]);
+		storage.storeAll([{ key, value: written, scope: SCOPE, target: StorageTarget.USER }], true);
+		assert.deepStrictEqual(seen, []);
+		assert.deepStrictEqual(parseThread(written, v1.id), { ...v1, filesWithUserChanges: new Set(), state: { ...v1.state, focusedMessageIdx: undefined } }, 'the author is not part of the chat');
+	});
+
 	test('long tool output is shortened, checkpoint files are stored whole or not at all', () => {
 		const long = 'x'.repeat(100_000);
 		const checkpoint = (code: string): ChatMessage => ({ role: 'checkpoint', type: 'user_edit', voidFileSnapshotOfURI: { '/a': { snapshottedDiffAreaOfId: {}, entireFileCode: code } }, userModifications: { voidFileSnapshotOfURI: {} } });
