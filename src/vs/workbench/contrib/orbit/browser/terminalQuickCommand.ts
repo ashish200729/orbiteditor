@@ -71,18 +71,18 @@ registerAction2(class extends Action2 {
 			show([{ action: 'generate', label: localize('orbit.terminal.generating', "Generating…") }])
 
 			const { modelSelectionOfFeature, optionsOfModelSelection, overridesOfModel } = settingsService.state
-			const modelSelection = modelSelectionOfFeature['Ctrl+K']
+			const modelSelection = modelSelectionOfFeature['Chat']
 			const cwd = terminal.cwd ?? await terminal.getInitialCwd().catch(() => undefined)
 			const { messages, separateSystemMessage } = convertToLLMMessageService.prepareLLMSimpleMessages({
 				systemMessage: terminalCommand_systemMessage({ os: OS === OperatingSystem.Macintosh ? 'macOS' : OS === OperatingSystem.Windows ? 'Windows' : 'Linux', shell: terminal.shellType ?? 'the default shell' }),
 				simpleMessages: [{ role: 'user', content: terminalCommand_userMessage({ request, cwd, recentOutput: terminal.selection ?? '' }) }],
-				featureName: 'Ctrl+K', modelSelection,
+				featureName: 'Chat', modelSelection,
 			})
 			const fail = (message: string) => { requestId = null; pick.busy = false; showGenerate(message) }
 			requestId = llmMessageService.sendLLMMessage({
 				messagesType: 'chatMessages', chatMode: null, messages, separateSystemMessage,
 				modelSelection, overridesOfModel,
-				modelSelectionOptions: modelSelection ? optionsOfModelSelection['Ctrl+K'][modelSelection.providerName]?.[modelSelection.modelName] : undefined,
+				modelSelectionOptions: modelSelection ? optionsOfModelSelection['Chat'][modelSelection.providerName]?.[modelSelection.modelName] : undefined,
 				logging: { loggingName: 'Terminal Command' },
 				onText: () => { },
 				onFinalMessage: ({ fullText }) => {
