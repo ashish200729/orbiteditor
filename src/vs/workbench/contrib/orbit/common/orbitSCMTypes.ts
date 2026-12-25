@@ -88,6 +88,29 @@ export interface GitCheckoutRemoteOptions {
 	createWorktreePath?: string;
 }
 
+/** What to attach to a chat message as a diff. */
+export type GitContextDiffSpec =
+	| { kind: 'uncommitted' }
+	/** Everything this branch changes against its base branch, uncommitted work included. */
+	| { kind: 'branch' }
+	| { kind: 'commit'; hash: string };
+
+export interface GitContextDiff {
+	text: string;
+	/** Length before the transfer cap. */
+	fullLength: number;
+	/** The base branch, for `kind: 'branch'`. Null when the repository has none. */
+	base: string | null;
+}
+
+export interface GitCommitSummary {
+	hash: string;
+	subject: string;
+	author: string;
+	/** Relative, e.g. "3 days ago". */
+	when: string;
+}
+
 export interface GitCompareUrlOptions {
 	base: string;
 	head: string;
@@ -136,6 +159,9 @@ export interface IVoidSCMService {
 	/** Immutable commit currently recorded for origin/<branch>. */
 	getRemoteBranchCommit(root: string, branch: string): Promise<string | null>
 	getHeadCommit(root: string): Promise<string | null>
+	/** Diff text for attaching to a chat message. */
+	getContextDiff(root: string, spec: GitContextDiffSpec): Promise<GitContextDiff>
+	getRecentCommits(root: string, limit: number): Promise<GitCommitSummary[]>
 
 	/* ---- Changes panel: mutations ---- */
 	stage(root: string, files: string[]): Promise<GitCommandResult>

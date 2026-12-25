@@ -60,7 +60,7 @@ import { applyTodoWrite, normalizeTodoList, todoListsEqual } from '../common/tod
 import { getActiveWindow } from '../../../../base/browser/dom.js';
 import { findThreadComposerInWindow, focusInConnectedWindow } from './connectedWindowDom.js';
 import { getPathAccessApprovalReason } from '../common/agentToolSecurity.js';
-import { cloneQueuedTextQuotes, cloneStagingSelection, queuedUserMessagesEqual, type QueuedUserMessage } from '../common/messageQueueHelpers.js';
+import { cloneQueuedTextQuotes, cloneStagingSelection, MAX_QUEUED_USER_MESSAGES, moveQueuedMessage, queuedUserMessagesEqual, type QueuedUserMessage } from '../common/messageQueueHelpers.js';
 import { appendTextQuotesToPrompt } from '../common/textQuoteAttachments.js';
 import { resolveShellWorkingDirectory } from '../common/shellToolHelpers.js';
 import { assertNoWorkspaceSymlinkTraversal } from '../common/agentPathSecurity.js';
@@ -74,7 +74,6 @@ const RETRY_DELAY = 2500
 
 // Hard cap on the agentic tool-use loop so a model that keeps calling tools can't run forever.
 const MAX_AGENT_LOOP_ITERATIONS = 150
-const MAX_QUEUED_USER_MESSAGES = 20        // cap queue depth so a runaway loop of Enter presses can't grow it unbounded
 const MAX_PARALLEL_TOOL_CALLS = 8           // bound filesystem/MCP pressure from one model response
 
 // Upper bound on a provider-supplied Retry-After we'll actually wait before retrying.
@@ -203,6 +202,10 @@ const findStagingSelectionIndex = (currentSelections: StagingSelectionItem[] | u
 		if (s.type === 'BrowserElement' && newSelection.type === 'BrowserElement') {
 			if (s.pageUrl !== newSelection.pageUrl) continue
 			if (s.selector !== newSelection.selector) continue
+			return i
+		}
+		if (s.type === 'Context' && newSelection.type === 'Context') {
+			if (s.kind !== newSelection.kind || s.id !== newSelection.id) continue
 			return i
 		}
 	}
@@ -513,9 +516,15 @@ export interface IChatThreadService {
 	// message queueing (Cursor-style: sending while the agent runs queues instead of aborting)
 	/** Messages queued while the agent is running; drained FIFO as each run ends. */
 	getQueuedUserMessages(threadId: string): readonly QueuedUserMessage[];
-	/** Remove a queued message by index (composer × button). */
-	removeQueuedUserMessage(threadId: string, idx: number): void;
-	/** True when the queue is paused (a run errored / a drained send failed) — messages are kept, not sent. */
+	removeQueuedUserMessage(threadId: string, id: string): void;
+	/** Replace the text of a waiting message. Its attachments stay. */
+	updateQueuedUserMessage(threadId: string, id: string, userMessage: string): void;
+	moveQueuedUserMessage(threadId: string, id: string, toIndex: number): void;
+	/** Stop the current run, if any, and send this message now. The rest of the queue keeps its order and follows it. */
+	sendQueuedUserMessageNow(threadId: string, id: string): Promise<void>;
+	/** While the user edits a waiting message it is not sent. Pass null when the edit ends. */
+	holdQueuedUserMessage(threadId: string, id: string | null): void;
+	/** True when the queue is paused (the user stopped the run, or it failed). Messages are kept, not sent. */
 	getIsQueuePaused(threadId: string): boolean;
 	/** Resume a paused queue: drain the next message if the thread is idle. */
 	resumeQueuedUserMessages(threadId: string): void;
@@ -638,6 +647,8 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 	/** Threads whose queue is paused (a run errored, or a drained send threw). Messages are kept but
 	 *  not auto-drained until the user resumes — avoids blasting the next message into a broken turn. */
 	private readonly _queuePausedByThread = new Set<string>();
+	/** The queued message being edited in each thread. The queue waits in front of it. */
+	private readonly _heldQueuedMessageByThread = new Map<string, string>();
 	/** Debounced writer for the persisted message queue (Q4). */
 	private _queuePersistScheduler: RunOnceScheduler | null = null;
 	/** Threads already warned that compaction summarization failed (A4) — avoids repeating the notice
@@ -1104,7 +1115,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 				if (this.state.allThreads[threadId]?.sessionKind === 'side-chat') continue
 				// Persist text + file/selection context. Drop heavy image data-URIs from the persisted copy
 				// (they can be re-attached after a reload); the string replacer caps any oversized field.
-				out[threadId] = queue.map(q => ({ userMessage: q.userMessage, llmInstructions: q.llmInstructions, _chatSelections: q._chatSelections, _textQuotes: cloneQueuedTextQuotes(q._textQuotes) }))
+				out[threadId] = queue.map(q => ({ id: q.id, userMessage: q.userMessage, llmInstructions: q.llmInstructions, _chatSelections: q._chatSelections, _textQuotes: cloneQueuedTextQuotes(q._textQuotes) }))
 			}
 			if (Object.keys(out).length === 0) {
 				this._storageService.remove(QUEUED_MESSAGES_STORAGE_KEY, StorageScope.APPLICATION)
@@ -1125,7 +1136,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 				if (!validThreadIds.has(threadId)) continue // thread was deleted since it was persisted
 				const queue = parsed[threadId]
 				if (!Array.isArray(queue) || queue.length === 0) continue
-				const validQueue = queue.filter(q => q && typeof q.userMessage === 'string').slice(0, MAX_QUEUED_USER_MESSAGES)
+				const validQueue = queue.filter(q => q && typeof q.userMessage === 'string').slice(0, MAX_QUEUED_USER_MESSAGES).map(q => ({ ...q, id: q.id ?? generateUuid() }))
 				if (validQueue.length === 0) continue
 				this._queuedUserMessagesByThread.set(threadId, validQueue)
 				this._queuePausedByThread.add(threadId) // paused on startup — never auto-fire into a cold thread
@@ -1907,8 +1918,8 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		const thread = this.state.allThreads[threadId]
 		if (!thread) return // should never happen
 		this._invalidateActiveTurn(threadId)
-		// explicit stop cancels everything pending, including queued messages
-		this._clearQueuedUserMessages(threadId)
+		// Stop ends the run but must not throw away what the user typed: the queue waits for Resume.
+		this._pauseQueue(threadId)
 		// A child that outlives a stopped parent can still mutate files or wake the parent loop when it
 		// completes. Cancel both foreground and background descendants as part of the same stop action.
 		this._subAgentService.cancelForegroundRunsForThread(threadId)
@@ -3194,7 +3205,10 @@ We only need to do it for files that were edited since `from`, ie files between 
 
 		// interrupt existing stream
 		if (this.streamState[threadId]?.isRunning) {
+			const wasPaused = this._queuePausedByThread.has(threadId)
 			await this.abortRunning(threadId)
+			// The abort only makes room for this message, so messages queued behind it still follow.
+			if (!wasPaused && this._queuePausedByThread.delete(threadId)) this._onDidChangeQueuedMessages.fire({ threadId })
 		}
 
 		// capture a checkpoint before every new user message (skip if we already have one, e.g. after edit/revert)
@@ -3284,19 +3298,57 @@ We only need to do it for files that were edited since `from`, ie files between 
 		return this._queuedUserMessagesByThread.get(threadId) ?? []
 	}
 
-	removeQueuedUserMessage(threadId: string, idx: number): void {
-		const queue = this._queuedUserMessagesByThread.get(threadId)
-		if (!queue || idx < 0 || idx >= queue.length) return
-		queue.splice(idx, 1)
-		if (queue.length === 0) { this._queuedUserMessagesByThread.delete(threadId); this._queuePausedByThread.delete(threadId) }
+	/** Store a new queue for the thread. An empty queue also ends its pause. */
+	private _setQueue(threadId: string, queue: readonly QueuedUserMessage[]): void {
+		if (queue.length === 0) {
+			this._queuedUserMessagesByThread.delete(threadId)
+			this._queuePausedByThread.delete(threadId)
+			this._heldQueuedMessageByThread.delete(threadId)
+		} else {
+			this._queuedUserMessagesByThread.set(threadId, [...queue])
+		}
 		this._onDidChangeQueuedMessages.fire({ threadId })
 	}
 
-	private _clearQueuedUserMessages(threadId: string): void {
-		const had = this._queuedUserMessagesByThread.has(threadId) || this._queuePausedByThread.has(threadId)
-		this._queuedUserMessagesByThread.delete(threadId)
+	removeQueuedUserMessage(threadId: string, id: string): void {
+		const queue = this.getQueuedUserMessages(threadId)
+		if (queue.some(q => q.id === id)) this._setQueue(threadId, queue.filter(q => q.id !== id))
+	}
+
+	updateQueuedUserMessage(threadId: string, id: string, userMessage: string): void {
+		const queue = this.getQueuedUserMessages(threadId)
+		if (queue.some(q => q.id === id)) this._setQueue(threadId, queue.map(q => q.id === id ? { ...q, userMessage } : q))
+	}
+
+	moveQueuedUserMessage(threadId: string, id: string, toIndex: number): void {
+		const queue = this.getQueuedUserMessages(threadId)
+		const next = moveQueuedMessage(queue, id, toIndex)
+		if (next !== queue) this._setQueue(threadId, next)
+	}
+
+	holdQueuedUserMessage(threadId: string, id: string | null): void {
+		if (id !== null) {
+			this._heldQueuedMessageByThread.set(threadId, id)
+			return
+		}
+		if (!this._heldQueuedMessageByThread.delete(threadId)) return
+		// The run may have ended while the edit was open, and then nothing else would send the queue.
+		if (this.streamState[threadId]?.isRunning === undefined) this._drainNextQueuedUserMessage(threadId)
+	}
+
+	async sendQueuedUserMessageNow(threadId: string, id: string): Promise<void> {
+		const queue = this.getQueuedUserMessages(threadId)
+		const message = queue.find(q => q.id === id)
+		if (!message) return
+		this._setQueue(threadId, queue.filter(q => q.id !== id))
+		if (this.streamState[threadId]?.isRunning) await this.abortRunning(threadId)
 		this._queuePausedByThread.delete(threadId)
-		if (had) this._onDidChangeQueuedMessages.fire({ threadId })
+		this._onDidChangeQueuedMessages.fire({ threadId })
+		this._sendQueuedMessage(threadId, message)
+	}
+
+	private _clearQueuedUserMessages(threadId: string): void {
+		if (this._queuedUserMessagesByThread.has(threadId) || this._queuePausedByThread.has(threadId)) this._setQueue(threadId, [])
 	}
 
 	/** Public: clear the queue WITHOUT aborting the current run (distinct from Stop, which aborts + clears). */
@@ -3334,21 +3386,23 @@ We only need to do it for files that were edited since `from`, ie files between 
 		if (this._queuePausedByThread.has(threadId)) return false
 		const queue = this._queuedUserMessagesByThread.get(threadId)
 		if (!queue || queue.length === 0) return false
-		const next = queue.shift()!
-		if (queue.length === 0) this._queuedUserMessagesByThread.delete(threadId)
-		this._metricsService.capture('Message Queue Drained', { remaining: queue.length }) // Q14
-		this._onDidChangeQueuedMessages.fire({ threadId })
-		// fire-and-forget: this starts a fresh run (streamState is no longer running at this point)
+		const [next, ...rest] = queue
+		if (this._heldQueuedMessageByThread.get(threadId) === next.id) return false
+		this._setQueue(threadId, rest)
+		this._metricsService.capture('Message Queue Drained', { remaining: rest.length }) // Q14
+		this._sendQueuedMessage(threadId, next)
+		return true
+	}
+
+	/** Start a run with a message taken off the queue. The thread must be idle. */
+	private _sendQueuedMessage(threadId: string, next: QueuedUserMessage): void {
 		this.addUserMessageAndStreamResponse({ ...next, threadId }).catch(e => {
 			console.error('[chatThreadService] failed to send queued message:', getErrorMessage(e))
 			// Q3: don't strand the rest of the queue or lose this message. Put it back at the front
 			// and pause so the user can resume, rather than letting the drain chain die silently.
-			const q = this._queuedUserMessagesByThread.get(threadId) ?? []
-			q.unshift(next)
-			this._queuedUserMessagesByThread.set(threadId, q)
+			this._setQueue(threadId, [next, ...this.getQueuedUserMessages(threadId)])
 			this._pauseQueue(threadId)
 		})
-		return true
 	}
 
 	async addUserMessageAndStreamResponse({ userMessage, llmInstructions, _chatSelections, _images, _textQuotes, threadId }: { userMessage: string, llmInstructions?: string, _chatSelections?: StagingSelectionItem[], _images?: string[], _textQuotes?: TextQuoteAttachment[], threadId: string }) {
@@ -3359,12 +3413,11 @@ We only need to do it for files that were edited since `from`, ie files between 
 		// message queues instead of aborting the run. 'awaiting_user' (blocked on tool approval /
 		// question) keeps the legacy interrupt behavior — the run is paused, so queueing would
 		// deadlock: nothing would ever drain the queue.
-		// Also queue (rather than run ahead) when a PAUSED queue exists, so a new send can't jump the
-		// FIFO order in front of messages waiting on a resume.
+		// On an idle thread a new message always runs, even while older ones wait in a paused queue:
+		// pressing Enter and seeing nothing happen is worse than sending out of order.
 		const runningKind = this.streamState[threadId]?.isRunning
 		const isActivelyRunning = runningKind === 'LLM' || runningKind === 'tool' || runningKind === 'idle'
-		const hasPausedQueue = this.getIsQueuePaused(threadId)
-		if (isActivelyRunning || hasPausedQueue) {
+		if (isActivelyRunning) {
 			// Q7: reject empty/whitespace-only sends that carry no attachments.
 			const hasContent = userMessage.trim().length > 0 || (_chatSelections?.length ?? 0) > 0 || (_images?.length ?? 0) > 0 || (_textQuotes?.length ?? 0) > 0
 			if (!hasContent) return
@@ -3376,6 +3429,7 @@ We only need to do it for files that were edited since `from`, ie files between 
 			}
 			// Q7: collapse an immediate exact-duplicate of the tail (double-Enter).
 			const queuedEntry: QueuedUserMessage = {
+				id: generateUuid(),
 				userMessage,
 				llmInstructions,
 				_chatSelections: _chatSelections ? _chatSelections.map(cloneStagingSelection) : undefined,
@@ -3388,10 +3442,8 @@ We only need to do it for files that were edited since `from`, ie files between 
 			}
 			// Deep-copy the attachment snapshots so later staging edits (which replace the array
 			// reference on the thread) can never mutate an already-queued entry's context.
-			queue.push(queuedEntry)
-			this._queuedUserMessagesByThread.set(threadId, queue)
-			this._metricsService.capture('Message Queued', { depth: queue.length, whileRunning: isActivelyRunning }) // Q14
-			this._onDidChangeQueuedMessages.fire({ threadId })
+			this._setQueue(threadId, [...queue, queuedEntry])
+			this._metricsService.capture('Message Queued', { depth: queue.length + 1, whileRunning: isActivelyRunning }) // Q14
 			return
 		}
 

@@ -153,6 +153,8 @@ export type StagingSelectionItem = {
 	range: [number, number];
 	uri: URI;
 	language: string;
+	/** Set when the range was picked by symbol, so the chip can name it. */
+	symbolName?: string;
 	state: { wasAddedAsCurrentFile: boolean; };
 } | {
 	type: 'Folder';
@@ -179,7 +181,28 @@ export type StagingSelectionItem = {
 	/** Base64-encoded PNG (no `data:` prefix) */
 	screenshot: string | null;
 	timestamp: number;
+} | {
+	/** Text captured at the moment it was attached: what the chip shows is what the model gets. */
+	type: 'Context';
+	kind: ContextAttachmentKind;
+	/** Identity within `kind`. Attaching the same one again replaces it. */
+	id: string;
+	label: string;
+	content: string;
+	/** Length before the size cap. Present only when `content` was cut. */
+	fullLength?: number;
 }
+
+export type ContextAttachmentKind =
+	| 'git-uncommitted'
+	| 'git-branch'
+	| 'git-commit'
+	| 'git-log'
+	| 'terminal'
+	| 'problems'
+	| 'chat'
+	| 'link'
+	| 'paste';
 
 
 // a link to a symbol (an underlined link to a piece of code)

@@ -75,6 +75,8 @@ import { IStorageService, StorageScope } from '../../../../../../../platform/sto
 import { ITextFileService } from '../../../../../../services/textfile/common/textfiles.js'
 import { ITextModelService } from '../../../../../../../editor/common/services/resolverService.js'
 import { OPT_OUT_KEY } from '../../../../common/storageKeys.js'
+import { IMarkerService } from '../../../../../../../platform/markers/common/markers.js'
+import { IRequestService } from '../../../../../../../platform/request/common/request.js'
 import { IRunnerService } from '../../../runnerService.js'
 import { IRemoteTaskService } from '../../../remoteTaskService.js'
 import type { RunnerInfo } from '../../../../common/runner/runnerTypes.js'
@@ -447,6 +449,8 @@ const getReactAccessor = (accessor: ServicesAccessor) => {
 		IMarketplaceCatalogService: accessor.get(IMarketplaceCatalogService),
 
 		IStorageService: accessor.get(IStorageService),
+		IMarkerService: accessor.get(IMarkerService),
+		IRequestService: accessor.get(IRequestService),
 		IRunnerService: accessor.get(IRunnerService),
 		IRemoteTaskService: accessor.get(IRemoteTaskService),
 

@@ -37,6 +37,9 @@ import {
 	GitCommitOptions,
 	GitCompareUrlOptions,
 	GitCheckoutRemoteOptions,
+	GitCommitSummary,
+	GitContextDiff,
+	GitContextDiffSpec,
 	GitDiffOptions,
 	GitFetchOptions,
 	GitFileChange,
@@ -56,6 +59,8 @@ const execFile = promisify(_execFile)
 //8000 and 10 were chosen after some experimentation on small-to-moderately sized changes
 const MAX_DIFF_LENGTH = 8000
 const MAX_DIFF_FILES = 10
+/** Largest diff handed to the renderer for a chat attachment. The attachment itself is capped lower. */
+const MAX_CONTEXT_DIFF = 400_000
 const MAX_BUFFER = 64 * 1024 * 1024 // 64MB — full-context diffs of large files
 // Bounds every git invocation so a hung credential/GPG/hook prompt or a stalled
 // network push can't wedge the renderer's commit/push button forever.
@@ -381,6 +386,59 @@ export class VoidSCMService implements IVoidSCMService {
 		const r = await runGit(root, ['rev-parse', '--verify', 'HEAD^{commit}'])
 		const commit = r.stdout.trim()
 		return r.code === 0 && /^[0-9a-f]{40}$/i.test(commit) ? commit : null
+	}
+
+	/* ---------------- chat context ---------------- */
+
+	async getContextDiff(root: string, spec: GitContextDiffSpec): Promise<GitContextDiff> {
+		const done = (text: string, base: string | null = null): GitContextDiff => ({ text: text.slice(0, MAX_CONTEXT_DIFF), fullLength: text.length, base })
+		if (spec.kind === 'commit') {
+			if (!/^[0-9a-f]{4,40}$/i.test(spec.hash)) { throw new Error('Invalid commit.') }
+			const r = await runGit(root, ['show', '--no-color', '--no-ext-diff', '--stat', '--patch', spec.hash])
+			if (r.code !== 0) { throw new Error(r.stderr.trim() || 'git show failed') }
+			return done(r.stdout.trim())
+		}
+		let from = await this.getHeadCommit(root)
+		let base: string | null = null
+		if (spec.kind === 'branch') {
+			base = await this.resolveBaseBranch(root)
+			if (!base) { return done('') }
+			const r = await runGit(root, ['merge-base', base, 'HEAD'])
+			if (r.code !== 0) { throw new Error(`This branch shares no history with ${base}.`) }
+			from = r.stdout.trim()
+		}
+		const tracked = await runGit(root, ['diff', '--no-color', '--no-ext-diff', ...(from ? [from] : ['--cached'])])
+		if (tracked.code !== 0) { throw new Error(tracked.stderr.trim() || 'git diff failed') }
+		const parts = [tracked.stdout.trimEnd()]
+		let length = parts[0].length
+		const untracked = (await runGit(root, ['ls-files', '--others', '--exclude-standard', '-z'])).stdout.split('\0').filter(Boolean)
+		for (const file of untracked.slice(0, 50)) {
+			if (length > MAX_CONTEXT_DIFF) { break }
+			const diff = (await this.getDiff(root, { file, untracked: true })).trimEnd()
+			parts.push(diff)
+			length += diff.length
+		}
+		if (untracked.length > 50) { parts.push(`# ${untracked.length - 50} more untracked files are not shown`) }
+		return done(parts.filter(Boolean).join('\n'), base)
+	}
+
+	/** The branch this repository merges into: what origin points at, else a local main or master. */
+	private async resolveBaseBranch(root: string): Promise<string | null> {
+		const remoteHead = await runGit(root, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])
+		const candidates = [remoteHead.stdout.trim(), 'origin/main', 'origin/master', 'main', 'master'].filter(Boolean)
+		for (const name of candidates) {
+			if ((await runGit(root, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`])).code === 0) { return name }
+		}
+		return null
+	}
+
+	async getRecentCommits(root: string, limit: number): Promise<GitCommitSummary[]> {
+		const r = await runGit(root, ['log', '-n', String(Math.max(1, Math.min(100, Math.floor(limit) || 1))), '--pretty=format:%h%x1f%s%x1f%an%x1f%ar'])
+		if (r.code !== 0) { return [] } // no commits yet
+		return r.stdout.split('\n').filter(Boolean).map(line => {
+			const [hash, subject, author, when] = line.split('\x1f')
+			return { hash, subject, author, when }
+		})
 	}
 
 	/* ---------------- Changes panel: mutations ---------------- */

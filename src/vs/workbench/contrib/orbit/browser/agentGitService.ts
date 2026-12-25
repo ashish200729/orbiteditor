@@ -26,6 +26,9 @@ import {
 	GitCommitOptions,
 	GitCompareUrlOptions,
 	GitCheckoutRemoteOptions,
+	GitCommitSummary,
+	GitContextDiff,
+	GitContextDiffSpec,
 	GitDiffOptions,
 	GitFetchOptions,
 	GitPushOptions,
@@ -67,6 +70,8 @@ export interface IAgentGitService {
 	getRemoteBranches(root: string): Promise<string[]>;
 	getRemoteBranchCommit(root: string, branch: string): Promise<string | null>;
 	getHeadCommit(root: string): Promise<string | null>;
+	getContextDiff(root: string, spec: GitContextDiffSpec): Promise<GitContextDiff>;
+	getRecentCommits(root: string, limit: number): Promise<GitCommitSummary[]>;
 
 	stage(root: string, files: string[]): Promise<GitCommandResult>;
 	unstage(root: string, files: string[]): Promise<GitCommandResult>;
@@ -259,6 +264,8 @@ class AgentGitService extends Disposable implements IAgentGitService {
 	getRemoteBranches(root: string): Promise<string[]> { return this.channel.getRemoteBranches(root); }
 	getRemoteBranchCommit(root: string, branch: string): Promise<string | null> { return this.channel.getRemoteBranchCommit(root, branch); }
 	getHeadCommit(root: string): Promise<string | null> { return this.channel.getHeadCommit(root); }
+	getContextDiff(root: string, spec: GitContextDiffSpec): Promise<GitContextDiff> { return this.channel.getContextDiff(root, spec); }
+	getRecentCommits(root: string, limit: number): Promise<GitCommitSummary[]> { return this.channel.getRecentCommits(root, limit); }
 
 	async stage(root: string, files: string[]): Promise<GitCommandResult> { return this.mutate(this.channel.stage(root, files)); }
 	async unstage(root: string, files: string[]): Promise<GitCommandResult> { return this.mutate(this.channel.unstage(root, files)); }
