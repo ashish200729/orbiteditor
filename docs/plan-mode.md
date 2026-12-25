@@ -24,17 +24,18 @@ Bidirectional sync keeps `planDraft`, thread todos, and saved plan file checklis
 
 ### Mode System
 
-Orbit has three chat modes defined in `orbitSettingsTypes.ts`:
+Orbit has four modes defined in `orbitSettingsTypes.ts`. See [Chat modes](./chat-modes.md) for what each one does.
 
 ```typescript
-export type ChatMode = 'agent' | 'plan' | 'normal'
+export type ChatMode = 'agent' | 'plan' | 'normal' | 'debug' // 'normal' is shown as "Ask"
 ```
 
 | Mode | Purpose | File Read | File Edit | Terminal | Plan Tools | MCP Tools |
 |------|---------|-----------|-----------|----------|------------|-----------|
-| Normal | Quick questions & chat | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Ask (`normal`) | Questions about the code | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Plan | Research & planning | ✅ | ❌ | ❌ | ✅ | ❌ |
 | Agent | Full implementation | ✅ | ✅ | ✅ | ❌ | ✅ |
+| Debug | Finding the cause of a bug | ✅ | ✅ | ✅ | ❌ | ✅ |
 
 ### Key Files
 
@@ -52,7 +53,7 @@ export type ChatMode = 'agent' | 'plan' | 'normal'
 | `src/vs/workbench/contrib/orbit/browser/react/src/sidebar-tsx/components/toolResults/PlanCard.tsx` | Chat plan card UI |
 | `src/vs/workbench/contrib/orbit/browser/react/src/plan-editor-tsx/PlanEditor.tsx` | Full plan editor |
 | `src/vs/workbench/contrib/orbit/browser/react/src/plan-editor-tsx/PlanChecklistPanel.tsx` | Interactive checklist panel |
-| `src/vs/workbench/contrib/orbit/browser/react/src/sidebar-tsx/SidebarChat.tsx` | Mode selector (Shift+Tab: normal → plan → agent) |
+| `src/vs/workbench/contrib/orbit/browser/react/src/sidebar-tsx/SidebarChat.tsx` | Composer |
 | `src/vs/workbench/contrib/orbit/browser/react/src/styles.css` | Plan card & checklist CSS |
 
 ---
@@ -229,32 +230,18 @@ Located at: `src/vs/workbench/contrib/orbit/common/prompt/prompts.ts`
 
 ```typescript
 // Read-only tools (all modes)
-const readOnlyToolNames = [
-  'Read', 'Glob', 'Grep', 'read_lint_errors'
-]
+const readOnlyToolNames = [...READ_ONLY_BUILTIN_TOOL_NAMES, 'skill']
 
-// Plan mode tools (Shell excluded)
+// Plan mode: research and plan authoring. No Shell, StrReplace or Write.
 const planModeToolNames = [
   ...readOnlyToolNames,
-  'update_todo_list',
-  'create_plan',
-  'StrReplace', 'Write',  // plan file only, guarded
+  'TodoWrite', 'AskQuestion', 'task', 'create_plan', 'read_plan',
 ]
 ```
 
 ### Workflow Prompt
 
-Plan mode uses the following workflow in system prompts:
-
-```
-PLAN mode mental model: RESEARCH → CLARIFY → DESIGN → DOCUMENT → PRESENT
-
-- RESEARCH: run parallel searches/reads to understand the codebase
-- CLARIFY: ask critical questions if requirements are ambiguous BEFORE creating a plan
-- DESIGN: create a structured implementation plan using create_plan
-- DOCUMENT: populate the plan with sections using update_plan_section and add_plan_todo
-- PRESENT: summarize the plan and guide the user to review and approve
-```
+The Plan section of the system prompt (`modeInstructions` in `prompts.ts`) asks the model to read the relevant code first, ask one or two questions that would change the plan, and then call `create_plan` once.
 
 ---
 
@@ -262,7 +249,7 @@ PLAN mode mental model: RESEARCH → CLARIFY → DESIGN → DOCUMENT → PRESENT
 
 ### Mode selector
 
-Shift+Tab cycles **normal → plan → agent** (matches dropdown order). Plan mode shows a planning status pill on user messages while the agent is running.
+The mode menu below the chat and the `/` menu switch between Agent, Plan, Debug and Ask. Plan mode shows a planning status pill on user messages while the agent is running.
 
 ### Plan Card (`PlanCard.tsx`)
 
@@ -362,7 +349,7 @@ Located at: `src/vs/workbench/contrib/orbit/browser/react/src/styles.css`
 
 ## Typical Workflow
 
-1. **User selects Plan mode** (or Shift+Tab until Plan)
+1. **User selects Plan mode**
 2. **User describes feature**; AI researches with read-only tools
 3. **AI asks clarifying questions** via `AskQuestion` if needed
 4. **AI calls `create_plan`** → ephemeral draft + Plan Card in chat

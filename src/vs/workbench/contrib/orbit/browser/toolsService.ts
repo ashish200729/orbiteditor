@@ -1548,11 +1548,11 @@ export class ToolsService implements IToolsService {
 
 
 	private _acquireMutatingLock(toolName: string): void {
-		// 'normal' (Chat) mode is read-only. Mutating tools aren't advertised to the model there,
+		// 'normal' (Ask) mode is read-only. Mutating tools aren't advertised to the model there,
 		// but a hallucinated call would otherwise validate and execute — enforce at run time too
 		// (plan mode has its own bespoke guards that redirect edits into the plan draft).
 		if (this.voidSettingsService.state.globalSettings.chatMode === 'normal') {
-			throw new Error(`${toolName} is not available in Chat mode (read-only). Ask the user to switch to Agent mode to make changes.`);
+			throw new Error(`${toolName} is not available in Ask mode (read-only). Ask the user to switch to Agent mode to make changes.`);
 		}
 		if (this._mutatingToolInProgress) {
 			throw new Error(`Cannot run ${toolName} while another mutating/terminal tool (${this._currentMutatingTool}) is in progress. Mutating and terminal tools must run sequentially and alone. Please wait for the current operation to complete.`);
