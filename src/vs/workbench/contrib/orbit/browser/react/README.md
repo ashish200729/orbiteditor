@@ -27,7 +27,7 @@ src/  →  src2/  (scope-tailwind)  →  out/  (tsup)
 
 1. **src/** — source files (keep shallow: one folder deep)
 2. **src2/** — Tailwind-scoped output (generated, do not edit)
-3. **out/** — final bundle (generated, do not edit)
+3. **out/** — one bundle per entry, and the code they share in `out/_shared/` (generated, do not edit)
 
 ## Rules
 
@@ -40,7 +40,7 @@ src/  →  src2/  (scope-tailwind)  →  out/  (tsup)
 
 2. **Shallow `src/`** — Keep source one folder deep so tsup externals detection works (see `tsup.config.js`).
 
-3. **Rebuild before compile** — After changing React source, run `npm run buildreact` then reload the dev window (`Cmd+R`).
+3. **Rebuild before compile** — After changing React source, run `npm run buildreact` then reload the dev window (`Cmd+R`). The build does not check types: run `npm run typecheck-react` too.
 
 4. **Theming** — Use CSS variables from `src/styles.css` (`--void-*`, `--vscode-*`). Avoid hardcoded colors.
 

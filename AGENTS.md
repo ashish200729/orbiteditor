@@ -33,6 +33,7 @@ Generated outputs — never edit: `out/`, `.build/`.
 | `npm run buildreact` | **Required** after any React source change |
 | `./scripts/code.sh` | Launch dev Orbit window (macOS/Linux) |
 | `npm run test-node` | Run Orbit + VS Code unit tests |
+| `npm run typecheck-react` | Typecheck the React UI, which `compile` does not check |
 | `npm run eslint` / `npm run stylelint` | Lint touched files |
 
 **Build order after React changes:** `npm run buildreact` → `compile` or `watch`.
@@ -52,6 +53,8 @@ Run `node build.js` or `npm run buildreact` from repo root.
 **Critical rules:**
 - All external imports must end with `.js` (e.g. `../../../../../file.js`)
 - `src/` must stay **one folder deep** for tsup externals detection
+- Import a bundle from the workbench with `mountReactLazily` (`browser/helpers/`), never with a static `import`: a static one runs at every startup
+- All bundles share modules at runtime, so module-level state is shared between the sidebar, the editors and the Agents window
 
 See [browser/react/README.md](./src/vs/workbench/contrib/orbit/browser/react/README.md).
 
@@ -65,8 +68,10 @@ See [browser/react/README.md](./src/vs/workbench/contrib/orbit/browser/react/REA
 | Tool execution | `browser/toolsService.ts` |
 | LLM provider implementations | `electron-main/llmMessage/sendLLMMessage.impl.ts` |
 | Sidebar React UI | `browser/react/src/sidebar-tsx/` |
-| Subagents | `common/subAgentRegistry.ts`, `browser/subAgentOrchestratorService.ts` |
+| Subagents | `common/subAgentRegistry.ts`, `browser/subAgentService.ts` |
 | Skills | `common/skillRegistry.ts`, `browser/skillLoader.ts` |
+| Rules and slash commands from files | `common/projectRules.ts`, `browser/projectRulesService.ts`, `common/slashCommands/customCommands.ts` |
+| Plans | `browser/planService.ts`, `common/planMerge.ts` |
 | MCP | `common/mcpService.ts`, `electron-main/mcpChannel.ts` |
 
 Most Orbit-specific code lives in `src/vs/workbench/contrib/orbit/`. See [ORBIT_CODEBASE_GUIDE.md](./ORBIT_CODEBASE_GUIDE.md) for architecture details.

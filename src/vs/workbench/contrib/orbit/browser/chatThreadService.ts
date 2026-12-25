@@ -2367,6 +2367,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 
 				this._storeAllThreads(newThreads);
 				this._setState({ allThreads: newThreads });
+				this._onDidChangeThreadTodoList.fire({ threadId });
 			}
 		}
 
@@ -4509,6 +4510,7 @@ We only need to do it for files that were edited since `from`, ie files between 
 			};
 			this._storeAllThreads(newThreads);
 			this._setState({ allThreads: newThreads });
+			this._onDidChangeThreadTodoList.fire({ threadId });
 		}
 	}
 

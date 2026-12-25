@@ -88,6 +88,9 @@ import './historyDropdownService.js'
 // register onboarding service
 import './orbitOnboardingService.js'
 
+// import settings and extensions from other editors
+import './extensionTransferService.js'
+
 // register file service (for explorer context menu)
 import './fileService.js'
 

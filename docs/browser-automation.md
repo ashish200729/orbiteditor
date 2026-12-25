@@ -195,7 +195,6 @@ Key files:
 | Settings toggle | `src/vs/workbench/contrib/orbit/common/orbitSettingsTypes.ts` (`browserAutomationEnabled`) |
 | Prompt hint | `src/vs/workbench/contrib/orbit/common/prompt/prompts.ts` (`browserAutomationHint`) |
 | Tool renderer (inline screenshots) | `src/vs/workbench/contrib/orbit/browser/react/src/sidebar-tsx/components/toolResults/BrowserMcpToolWrapper.tsx` |
-| Status badge | `src/vs/workbench/contrib/orbit/browser/react/src/sidebar-tsx/components/chat/BrowserAutomationStatusBadge.tsx` |
 
 ## Input reliability (type / fill)
 

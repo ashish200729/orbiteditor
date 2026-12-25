@@ -45,7 +45,7 @@ Here's a picture of the dependencies that are relevant between the time you firs
 | `browser/chatThreadService.ts` | Chat threads, streaming, tool calls, checkpoints |
 | `browser/convertToLLMMessageService.ts` | Converts thread messages to provider format |
 | `electron-main/llmMessage/sendLLMMessage.impl.ts` | Per-provider HTTP implementations |
-| `electron-main/llmMessage/sendLLMMessageChannel.ts` | IPC channel between browser and main |
+| `electron-main/sendLLMMessageChannel.ts` | IPC channel between browser and main |
 | `common/modelCapabilities.ts` | Default models and capabilities (FIM, tools, reasoning) |
 | `common/orbitSettingsTypes.ts` | Provider names, settings schema, chat modes |
 
@@ -142,6 +142,10 @@ Skills are reusable instruction packs loaded on demand via the `skill` tool.
 | User | `~/.orbit/skills/<name>/SKILL.md` |
 | Project | `.orbit/skills/<name>/SKILL.md` |
 
+### Rules and slash commands
+
+Orbit reads `.cursor/rules`, `.orbit/rules`, `AGENTS.md`, `CLAUDE.md`, `.cursor/commands` and `.orbit/commands`. See [docs/project-rules.md](./docs/project-rules.md).
+
 ### MCP (Model Context Protocol)
 
 MCP servers extend Agent mode with additional tools. Configuration lives at `~/.orbit-editor/mcp.json`. The service is split between `common/mcpService.ts` (browser) and `electron-main/mcpChannel.ts` (main process).
@@ -154,7 +158,7 @@ Orbit ships a built-in MCP server, `orbit-ide-browser`, that gives agents Cursor
 - **Built-in registry**: `electron-main/builtinMcp/orbitBuiltinMcpRegistry.ts` manages in-process MCP server lifecycle; `mcpChannel.ts` routes `callTool` to built-in servers before external SDK clients.
 - **Automation primitives**: `src/vs/platform/browserView/electron-main/browserAutomationMainService.ts` owns per-tab CDP sessions, the ref map, input dispatch, the automation lock, console/network buffers, health checks, and large-response spill files. Pure helpers (CDP denylist, snapshot YAML) live in `src/vs/platform/browserView/common/browserAutomationPure.ts`.
 - **Renderer tab registry**: `src/vs/workbench/contrib/browserView/electron-sandbox/browserTabRegistryService.ts` listens for `orbit:browserAutomation:*` IPC and opens/selects/closes `BrowserEditorInput` tabs.
-- **UI**: first-class tool renderer at `browser/react/src/sidebar-tsx/components/toolResults/BrowserMcpToolWrapper.tsx` (renders screenshots inline); status badge at `browser/react/src/sidebar-tsx/components/chat/BrowserAutomationStatusBadge.tsx`.
+- **UI**: first-class tool renderer at `browser/react/src/sidebar-tsx/components/toolResults/BrowserMcpToolWrapper.tsx` (renders screenshots inline).
 
 See [docs/browser-automation.md](./docs/browser-automation.md) for the full tool list, the CDP denylist, the architecture diagram, and the manual test plan.
 
@@ -172,7 +176,9 @@ Orbit mounts React + Tailwind inside VS Code's workbench. This is not possible i
 src/  →  src2/  (scope-tailwind)  →  out/  (tsup)
 ```
 
-Run `npm run buildreact` before `compile` when React source changes. All external imports in React code must end with `.js`.
+Run `npm run buildreact` before `compile` when React source changes, and `npm run typecheck-react` to typecheck it. All external imports in React code must end with `.js`.
+
+Code that several bundles use goes into shared chunks (`out/_shared/`). The workbench loads a bundle the first time it is shown, through `browser/helpers/mountReactLazily.ts`. In a packaged app everything ends up in `workbench.desktop.main.js`, and a bundle's code runs on first use.
 
 Key React directories:
 

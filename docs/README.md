@@ -19,7 +19,11 @@ Orbit Editor follows the same documentation layout as [Void Editor](https://gith
 | Document | Description |
 |----------|-------------|
 | [plan-mode.md](./plan-mode.md) | Plan mode workflow, tools, and file format |
-| [orbit-subagents.md](./orbit-subagents.md) | Subagent system architecture and usage |
+| [project-rules.md](./project-rules.md) | Rules and slash commands from `.cursor`, `.orbit`, `AGENTS.md` and `CLAUDE.md` |
+| [orbit-subagents.md](./orbit-subagents.md) | Built-in and custom subagents |
+| [customize-marketplace.md](./customize-marketplace.md) | The Customize page and its marketplace |
+| [SEMANTIC_CODEBASE_SEARCH.md](./SEMANTIC_CODEBASE_SEARCH.md) | Semantic code search |
+| [self-hosted-runner.md](./self-hosted-runner.md) | Run agents on your own machine or server |
 | [browser-automation.md](./browser-automation.md) | Built-in `orbit-ide-browser` MCP server: tools, CDP denylist, architecture |
 
 ## Release & build
