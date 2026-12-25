@@ -10,6 +10,7 @@ import { useAccessor, useChatThreadsState, useThreadRunningState, useSettingsSta
 import { parseExecutionTargetId, runnerIdFromExecutionTarget, makeRunnerExecutionTarget } from '../../../../common/runner/runnerTypes.js';
 import { useWorkspaceGitForRunner } from './components/chat/RunnerBranchDropdown.js';
 import { buildRunnerGitSpec } from '../../../../common/runner/gitRemoteHelpers.js';
+import { imageSupportNotice } from '../../../../common/modelCapabilities.js';
 import { explainModelAvailability, JIT_SYNC_RECOVERABLE_CODES } from '../../../../common/runner/runnerProviderIntegration.js';
 import type { ProviderName } from '../../../../common/orbitSettingsTypes.js';
 import { remoteTaskChatMessages, remoteTaskHistoryAnchor, shouldSkipRemoteUserMessage } from '../../../../common/runner/remoteTaskChatMessages.js';
@@ -487,7 +488,7 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 			: images.length > 0
 				? 'Self-hosted Runner does not support image attachments. Remove the image to send, or switch to Local.'
 				: 'Self-hosted Runner does not support context attachments. Remove the selected files/ranges to send, or switch to Local.')
-		: null
+		: imageSupportNotice(images.length, settingsState.modelSelectionOfFeature['Chat'], settingsState.overridesOfModel)
 
 	// Helper function to process image files (used for file input, paste, and drop)
 	const processImageFiles = useCallback((files: FileList | File[] | null | undefined) => {
@@ -682,7 +683,7 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 						provider: modelSelection.providerName,
 						modelId: modelSelection.modelName,
 					},
-					chatMode,
+					chatMode: chatMode === 'debug' ? 'agent' : chatMode, // runners have no Debug mode
 					autoApprove: {
 						edits: !!settingsState.globalSettings.autoApprove?.edits,
 						terminal: !!settingsState.globalSettings.autoApprove?.terminal,

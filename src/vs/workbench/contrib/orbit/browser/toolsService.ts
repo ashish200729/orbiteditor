@@ -1364,7 +1364,7 @@ export class ToolsService implements IToolsService {
 	 */
 	private _assertMayChangeThings(toolName: string): void {
 		if (this.voidSettingsService.state.globalSettings.chatMode === 'normal') {
-			throw new Error(`${toolName} is not available in Chat mode (read-only). Ask the user to switch to Agent mode to make changes.`);
+			throw new Error(`${toolName} is not available in Ask mode (read-only). Ask the user to switch to Agent mode to make changes.`);
 		}
 	}
 

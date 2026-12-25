@@ -8,7 +8,8 @@ import { ILLMMessageService } from './sendLLMMessageService.js';
 import { IClinePassAuthService } from './clinePassAuthService.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, IDisposable } from '../../../../base/common/lifecycle.js';
-import { RefreshableProviderName, refreshableProviderNames, SettingsOfProvider } from './orbitSettingsTypes.js';
+import { ProviderName, RefreshableProviderName, refreshableProviderNames, SettingsOfProvider } from './orbitSettingsTypes.js';
+import { setDetectedModels } from './detectedModelInfo.js';
 import { OllamaModelResponse, OpenaiCompatibleModelResponse } from './sendLLMMessageTypes.js';
 import { registerSingleton, InstantiationType } from '../../../../platform/instantiation/common/extensions.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
@@ -53,6 +54,9 @@ const refreshBasedOn: { [k in RefreshableProviderName]: (keyof SettingsOfProvide
 const REFRESH_INTERVAL = 5_000
 // const COOLDOWN_TIMEOUT = 300
 
+/** Remote providers whose API describes their models. Asked once per key, so that models newer than this build get the right limits. */
+const describedProviders = { anthropic: 'apiKey', gemini: 'apiKey', openRouter: 'apiKey', mistral: 'apiKey', groq: 'apiKey', openAICompatible: 'endpoint', liteLLM: 'endpoint' } as const satisfies { [k in ProviderName]?: string }
+
 const autoOptions = { enableProviderOnSuccess: true, doNotFire: true }
 
 // element-wise equals
@@ -81,6 +85,7 @@ export class RefreshModelService extends Disposable implements IRefreshModelServ
 	readonly onDidChangeState: Event<RefreshableProviderName> = this._onDidChangeState.event; // this is primarily for use in react, so react can listen + update on state changes
 
 	private readonly _pollDisposables = new Set<IDisposable>()
+	private readonly _consecutiveErrors: Partial<Record<RefreshableProviderName, number>> = {}
 
 
 	constructor(
@@ -153,6 +158,22 @@ export class RefreshModelService extends Disposable implements IRefreshModelServ
 			}
 		}
 
+		const askedWith = new Map<string, string>()
+		const describeRemoteModels = () => {
+			for (const [name, setting] of Object.entries(describedProviders)) {
+				const providerName = name as keyof typeof describedProviders
+				const settings = voidSettingsService.state.settingsOfProvider[providerName]
+				const value = (settings as Record<string, unknown>)[setting] as string | undefined
+				if (!value || !settings._didFillInProviderSettings || askedWith.get(name) === value) continue
+				askedWith.set(name, value)
+				void this.llmMessageService.detectModels(providerName).catch(() => { /* the built-in table is good enough, and sending reports the real problem */ })
+			}
+		}
+		void voidSettingsService.waitForInitState.then(() => {
+			describeRemoteModels()
+			this._register(Event.debounce(voidSettingsService.onDidChangeState, () => undefined, 1_500)(describeRemoteModels)) // not on every typed character of a key
+		})
+
 		// on mount (when get init settings state), and if a relevant feature flag changes, start refreshing models
 		voidSettingsService.waitForInitState.then(() => {
 			initializeAutoPollingAndOnChange()
@@ -181,8 +202,7 @@ export class RefreshModelService extends Disposable implements IRefreshModelServ
 		// backoff. After several consecutive errors, pause until the user manually
 		// triggers a refresh; this prevents an infinite chain of setTimeout calls
 		// when the endpoint is permanently down.
-		const errorCountKey = `${providerName}_consecutiveErrors` as const;
-		const currentErrors = (this as unknown as Record<string, number>)[errorCountKey] ?? 0;
+		const currentErrors = this._consecutiveErrors[providerName] ?? 0;
 		const maxConsecutiveErrorsBeforePause = 10;
 		const backoffStartAfter = 3;
 		const baseIntervalMs = REFRESH_INTERVAL;
@@ -193,7 +213,7 @@ export class RefreshModelService extends Disposable implements IRefreshModelServ
 				return;
 			}
 			// Reset error count on a successful cycle.
-			(this as unknown as Record<string, number>)[errorCountKey] = 0;
+			this._consecutiveErrors[providerName] = 0;
 			const timeoutId = setTimeout(() => this.startRefreshingModels(providerName, autoOptions), baseIntervalMs);
 			this._setTimeoutId(providerName, timeoutId);
 		}
@@ -203,7 +223,7 @@ export class RefreshModelService extends Disposable implements IRefreshModelServ
 				return;
 			}
 			const nextErrors = currentErrors + 1;
-			(this as unknown as Record<string, number>)[errorCountKey] = nextErrors;
+			this._consecutiveErrors[providerName] = nextErrors;
 			if (nextErrors >= maxConsecutiveErrorsBeforePause) {
 				console.warn(
 					`[RefreshModels] Pausing auto-refresh for ${providerName} after ${nextErrors} consecutive errors. ` +
@@ -224,20 +244,16 @@ export class RefreshModelService extends Disposable implements IRefreshModelServ
 
 		listFn({
 			providerName,
-			onSuccess: ({ models }) => {
-				// set the models to the detected models
-				this.voidSettingsService.setAutodetectedModels(
-					providerName,
-					models.map(model => {
-						if (providerName === 'ollama') return (model as OllamaModelResponse).name;
-						else if (providerName === 'vLLM') return (model as OpenaiCompatibleModelResponse).id;
-						else if (providerName === 'lmStudio') return (model as OpenaiCompatibleModelResponse).id;
-						else throw new Error('refreshMode fn: unknown provider', providerName);
-					}),
-					{ enableProviderOnSuccess: options.enableProviderOnSuccess, hideRefresh: options.doNotFire }
-				)
+			onSuccess: ({ models, detected }) => {
+				setDetectedModels(providerName, detected ?? [])
 
-				if (options.enableProviderOnSuccess) this.voidSettingsService.setSettingOfProvider(providerName, '_didFillInProviderSettings', true)
+				// Only write when something changed: saving re-encrypts all settings and updates every view, and this runs every few seconds.
+				const names = models.map(model => providerName === 'ollama' ? (model as OllamaModelResponse).name : (model as OpenaiCompatibleModelResponse).id)
+				const { models: current, _didFillInProviderSettings } = this.voidSettingsService.state.settingsOfProvider[providerName]
+				if (!eq(names, current.filter(m => m.type === 'autodetected').map(m => m.modelName)))
+					this.voidSettingsService.setAutodetectedModels(providerName, names, { enableProviderOnSuccess: options.enableProviderOnSuccess, hideRefresh: options.doNotFire })
+				if (options.enableProviderOnSuccess && !_didFillInProviderSettings)
+					this.voidSettingsService.setSettingOfProvider(providerName, '_didFillInProviderSettings', true)
 
 				this._setRefreshState(providerName, 'finished', options)
 				autoPoll()

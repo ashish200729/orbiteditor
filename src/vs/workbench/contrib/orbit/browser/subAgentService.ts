@@ -13,7 +13,7 @@ import { approvalTypeOfBuiltinToolName, IToolsService } from '../common/toolsSer
 import { IVoidSettingsService } from '../common/orbitSettingsService.js';
 import { IMCPService } from '../common/mcpService.js';
 import { SubAgentDefinition, getEffectiveDisallowedTools } from '../common/subAgentRegistry.js';
-import { AnthropicReasoning, RawToolCallObj } from '../common/sendLLMMessageTypes.js';
+import { AnthropicReasoning, malformedToolArgsMessage, RawToolCallObj } from '../common/sendLLMMessageTypes.js';
 import { ChatMessage } from '../common/chatThreadServiceTypes.js';
 import { isMCPToolReadOnly, resolveBuiltinToolName } from '../common/prompt/prompts.js';
 import { RawMCPToolCall } from '../common/mcpServiceTypes.js';
@@ -461,6 +461,8 @@ export class SubAgentService extends Disposable implements ISubAgentService {
 
 				let resultStr: string;
 				try {
+					const malformedArgs = malformedToolArgsMessage(toolCall.rawParams);
+					if (malformedArgs) { throw new Error(malformedArgs); }
 					if (builtinName) {
 						const toolsService = this._getToolsService();
 						toolsService.currentToolThreadId = threadId; // relative paths belong to the parent thread's workspace

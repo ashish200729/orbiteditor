@@ -475,7 +475,18 @@ export const isFeatureNameDisabled = (featureName: FeatureName, settingsState: V
 
 
 
-export type ChatMode = 'agent' | 'plan' | 'normal'
+/** 'normal' is shown as "Ask". The stored value keeps its old name. */
+export type ChatMode = 'agent' | 'plan' | 'normal' | 'debug'
+
+/** In the order of the mode menu. */
+export const chatModes: ChatMode[] = ['agent', 'plan', 'debug', 'normal']
+
+export const displayInfoOfChatMode: Record<ChatMode, { name: string, detail: string }> = {
+	agent: { name: 'Agent', detail: 'Edits files and runs commands' },
+	plan: { name: 'Plan', detail: 'Researches and writes a plan first' },
+	debug: { name: 'Debug', detail: 'Finds the cause with runtime logs' },
+	normal: { name: 'Ask', detail: 'Answers questions, read-only' },
+}
 
 
 export type GlobalSettings = {

@@ -13,7 +13,8 @@ import { Emitter, Event } from '../../../../base/common/event.js';
 import { ILLMMessageService } from '../common/sendLLMMessageService.js';
 import { chat_userMessageContent, isABuiltinToolName, isLLMHiddenBuiltinToolName, llmVisibleBuiltinToolNames, readOnlyToolNames, resolveBuiltinToolName, resolveBuiltinToolNameLoose, InternalToolInfo } from '../common/prompt/prompts.js';
 import { parseSlashTokenNames } from '../common/slashCommands/slashTokens.js';
-import { AnthropicReasoning, getErrorMessage, LLMUsage, RawToolCallObj, RawToolParamsObj } from '../common/sendLLMMessageTypes.js';
+import { AnthropicReasoning, getErrorMessage, LLMUsage, malformedToolArgsMessage, RawToolCallObj, RawToolParamsObj } from '../common/sendLLMMessageTypes.js';
+import { charsPerToken } from '../common/tokenEstimate.js';
 import { generateUuid, isUUID } from '../../../../base/common/uuid.js';
 import { FeatureName, ModelSelection, ModelSelectionOptions } from '../common/orbitSettingsTypes.js';
 import { getModelCapabilities } from '../common/modelCapabilities.js';
@@ -90,7 +91,6 @@ const COMPACTION_TRIGGER_FRACTION = 0.75   // start compacting when the prompt f
 const COMPACTION_TARGET_FRACTION = 0.55    // summarize old turns until the kept transcript is ~this much of the window
 const COMPACTION_MIN_MESSAGES = 12         // don't bother compacting very short threads
 const COMPACTION_MIN_NEW_MESSAGES = 6      // don't re-summarize until enough new messages accrue since the last compaction
-const COMPACTION_CHARS_PER_TOKEN = 4       // rough chars->tokens estimate when no real usage is available yet
 const COMPACTION_MAX_PER_MSG_CHARS = 2_000 // cap each message's contribution to the summarization transcript
 const COMPACTION_SUMMARY_PREFIX = 'Summary of the earlier conversation (older messages were compacted to fit the context window):\n\n'
 const COMPACTION_SYSTEM_PROMPT = `You are compacting the context of an ongoing AI coding-agent session so it fits within the model's context window. You will be given the conversation so far (and possibly a previous summary). Produce a single, self-contained summary that lets the agent continue seamlessly without the original transcript.
@@ -1159,6 +1159,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 	 * auth / bad-request / not-found / quota / empty-response => no (retry won't help). */
 	private _isRetryableLLMError(error?: { message: string; fullError: Error | null }): boolean {
 		if (!error) return true
+		if ((error.fullError as { kind?: string } | null)?.kind === 'final') return false
 		const status = (error.fullError as { status?: number; statusCode?: number } | null)?.status
 			?? (error.fullError as { status?: number; statusCode?: number } | null)?.statusCode
 		if (typeof status === 'number') {
@@ -1202,10 +1203,10 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 	}
 
 	/** Estimated prompt tokens for a set of messages (rough chars/token when no real usage exists). */
-	private _estimatePromptTokens(messages: ChatMessage[]): number {
+	private _estimatePromptTokens(messages: ChatMessage[], model: ModelSelection): number {
 		let chars = 0
 		for (const m of messages) chars += this._messageSendChars(m)
-		return Math.ceil(chars / COMPACTION_CHARS_PER_TOKEN)
+		return Math.ceil(chars / charsPerToken(model))
 	}
 
 	/** Build the message list actually sent to the LLM, substituting a summary for compacted turns.
@@ -1285,13 +1286,11 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		const { contextWindow } = getModelCapabilities(modelSelection.providerName, modelSelection.modelName, overridesOfModel)
 		if (!contextWindow || contextWindow <= 0) return
 
-		// Estimate the size of what we'd send right now. Prefer the real provider-reported prompt
-		// size from the last completed turn (accurate; already reflects any prior compaction); fall
-		// back to a char estimate of the already-compacted view when no usage has been recorded yet.
+		// The size of what we would send now: what the provider counted for the last request, which
+		// covers the system prompt and tools, or our own estimate.
 		const recordedPromptTokens = this._latestUsageByThread.get(threadId)?.promptTokens
-		const estTokens = (typeof recordedPromptTokens === 'number' && recordedPromptTokens > 0)
-			? recordedPromptTokens
-			: this._estimatePromptTokens(this._buildCompactedChatMessages(threadId, messages))
+		// Tool results that arrived since then are only in the estimate, so take the larger of the two.
+		const estTokens = Math.max(recordedPromptTokens ?? 0, this._estimatePromptTokens(this._buildCompactedChatMessages(threadId, messages), modelSelection))
 		if (estTokens < contextWindow * COMPACTION_TRIGGER_FRACTION) return
 
 		const existing = this.state.allThreads[threadId]?.compaction
@@ -1305,7 +1304,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		// Choose a boundary: keep the most recent messages (~target fraction of the window) verbatim,
 		// snapped forward to the next user message so the kept tail never starts with an orphaned
 		// tool_result. (Boundary math lives in a pure, unit-tested helper.)
-		const targetTailChars = contextWindow * COMPACTION_TARGET_FRACTION * COMPACTION_CHARS_PER_TOKEN
+		const targetTailChars = contextWindow * COMPACTION_TARGET_FRACTION * charsPerToken(modelSelection)
 		const boundary = selectCompactionBoundary({
 			messages: messages.map(m => ({ sendChars: this._messageSendChars(m), isUserBoundary: m.role === 'user' })),
 			startIdx,
@@ -2080,6 +2079,8 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		if (!opts.preapproved) { // skip this if pre-approved
 			// 1. validate tool params
 			try {
+				const malformedArgs = malformedToolArgsMessage(opts.unvalidatedToolParams)
+				if (malformedArgs) throw new Error(malformedArgs)
 				if (builtinToolName) {
 					// Relative paths are resolved in this thread's workspace.
 					this._toolsService.currentToolThreadId = threadId

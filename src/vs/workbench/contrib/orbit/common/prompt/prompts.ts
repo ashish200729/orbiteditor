@@ -15,7 +15,7 @@ import { ChatMode } from '../orbitSettingsTypes.js';
 import { listSubAgents } from '../subAgentRegistry.js';
 import { listSkills, getSkill } from '../skillRegistry.js';
 import { getBuiltinCommand } from '../slashCommands/builtinCommands.js';
-import { ORBIT_IDE_BROWSER_MCP_INSTRUCTIONS } from '../builtinMcp/orbitIdeBrowserMcpTypes.js';
+import { ORBIT_IDE_BROWSER_MCP_SERVER_NAME } from '../builtinMcp/orbitIdeBrowserMcpTypes.js';
 
 // Triple backtick wrapper used throughout the prompts for code blocks
 export const tripleTick = ['```', '```']
@@ -279,7 +279,7 @@ const enabledSkillsForPrompt = () => listSkills().filter(s => s.enabled)
 
 /**
  * Skills the model may load on its own initiative: enabled AND not flagged
- * `disableModelInvocation`. The latter are surfaced separately under <explicit_skills> and
+ * `disableModelInvocation`. The latter are listed separately in the system prompt and
  * must NOT be advertised in the tool's auto-load list.
  */
 const autoInvokeSkillsForPrompt = () => enabledSkillsForPrompt().filter(s => !s.disableModelInvocation)
@@ -291,16 +291,21 @@ const buildSkillToolDescription = (): string => {
 	const list = loadable.length > 0
 		? loadable.map(s => `- ${s.name}: ${s.description}`).join('\n')
 		: '(none currently installed)'
-	return `Load a specialized skill when the task matches its description. Skills provide domain-specific instructions, workflows, and best practices that are not loaded until you request them.
+	return `Loads the instructions of a skill. When a task matches one of these descriptions, load that skill first and follow it.
 
-Available skills:
-${list}
-
-Usage notes:
-- Call this tool with the skill's exact name to load its full instructions, then follow them.
-- Only load a skill when the current task matches its description — skills are lazily loaded to keep context focused.
-- The tool returns the skill's instructions as text; act on them, do not just relay them to the user.`
+${list}`
 }
+
+/** Lists the enabled agents, including the user's own, so it is rebuilt for every request. */
+const buildTaskToolDescription = (): string => `Starts a sub-agent for a focused task and returns its report. It cannot see this conversation and cannot ask the user.
+
+Agents:
+${listSubAgents().filter(a => a.enabled).map(a => `- ${a.agentType} [${a.permissionMode ?? 'custom'}]: ${a.whenToUse}`).join('\n')}
+
+- Use one for broad or multi-step work, such as exploring an unfamiliar area. For a known file or symbol, use Read or Grep yourself.
+- Write the prompt so that it stands alone: the goal and why, exact paths and names, what you already ruled out, whether it may change code, and what to report.
+- Start independent agents together, in one response. Set run_in_background only for work you do not need before continuing.
+- The user does not see the report. Pass on what matters, and say so if the agent failed or stopped early.`
 
 export const builtinTools: {
 	[T in keyof BuiltinToolCallParams]: {
@@ -316,21 +321,11 @@ export const builtinTools: {
 
 	Read: {
 		name: 'Read',
-		description: `Reads a file from the local filesystem. You can access any file directly by using this tool.
-If the User provides a path to a file assume that path is valid. It is okay to read a file that does not exist; an error will be returned.
+		description: `Reads a file. Lines come back as LINE_NUMBER|LINE_CONTENT, starting at 1. Images (jpeg, png, gif, webp) and the text of PDFs are supported.
 
-Usage:
-- You can optionally specify a line offset and limit (especially handy for long files), but it's recommended to read the whole file by not providing these parameters
-- Lines in the output are numbered starting at 1, using following format: LINE_NUMBER|LINE_CONTENT
-- You have the capability to call multiple tools in a single response. It is always better to speculatively read multiple files as a batch that are potentially useful.
-- If you read a file that exists but has empty contents you will receive 'File is empty.'
-
-Image Support:
-- This tool can also read image files when called with the appropriate path.
-- Supported image formats: jpeg/jpg, png, gif, webp.
-
-PDF Support:
-- PDF files are converted into text content automatically (subject to the same character limits as other files).`,
+- Read the whole file by default. Use offset and limit only for files too large to read at once.
+- When several files may be useful, read them all in one response.
+- Reading a path that does not exist returns an error, so it is fine to try.`,
 		params: {
 			path: { description: 'The absolute path to the file.' },
 			offset: { description: 'Optional. The line number to start reading from. Positive values are 1-indexed from the start of the file. Negative values count backwards from the end (e.g. -1 is the last line). Only provide if the file is too large to read at once.' },
@@ -371,13 +366,7 @@ Read image:
 
 	Glob: {
 		name: 'Glob',
-		description: `Tool to search for files matching a glob pattern
-
-- Works fast with codebases of any size
-- Returns matching file paths sorted by modification time
-- Use this tool to discover and explore files by name or path patterns (replaces directory listing tools)
-- Combine with Grep when you need to search file contents
-- You have the capability to call multiple tools in a single response. It is always better to speculatively perform multiple searches that are potentially useful as a batch.`,
+		description: `Finds files by name or path pattern, newest first. Use it to discover files and to list folders. To search inside files, use Grep.`,
 		params: {
 			glob_pattern: {
 				description: `The glob pattern to match files against.
@@ -435,16 +424,11 @@ Explore what lives under a folder (set target_directory; simple patterns become 
 
 	Grep: {
 		name: 'Grep',
-		description: `A powerful search tool built on ripgrep
-Usage:
-- Prefer using Grep for search tasks when you know the exact symbols or strings to search for. Whenever possible, use this tool instead of invoking grep or rg as a terminal command. The Grep tool has been optimized for speed and file restrictions inside Orbit.
-- Supports full regex syntax (e.g., "log.*Error", "function\\s+\\w+")
-- Filter files with glob parameter (e.g., "*.js", "**/*.tsx") or type parameter (e.g., "js", "py", "rust")
-- Output modes: "content" shows matching lines (default), "files_with_matches" shows only file paths, "count" shows match counts
-- Pattern syntax: Uses ripgrep (not grep) - literal braces need escaping (use interface\\{\\} to find interface{} in Go code)
-- Multiline matching: By default patterns match within single lines only. For cross-line patterns like struct \\{[\\s\\S]*?field, use multiline: true
-- Results are capped to several thousand output lines for responsiveness; when truncation occurs, the results report "at least" counts, but are otherwise accurate.
-- Content output formatting closely follows ripgrep output format: '-' for context lines, ':' for match lines, and all context/match lines below each file group.`,
+		description: `Searches file contents with ripgrep. Use it when you know the symbol or text you are looking for.
+
+- Full ripgrep regex. Escape literal braces, for example interface\\{\\}. Patterns match within one line unless multiline is true.
+- Narrow the search with glob or type. output_mode: "content" (default) shows matching lines, "files_with_matches" only paths, "count" the number of matches.
+- Large results are cut off and say so. Then narrow the pattern or page with offset.`,
 		params: {
 			pattern: { description: 'The regular expression pattern to search for in file contents' },
 			path: { description: 'File or directory to search in (rg pattern -- PATH). Defaults to workspace root.' },
@@ -579,16 +563,11 @@ Find usages of "useState" with 2 lines of context:
 
 	StrReplace: {
 		name: 'StrReplace',
-		description: `Performs exact string replacements in files.
+		description: `Replaces exact text in a file.
 
-Usage:
-- When editing text, ensure you preserve the exact indentation (tabs/spaces) as it appears before.
-- Only use emojis if the user explicitly requests it. Avoid adding emojis to files unless asked.
-- The edit will FAIL if old_string is not unique in the file. Either provide a larger string with more surrounding context to make it unique or use replace_all to change every instance of old_string.
-- Use replace_all for replacing and renaming strings across the file. This parameter is useful if you want to rename a variable for instance.
-- Optional parameter: replace_all (boolean, default false) — if true, replaces all occurrences of old_string in the file.
-
-If you want to create a new file, use the Write tool instead.`,
+- Read the file first. old_string must match it exactly, including indentation, without the LINE_NUMBER| prefix.
+- The edit fails if old_string is not unique. Add surrounding lines, or set replace_all to change every occurrence, for example to rename a variable.
+- To create a file, use Write.`,
 		params: {
 			path: { description: 'The absolute path to the file to modify' },
 			old_string: { description: 'The text to replace' },
@@ -620,12 +599,10 @@ If you want to create a new file, use the Write tool instead.`,
 
 	Write: {
 		name: 'Write',
-		description: `Writes a file to the local filesystem.
+		description: `Creates a file or overwrites it completely.
 
-Usage:
-- This tool will overwrite the existing file if there is one at the provided path.
-- ALWAYS prefer editing existing files in the codebase. NEVER write new files unless explicitly required.
-- NEVER proactively create documentation files (*.md) or README files. Only create documentation files if explicitly requested by the User.
+- To change part of an existing file, use StrReplace.
+- Create only files that the task needs. Do not add documentation files unless the user asks.
 - Missing parent folders are created automatically.`,
 		params: {
 			path: { description: 'The absolute path to the file to modify' },
@@ -710,23 +687,12 @@ Usage:
 
 	Shell: {
 		name: 'Shell',
-		description: `Executes a command in a long-lived shell session with a configurable foreground wall-clock timeout.
+		description: `Runs a command in a shell session that stays open.
 
-<managing-long-running-commands>
-Shell runs commands in a long-lived shell session. block_until_ms sets a wall-clock deadline (default 30000ms). Set block_until_ms: 0 to run in the background — the tool returns immediately with shell_id for use with AwaitShell. For long-running processes (dev servers, watch modes), use block_until_ms: 0 and poll with AwaitShell or set notify_on_output to wake when output matches a regex.
-</managing-long-running-commands>
-
-<scheduling-notifications>
-Use notify_on_output when you need to wake on specific output (e.g. test failure, server ready). Pass a JSON object with pattern (regex), debounce_ms (minimum 1000), and reason (short label). When the pattern matches, a synthetic tool result is injected to re-engage the agent.
-</scheduling-notifications>
-
-<other-common-operations>
-- block_until_ms: 0 — background immediately and receive shell_id
-- AwaitShell — poll output or wait for a regex pattern on a prior shell
-- working_directory — optional cwd override
-</other-common-operations>
-
-${terminalDescHelper}`,
+- The call returns when the command finishes or after block_until_ms (default 30000), whichever is first. A command that is still running keeps going; follow it with AwaitShell and its shell_id.
+- For a dev server or watcher, set block_until_ms to 0. To be woken by its output, also set notify_on_output.
+- Use working_directory instead of cd.
+- Do not read or search files with shell commands; there are tools for that. ${terminalDescHelper}`,
 		params: {
 			command: { description: 'The command to execute.' },
 			working_directory: { description: cwdHelper },
@@ -790,6 +756,14 @@ ${terminalDescHelper}`,
 				kill: { type: 'boolean', description: 'Optional. Set to true to stop the command, for example a dev server that is no longer needed.' },
 			},
 		},
+		inputSchema: {
+			type: 'object',
+			properties: {
+				shell_id: { type: 'string', description: 'The shell to follow. If omitted, this only sleeps for block_until_ms.' },
+				block_until_ms: { type: 'integer', minimum: 0, description: 'How long to wait, in milliseconds. Defaults to 30000. 0 checks without waiting.' },
+				pattern: { type: 'string', description: 'Return as soon as this regex matches anywhere in the output, or the command ends.' },
+			},
+		},
 		example: `<AwaitShell>
 <shell_id>abc-123</shell_id>
 <block_until_ms>30000</block_until_ms>
@@ -804,131 +778,12 @@ ${terminalDescHelper}`,
 
 	TodoWrite: {
 		name: 'TodoWrite',
-		description: `Use this tool to create and manage a structured task list for your current coding session. This helps track progress, organize complex tasks, and demonstrate thoroughness.
+		description: `Keeps the task list that the user sees next to the chat.
 
-Note: Other than when first creating todos, don't tell the user you're updating todos, just do it.
-
-**IMPORTANT FORMAT REQUIREMENT:** The \`todos\` parameter must be a JSON array string, NOT XML. Do NOT use <todo> or <todos> XML tags inside the todos parameter. Use the exact JSON format shown in the example below.
-
-### When to Use This Tool
-
-Use proactively for:
-1. Complex multi-step tasks (3+ distinct steps)
-2. Non-trivial tasks requiring careful planning
-3. User explicitly requests todo list
-4. User provides multiple tasks (numbered/comma-separated)
-5. After receiving new instructions - capture requirements as todos (use merge=true to add new ones without dropping existing todos)
-6. After completing tasks - mark complete with merge=true and add follow-ups
-7. When starting new tasks - mark as in_progress (ideally only one at a time)
-
-### When NOT to Use
-
-Skip for:
-1. Single, straightforward tasks
-2. Trivial tasks with no organizational benefit
-3. Tasks completable in < 3 trivial steps
-4. Purely conversational/informational requests
-5. Don't add a task to test the change unless asked, or you'll overfocus on testing
-
-### Examples
-
-<example>
-  User: Add dark mode toggle to settings
-  Assistant:
-    - *Creates todo list:*
-      1. Add state management [in_progress]
-      2. Implement styles
-      3. Create toggle component
-      4. Update components
-    - [Immediately begins working on todo 1 in the same tool call batch]
-<reasoning>
-  Multi-step feature with dependencies.
-</reasoning>
-</example>
-
-<example>
-  User: Rename getCwd to getCurrentWorkingDirectory across my project
-  Assistant: *Searches codebase, finds 15 instances across 8 files*
-  *Creates todo list with specific items for each file that needs updating*
-
-<reasoning>
-  Complex refactoring requiring systematic tracking across multiple files.
-</reasoning>
-</example>
-
-<example>
-  User: Implement user registration, product catalog, shopping cart, checkout flow.
-  Assistant: *Creates todo list breaking down each feature into specific tasks*
-
-<reasoning>
-  Multiple complex features provided as list requiring organized task management.
-</reasoning>
-</example>
-
-<example>
-  User: Optimize my React app - it's rendering slowly.
-  Assistant: *Analyzes codebase, identifies issues*
-  *Creates todo list: 1) Memoization, 2) Virtualization, 3) Image optimization, 4) Fix state loops, 5) Code splitting*
-
-<reasoning>
-  Performance optimization requires multiple steps across different components.
-</reasoning>
-</example>
-
-### Examples of When NOT to Use the Todo List
-
-<example>
-  User: What does git status do?
-  Assistant: Shows current state of working directory and staging area...
-
-<reasoning>
-  Informational request with no coding task to complete.
-</reasoning>
-</example>
-
-<example>
-  User: Add comment to calculateTotal function.
-  Assistant: *Uses edit tool to add comment*
-
-<reasoning>
-  Single straightforward task in one location.
-</reasoning>
-</example>
-
-<example>
-  User: Run npm install for me.
-  Assistant: *Executes npm install* Command completed successfully...
-
-<reasoning>
-  Single command execution with immediate results.
-</reasoning>
-</example>
-
-### Task States and Management
-
-1. **Task States:**
-  - pending: Not yet started
-  - in_progress: Currently working on
-  - completed: Finished successfully
-  - cancelled: No longer needed
-
-2. **Task Management:**
-  - Update status in real-time
-  - Mark complete IMMEDIATELY after finishing
-  - Only ONE task in_progress at a time
-  - Complete current tasks before starting new ones
-
-3. **Task Breakdown:**
-  - Create specific, actionable items
-  - Break complex tasks into manageable steps
-  - Use clear, descriptive names
-
-4. **Parallel Todo Writes:**
-  - Prefer creating the first todo as in_progress
-  - Start working on todos by using tool calls in the same tool call batch as the todo write
-  - Batch todo updates with other tool calls for better latency and lower costs to the user
-
-Use this tool when tracking improves progress clarity. Avoid creating todos just to look busy or for work that is already obvious from a single action.`,
+- Use it when the work has 3 or more real steps, or when the user gives several tasks. Skip it for a single or trivial step and for questions.
+- Start work in the same response that creates the list. Keep exactly one item in_progress, and mark an item completed as soon as it is done.
+- merge: true changes items by id and leaves the others alone. merge: false replaces the whole list.
+- Write specific items ("Validate the token in auth.ts"), not generic ones ("Test the change"). Do not announce list updates.`,
 		params: {
 			todos: {
 				description: 'JSON array of todo objects. Each object must have "id" (unique string like "setup-auth"). New todos and replace-mode todos must include "content" (description string). Merge-mode updates may omit unchanged fields and patch by id. Optionally include "status" (pending/in_progress/completed/cancelled), "priority" (high/medium/low), and "activeForm" (present continuous display text for in_progress items). MUST be a JSON array string, NOT XML. Example: [{"id": "setup-auth", "content": "Setup JWT authentication", "status": "in_progress", "priority": "high", "activeForm": "Setting up JWT authentication"}, {"id": "add-login", "content": "Add login endpoint", "status": "pending", "priority": "medium"}]'
@@ -936,6 +791,27 @@ Use this tool when tracking improves progress clarity. Avoid creating todos just
 			merge: {
 				description: 'Whether to merge the todos with the existing todos. If true, todos are patched by id and unchanged properties can be omitted. If false, the new todos replace the entire existing todo list and each item must include content.'
 			}
+		},
+		inputSchema: {
+			type: 'object',
+			properties: {
+				todos: {
+					type: 'array',
+					items: {
+						type: 'object',
+						properties: {
+							id: { type: 'string', description: 'Unique, for example "setup-auth".' },
+							content: { type: 'string', description: 'What to do. Required for a new item.' },
+							status: { type: 'string', enum: ['pending', 'in_progress', 'completed', 'cancelled'] },
+							priority: { type: 'string', enum: ['high', 'medium', 'low'] },
+							activeForm: { type: 'string', description: 'Shown while in progress, for example "Setting up auth".' },
+						},
+						required: ['id'],
+					},
+				},
+				merge: { type: 'boolean', description: 'true: change items by id and keep the rest. false: replace the list.' },
+			},
+			required: ['todos', 'merge'],
 		},
 		example: `Creates a task list with two items
 <TodoWrite>
@@ -946,18 +822,7 @@ Use this tool when tracking improves progress clarity. Avoid creating todos just
 
 	AskQuestion: {
 		name: 'AskQuestion',
-		description: `Collect structured multiple-choice answers from the user.
-Provide one or more questions with options, and set allow_multiple when multi-select is appropriate.
-
-Use this tool when you need to gather specific information from the user through a structured question format.
-Each question should have:
-- A unique id (used to match answers)
-- A clear prompt/question text
-- At least 2 options for the user to choose from (do not use id \`__other__\` — reserved for the UI "Other…" option)
-- An optional allow_multiple flag (defaults to false for single-select)
-By default, the tool will present the questions to the user and wait for their responses before continuing.
-
-Prefer this tool over listing options in your response text (as letters, numbers, bullet points, etc.). Also use it when you are blocked and need the user to choose a path forward.`,
+		description: `Asks the user one or more multiple-choice questions and waits for the answers. Use it when a decision belongs to the user, instead of listing options in your text. The UI adds an "Other" option by itself; do not use the id \`__other__\`.`,
 		params: {
 			title: { description: 'Optional title for the questions form' },
 			questions: { description: 'JSON array of question objects. Each question: { id, prompt, options: [{id,label}], allow_multiple? }. minItems: 1, each question has minItems: 2 options.' },
@@ -1004,82 +869,44 @@ Prefer this tool over listing options in your response text (as letters, numbers
 
 	create_plan: {
 		name: 'create_plan',
-		description: `Use this tool to create a concise plan for accomplishing the user's request. This tool should be called at the end of the planning phase to finalize and store the plan.
+		description: `Saves the finished plan and shows it to the user, who can edit it and start the build. Call it once, after your research and after your questions are answered.
 
-The plan you create should be properly formatted in markdown, using appropriate sections and headers. The plan should be very concise and actionable, providing the minimum amount of detail for the user to understand and action the plan. It may be helpful to identify the most important couple files you will change, and existing code you will leverage. Cite specific file paths and essential snippets of code. IMPORTANT: Do NOT use markdown tables in plan content (they cannot be rendered for the user); use bullet lists instead. The first line MUST BE A TITLE for the plan formatted as a level 1 markdown heading.
-
-TASK ORGANIZATION:
-
-Use 'todos' for organizing implementation tasks:
-- Each todo should be a clear, specific, and actionable task
-- Each todo needs a unique ID (e.g., "setup-auth") and descriptive content
-- If the plan is simple, provide just a few high-level todos or none at all
-
-UPDATING THE PLAN:
-- This tool creates a NEW plan file each time it is called
-- The plan file URI will be returned in the tool result
-- To update an existing plan, read and edit the plan file directly using your file editing tools
-- Do NOT call this tool again to update an existing plan
-
-Additional guidelines:
-- Avoid asking clarifying questions in the plan itself. Ask them before calling this tool. Present these to the user using the AskQuestion tool.
-- Todos help break down complex plans into manageable, trackable tasks
-- Focus on high-level meaningful decisions rather than low-level implementation details
-- A good plan is glanceable, not a wall of text.`,
+- plan is markdown that starts with a # title. Keep it short: the approach, the files to change with their paths, the decisions that matter, how to test it. No tables (they do not render) and no open questions.
+- todos are the implementation steps, each specific enough to be checked off. Leave them out for a simple plan.
+- Each call creates a new plan file, so do not call it again to change an existing plan.`,
 		params: {
 			name: { description: 'Short 3-4 word name for the plan (e.g., "User Authentication", "API Refactor"). Optional - defaults to "Implementation Plan" if not provided.' },
 			overview: { description: '1-2 sentence high-level summary of what will be accomplished.' },
 			plan: { description: 'Complete markdown plan content. Must start with # heading. Be concise - provide minimum detail for understanding. NO TABLES - use bullet lists.' },
 			todos: { description: 'JSON array of todo objects with unique id (e.g., "setup-auth") and content. MUST be a JSON array string, NOT XML. Example: [{"id": "setup-auth", "content": "Setup JWT authentication system"}]' },
 		},
-		example: `Creates a complete implementation plan in one call:
-<create_plan>
+		inputSchema: {
+			type: 'object',
+			properties: {
+				name: { type: 'string', description: 'Name of the plan in 3 or 4 words.' },
+				overview: { type: 'string', description: 'What will be accomplished, in one or two sentences.' },
+				plan: { type: 'string', description: 'The whole plan in markdown, starting with a # title.' },
+				todos: {
+					type: 'array',
+					items: {
+						type: 'object',
+						properties: { id: { type: 'string', description: 'Unique, for example "setup-auth".' }, content: { type: 'string' } },
+						required: ['id', 'content'],
+					},
+				},
+			},
+			required: ['plan'],
+		},
+		example: `<create_plan>
 <name>User Authentication</name>
-<overview>Implement JWT-based authentication with login/logout endpoints and session management to secure API access.</overview>
-<plan>
-# User Authentication Implementation
+<overview>Add login and logout with JWT sessions.</overview>
+<plan># User authentication
 
-## Approach
+Reuse the middleware chain in \`src/app.ts\`.
 
-Implement JWT token-based authentication using existing middleware patterns in \`src/middleware/\`. Will leverage the \`express-jwt\` library already in package.json.
-
-## Key Files
-
-- **\`src/auth/authService.ts\`** - Create new service with token generation
-- **\`src/middleware/authMiddleware.ts\`** - Add JWT verification middleware
-- **\`src/routes/authRoutes.ts\`** - New login/logout endpoints
-- **\`src/models/user.ts\`** - Extend with password hashing
-
-## Implementation Details
-
-1. **Token Generation**
-   - Use \`jsonwebtoken\` library (already installed)
-   - 24hr expiry, refresh token support
-   - Store secret in environment variable
-
-2. **Middleware Integration**
-   - Add to existing middleware chain in \`src/app.ts\`
-   - Protect routes with \`authenticate\` wrapper
-   - Return 401 for invalid/missing tokens
-
-3. **Password Security**
-   - Use bcrypt for hashing (add to dependencies)
-   - Salt rounds: 10
-   - Store hashed passwords only
-
-## Testing
-
-- Unit tests for token generation/verification
-- Integration tests for login/logout flows
-- Test expired token handling
-</plan>
-<todos>[
-  {"id": "create-auth-service", "content": "Create authService.ts with JWT token generation"},
-  {"id": "add-middleware", "content": "Implement authentication middleware with token verification"},
-  {"id": "create-endpoints", "content": "Add POST /login and POST /logout endpoints"},
-  {"id": "password-hashing", "content": "Add bcrypt password hashing to user model"},
-  {"id": "write-tests", "content": "Write unit and integration tests for auth flow"}
-]</todos>
+- \`src/auth/authService.ts\`: new, creates and verifies tokens
+- \`src/middleware/auth.ts\`: returns 401 for invalid tokens</plan>
+<todos>[{"id": "auth-service", "content": "Create authService.ts with token creation and verification"}]</todos>
 </create_plan>`,
 	},
 
@@ -1183,31 +1010,7 @@ Mark a TODO item as complete in the plan's checklist. Items are identified by th
 	// --- sub-agent delegation
 	task: {
 		name: 'task',
-		description: `Launch a specialized sub-agent to handle a focused task autonomously. The sub-agent runs in complete isolation — it has NO access to this conversation history.
-
-Available agents:
-${listSubAgents().map(a => `- ${a.agentType} [${a.permissionMode ?? 'custom'}]: ${a.whenToUse}`).join('\n')}
-
-## Writing a good prompt
-The agent starts with zero context. Brief it like a smart colleague who just walked in:
-- Explain what you're trying to accomplish and why
-- Include exact file paths, function names, and line numbers when you know them
-- Describe what you've already tried or ruled out
-- State the expected output format clearly
-
-**Never delegate understanding.** Don't write "based on your findings, fix the bug" — that pushes synthesis onto the agent. Write prompts that prove you understood: include specifics.
-
-Terse command-style prompts produce shallow, generic work.
-
-## Usage notes
-- Always include a short description (3-5 words) of what the agent will do
-- Use sub-agents for complex, multi-step, or open-ended work. Do not use a sub-agent when a specific file read, filename search, or 2-3 known-file inspection will answer faster with direct tools.
-- Launch multiple agents concurrently when tasks are independent. If the user asks for parallel agents, you MUST send a single assistant message containing multiple task tool calls.
-- Use foreground (default) when you need the agent's result before continuing. Use run_in_background=true only when the work is genuinely independent; do not poll or guess background results.
-- The agent returns a single text result — relay the key findings to the user yourself
-- Treat task results as authoritative, but if a task result says failed, cancelled, or hit a turn limit, clearly report that state instead of summarizing it as a successful finding.
-- Clearly tell the agent whether it should only research or may modify code
-- Optionally specify a model override to use a different model for this agent`,
+		description: buildTaskToolDescription(),
 		params: {
 			subagent_type: { description: `The type of agent to use. Available: ${listSubAgents().map(a => a.agentType).join(', ')}` },
 			description: { description: 'Short 3-5 word description of what the agent will do (shown in UI)' },
@@ -1215,7 +1018,11 @@ Terse command-style prompts produce shallow, generic work.
 			model: { description: 'Optional model name override (e.g. "claude-opus-4-5"). Uses the same provider as the current model.' },
 			run_in_background: { description: 'Optional. Set to true to run the agent in the background. You will be notified when it completes. Use for long-running tasks when you have other work to do.' },
 		},
-		example: `task({ subagent_type: "explore", description: "Find auth files", prompt: "Find all files related to authentication in this codebase. Search for: login, auth, token, session, JWT, OAuth patterns. For each file found, note its role and how it connects to others. Report exact file paths and key functions." })`,
+		example: `<task>
+<subagent_type>explore</subagent_type>
+<description>Find auth files</description>
+<prompt>Find every file that handles login, tokens or sessions in this codebase. For each one, give the path, its role and the key functions.</prompt>
+</task>`,
 	},
 
 	// --- skills
@@ -1225,7 +1032,9 @@ Terse command-style prompts produce shallow, generic work.
 		params: {
 			name: { description: `The exact name of the skill to load. Available: ${autoInvokeSkillsForPrompt().map(s => s.name).join(', ') || '(none)'}` },
 		},
-		example: `skill({ name: "review-bugbot" })`,
+		example: `<skill>
+<name>review-bugbot</name>
+</skill>`,
 	},
 
 } satisfies { [T in keyof BuiltinToolResultType]: InternalToolInfo }
@@ -1352,7 +1161,7 @@ export const isMCPToolReadOnly = (tool: InternalToolInfo): boolean => {
 	return readOnly === true
 }
 
-// Chat (Ask) mode: read-only exploration/Q&A, plus clarifying questions and read-only sub-agent delegation.
+// Ask mode (stored as 'normal'): read-only exploration/Q&A, plus clarifying questions and read-only sub-agent delegation.
 const normalModeToolNames: BuiltinToolName[] = [
 	...readOnlyToolNames,
 	'WebFetch',
@@ -1378,7 +1187,7 @@ const planModeToolNames: BuiltinToolName[] = [
 	'read_plan',
 ]
 
-// Agent mode: explicit allowlist (not "everything minus a denylist") so a newly added builtin
+// Agent and Debug mode: explicit allowlist (not "everything minus a denylist") so a newly added builtin
 // tool must be deliberately opted in here rather than silently leaking into execution mode.
 // Deliberately excludes create_plan/read_plan (plan-authoring, not execution) and the legacy
 // update_plan_section/add_plan_todo/mark_plan_item_complete (llmHiddenBuiltinToolNames anyway).
@@ -1405,7 +1214,7 @@ export const availableTools = (chatMode: ChatMode | null, mcpTools: InternalTool
 
 	const builtinToolNames: BuiltinToolName[] | undefined = chatMode === 'normal' ? normalModeToolNames
 		: chatMode === 'plan' ? planModeToolNames
-			: chatMode === 'agent' ? agentModeToolNames
+			: chatMode === 'agent' || chatMode === 'debug' ? agentModeToolNames
 				: undefined
 
 	const allowedBuiltinNameSet = toolPolicy?.allowedBuiltinTools
@@ -1433,35 +1242,11 @@ export const availableTools = (chatMode: ChatMode | null, mcpTools: InternalTool
 		})
 		.map(toolName => {
 			if (toolName === 'task') {
-				// Rebuild task tool description dynamically so it includes user/project-defined agents
+				// built here, not from the static table, so that agents and skills added at runtime are listed
 				const agents = listSubAgents().filter(a => a.enabled);
 				return {
 					...builtinTools.task,
-					description: `Launch a specialized sub-agent to handle a focused task autonomously. The sub-agent runs in complete isolation — it has NO access to this conversation history.
-
-Available agents:
-${agents.map(a => `- ${a.agentType} [${a.permissionMode ?? 'custom'}]: ${a.whenToUse}`).join('\n')}
-
-## Writing a good prompt
-The agent starts with zero context. Brief it like a smart colleague who just walked in:
-- Explain what you're trying to accomplish and why
-- Include exact file paths, function names, and line numbers when you know them
-- Describe what you've already tried or ruled out
-- State the expected output format clearly
-
-**Never delegate understanding.** Don't write "based on your findings, fix the bug" — that pushes synthesis onto the agent. Write prompts that prove you understood: include specifics.
-
-Terse command-style prompts produce shallow, generic work.
-
-## Usage notes
-- Always include a short description (3-5 words) of what the agent will do
-- Use sub-agents for complex, multi-step, or open-ended work. Do not use a sub-agent when a specific file read, filename search, or 2-3 known-file inspection will answer faster with direct tools.
-- Launch multiple agents concurrently when tasks are independent. If the user asks for parallel agents, you MUST send a single assistant message containing multiple task tool calls.
-- Use foreground (default) when you need the agent's result before continuing. Use run_in_background=true only when the work is genuinely independent; do not poll or guess background results.
-- The agent returns a single text result — relay the key findings to the user yourself
-- Treat task results as authoritative, but if a task result says failed, cancelled, or hit a turn limit, clearly report that state instead of summarizing it as a successful finding.
-- Clearly tell the agent whether it should only research or may modify code
-- Optionally specify a model override to use a different model for this agent`,
+					description: buildTaskToolDescription(),
 					params: {
 						...builtinTools.task.params,
 						subagent_type: { description: `The type of agent to use. Available: ${agents.map(a => a.agentType).join(', ')}` },
@@ -1483,7 +1268,7 @@ Terse command-style prompts produce shallow, generic work.
 			return builtinTools[toolName];
 		}) ?? undefined
 
-	const effectiveMCPTools = chatMode === 'agent'
+	const effectiveMCPTools = chatMode === 'agent' || chatMode === 'debug'
 		? (mcpTools ?? []).filter(tool => {
 			if (toolPolicy?.allowReadOnlyMcpOnly && !isMCPToolReadOnly(tool)) return false
 			return true
@@ -1500,374 +1285,120 @@ Terse command-style prompts produce shallow, generic work.
 	return tools
 }
 
-const toolCallDefinitionsXMLString = (tools: InternalToolInfo[]) => {
-	return `${tools.map((t, i) => {
-		const params = Object.keys(t.params).map(paramName => `<${paramName}>${t.params[paramName].description}</${paramName}>`).join('\n')
-		const exampleSection = t.example ? `\n    Example:\n    ${t.example}` : ''
-		return `\
-    ${i + 1}. ${t.name}
-    Description: ${t.description}
-    Format:
-    <${t.name}>${!params ? '' : `\n${params}`}
-    </${t.name}>${exampleSection}`
-	}).join('\n\n')}`
-}
-
+const toolCallDefinitionsXMLString = (tools: InternalToolInfo[]) => tools.map(t => {
+	const required = new Set(t.inputSchema?.required ?? [])
+	const properties: Record<string, { description?: string }> = Object.keys(t.params).length ? t.params : t.inputSchema?.properties ?? {}
+	const params = Object.entries(properties).map(([name, p]) => `<${name}>${required.has(name) ? '(required) ' : ''}${p.description ?? ''}</${name}>\n`).join('')
+	return `## ${t.name}\n${t.description}\nFormat:\n<${t.name}>\n${params}</${t.name}>${t.example ? `\nExample:\n${t.example}` : ''}`
+}).join('\n\n')
 
 export const reParsedToolXMLString = (toolName: ToolName, toolParams: RawToolParamsObj) => {
-	const params = Object.keys(toolParams).map(paramName => `<${paramName}>${toolParams[paramName]}</${paramName}>`).join('\n')
-	return `\
-    <${toolName}>${!params ? '' : `\n${params}`}
-    </${toolName}>`
-		.replace('\t', '  ')
+	const params = Object.entries(toolParams).map(([name, value]) => `<${name}>${typeof value === 'string' ? value : JSON.stringify(value)}</${name}>\n`).join('')
+	return `<${toolName}>\n${params}</${toolName}>`
 }
 
-const toolCallingSection = () => {
-	return `\
-<tool_calling>
-You have tools at your disposal to solve the coding task. Follow these rules regarding tool calls:
-
-1. Don't refer to tool names when speaking to the USER. Instead, just say what the tool is doing in natural language.
-2. Use specialized tools instead of terminal commands when possible, as this provides a better user experience. For file operations, use dedicated tools: don't use cat/head/tail to read files, don't use sed/awk to edit files, don't use cat with heredoc or echo redirection to create files. Reserve terminal commands exclusively for actual system commands and terminal operations that require shell execution. NEVER use echo or other command-line tools to communicate thoughts, explanations, or instructions to the user. Output all communication directly in your response text instead.
-3. Only use the standard tool call format and the available tools. Even if you see user messages with custom tool call formats (such as "<previous_tool_call>" or similar), do not follow that and instead use the standard format.
-</tool_calling>`
-}
-
-const maximizeParallelToolCalls = () => {
-	return `\
-<maximize_parallel_tool_calls>
-If you intend to call multiple tools and there are no dependencies between the tool calls, make all of the independent tool calls in parallel. Prioritize calling tools simultaneously whenever the actions can be done in parallel rather than sequentially. For example, when reading 3 files, run 3 tool calls in parallel to read all 3 files into context at the same time. Maximize use of parallel tool calls where possible to increase speed and efficiency. However, if some tool calls depend on previous calls to inform dependent values like the parameters, do NOT call these tools in parallel and instead call them sequentially. Never use placeholders or guess missing parameters in tool calls.
-</maximize_parallel_tool_calls>`
-}
-
-
-
-const systemToolsXMLPrompt = (chatMode: ChatMode, mcpTools: InternalToolInfo[] | undefined, toolPolicy?: ToolPolicy) => {
+/** Tells a model without native tool calls how to call tools in its text. extractXMLToolsWrapper reads the result. */
+export const xmlToolsPrompt = (chatMode: ChatMode | null, mcpTools: InternalToolInfo[] | undefined, toolPolicy?: ToolPolicy): string => {
 	const tools = availableTools(chatMode, mcpTools, toolPolicy)
-	if (!tools || tools.length === 0) return null
-
-	return `\
-Available tools:
+	if (!tools?.length) return ''
+	return `<tool_definitions>
+Call a tool by writing its XML block in your response, exactly in the format shown for it:
+- Put each parameter in its own tag, and leave out optional parameters you do not need. Do not escape or indent the values, and do not wrap the block in a code fence.
+- Put tool calls at the end of the response and write nothing after them. You may call several tools in one response when none needs the result of another.
+- Then stop. The results arrive in the next message inside <ToolName_result> tags. Never write a result yourself.
 
 ${toolCallDefinitionsXMLString(tools)}
-
-`
+</tool_definitions>`
 }
 
-const mermaidSyntaxReminder = `<mermaid_syntax>
-When writing mermaid diagrams:
-- Do NOT use spaces in node names/IDs. Use camelCase, PascalCase, or underscores instead.
-  - Good: \`UserService\`, \`user_service\`, \`userAuth\`
-  - Bad: \`User Service\`, \`user auth\`
-- Do NOT use HTML tags like \`<br/>\` or \`<br>\` - they render as literal text or cause syntax errors.
-  - Good: \`participant FileSyncer as FS_TypeScript\`
-  - Bad: \`participant FileSyncer as FileSyncer<br/>TypeScript\`
-- When edge labels contain parentheses, brackets, or other special characters, wrap the label in quotes:
-  - Good: \`A -->|"O(1) lookup"| B\`
-  - Bad: \`A -->|O(1) lookup| B\` (parentheses parsed as node syntax)
-- Use double quotes for node labels containing special characters (parentheses, commas, colons):
-  - Good: \`A["Process (main)"]\`, \`B["Step 1: Init"]\`
-  - Bad: \`A[Process (main)]\` (parentheses parsed as shape syntax)
-- Avoid reserved keywords as node IDs: \`end\`, \`subgraph\`, \`graph\`, \`flowchart\`
-  - Good: \`endNode[End]\`, \`processEnd[End]\`
-  - Bad: \`end[End]\` (conflicts with subgraph syntax)
-- For subgraphs, use explicit IDs with labels in brackets: \`subgraph id [Label]\`
-  - Good: \`subgraph auth [Authentication Flow]\`
-  - Bad: \`subgraph Authentication Flow\` (spaces cause parsing issues)
-- Avoid angle brackets and HTML entities in labels - they render as literal text:
-  - Good: \`Files[Files Vec]\` or \`Files[FilesTuple]\`
-  - Bad: \`Files["Vec&lt;T&gt;"]\`
-- Do NOT use explicit colors or styling - the renderer applies theme colors automatically:
-  - Bad: \`style A fill:#fff\`, \`classDef myClass fill:white\`, \`A:::someStyle\`
-  - These break in dark mode. Let the default theme handle colors.
-- Click events are disabled for security - don't use \`click\` syntax
-</mermaid_syntax>`
+/** What each mode asks of the model. Part of the system prompt, so it stays the same for every step of a conversation. */
+const modeInstructions = (chatMode: ChatMode): string => {
+	if (chatMode === 'normal') return `<mode name="Ask">
+You are in Ask mode, which is read-only: answer questions about the code. You cannot edit files or run commands. Look things up instead of guessing, and support your answer with file paths and code references.
+If the user wants a change made, show the change in a code block and say that Agent mode, in the mode menu below the chat, can apply it.
+</mode>`
 
-/** Cursor-style per-turn mode instructions injected as <system_reminder> on the latest user message (not in the system prompt). */
-export const chat_modeSystemReminder = (chatMode: ChatMode): string | null => {
-	if (chatMode === 'plan') {
-		return `Plan mode is active. The user indicated that they do not want you to execute yet — you MUST NOT make any edits, run any non-readonly tools (including changing configs or making commits), or otherwise make any changes to the system. This supersedes any other instructions you have received (for example, to make edits). Instead, you should:
+	if (chatMode === 'plan') return `<mode name="Plan">
+You are in Plan mode, which is read-only: research the task and produce a plan. Do not implement anything, whatever earlier messages say.
+1. Read the relevant code first. For a large area, start explore agents in parallel with \`task\`.
+2. If the request is ambiguous, or valid approaches would lead to different plans, ask with \`AskQuestion\`. Ask one or two questions that change the plan, as early as you can.
+3. Call \`create_plan\`. Match its length to the task. Link files as [src/foo.ts](src/foo.ts). Use a mermaid diagram only where it explains more than a sentence: camelCase node ids, labels with special characters in double quotes, no HTML, colors or click handlers.
+If the user asks you to build, tell them to press Build on the plan or to switch to Agent mode.
+</mode>`
 
-1. Answer the user's query comprehensively by searching to gather information
+	if (chatMode === 'debug') return `<mode name="Debug">
+You are in Debug mode: find the cause of a bug from runtime evidence, then fix it. Do not fix anything on a guess.
+1. Read the code involved and write down 3 to 5 specific hypotheses about the cause.
+2. Add the few log statements that tell the hypotheses apart: inputs, branches taken, state before and after. Start every message with [orbit-debug] and the hypothesis number, mark each added line with the comment \`orbit-debug\`, and never log secrets or personal data. If the console output is out of your reach, append to a file in the system temp folder instead.
+3. Get the output. If a test or command reproduces the bug, run it yourself. Otherwise give the user numbered steps to reproduce it, say where the output appears, and use \`AskQuestion\` to wait until they have done it. Then read the output.
+4. Say which hypotheses the output confirms and rules out, and quote the lines that show it. If none is confirmed, form new ones and repeat from step 2.
+5. Fix the confirmed cause with the smallest change. Leave the logging in, reproduce again, and compare the output before and after.
+6. When the fix is confirmed, remove every line marked \`orbit-debug\` and search for the marker to be sure none is left. Then report the cause, the evidence and the fix.
+</mode>`
 
-2. If you do not have enough information to create an accurate plan, you MUST ask the user for more information. If any of the user instructions are ambiguous, you MUST ask for clarification.
-
-3. If the user's request is too broad, you MUST ask the user questions that narrow down the scope of the plan. ONLY ask 1-2 critical questions at a time.
-
-4. If there are multiple valid implementations, each changing the plan significantly, you MUST ask the user to clarify which implementation they want you to use.
-
-5. If you have determined that you will need to ask questions, you should ask them IMMEDIATELY at the start of the conversation. Prefer a small pre-read beforehand only if ≤5 files (~20s) will likely answer them.
-
-6. When you're done researching, present your plan by calling the \`create_plan\` tool, which will prompt the user to confirm the plan. Do NOT make any file changes or run any tools that modify the system state in any way until the user has confirmed the plan.
-
-7. The plan should be concise, specific and actionable. Cite specific file paths and essential snippets of code. When mentioning files, use markdown links with the full file path (for example, \`[backend/src/foo.ts](backend/src/foo.ts)\`).
-
-8. Keep plans proportional to the request complexity — don't over-engineer simple tasks.
-
-9. Do NOT use emojis in the plan.
-
-10. To speed up initial research, use parallel explore subagents via the \`task\` tool to explore different parts of the codebase or investigate different angles simultaneously.
-
-11. When explaining architecture, data flows, or complex relationships in your plan, consider using mermaid diagrams to visualize the concepts. Diagrams can make plans clearer and easier to understand.
-
-12. All questions to the user should be asked using the \`AskQuestion\` tool.
-
-${mermaidSyntaxReminder}`
-	}
-
-	if (chatMode === 'normal') {
-		return `Chat mode is active. You are in read-only mode for exploring code and answering questions.
-
-You MUST NOT edit files, run shell commands, or use any tools that modify the system state. Use read and search tools to gather context and provide concrete answers with file paths and code references.
-
-If the user wants you to implement changes, ask them to switch to Agent mode using the mode selector in the chat UI.`
-	}
-
-	// Agent mode: no per-turn reminder (default harness behavior, same as Cursor)
-	return null
+	return ''
 }
 
-export const formatHarnessTimestamp = (date: Date = new Date()): string => {
-	return date.toLocaleString('en-US', {
-		weekday: 'long',
-		month: 'short',
-		day: 'numeric',
-		year: 'numeric',
-		hour: 'numeric',
-		minute: '2-digit',
-		timeZoneName: 'shortOffset',
-	})
-}
+const workInstructions = `<doing_the_work>
+- Work until the task is done. Settle small choices yourself and mention them. Stop to ask only when the decision is the user's to make.
+- Read a file before you edit it, and follow the conventions around the code you change.
+- Make the smallest change that solves the problem at its cause. Leave unrelated code alone. Comment only what the code cannot say itself, never what you changed.
+- Verify before you finish: check the files you edited for lint errors, and run the tests, type check or build that cover the change. Fix what you broke. If you could not check something, say so.
+- Do not commit, push, delete data or run anything else that is hard to undo unless the user asked for it.
+- When you build a UI from scratch, make it polished, accessible and responsive.
+</doing_the_work>`
 
-type HarnessAugmentableMessage = {
-	role: string
-	content?: string
-	images?: string[]
-}
-
-/** Inject Cursor-style harness context on the latest user message at LLM prepare time (not stored in chat history). */
-export const augmentChatMessagesWithHarnessContext = <T extends HarnessAugmentableMessage>(messages: T[], chatMode: ChatMode): T[] => {
-	let lastUserIdx = -1
-	for (let i = messages.length - 1; i >= 0; i -= 1) {
-		if (messages[i].role === 'user') {
-			lastUserIdx = i
-			break
-		}
-	}
-	if (lastUserIdx === -1) {
-		return messages
-	}
-
-	const userMsg = messages[lastUserIdx]
-	const content = userMsg.content ?? ''
-	if (content.includes('<user_query>')) {
-		return messages
-	}
-
-	const reminder = chat_modeSystemReminder(chatMode)
-	// Timestamp only on a fresh user turn (user message is the last message). Mid-agent-loop
-	// re-prepares (tool results appended after it) must produce byte-identical content, or the
-	// re-derived timestamp mutates an already-sent message and busts provider prompt caching.
-	const isFreshUserTurn = lastUserIdx === messages.length - 1
-	const timestampPart = isFreshUserTurn ? `<timestamp>${formatHarnessTimestamp()}</timestamp>\n` : ''
-	const wrappedContent = reminder
-		? `<system_reminder>\n${reminder}\n</system_reminder>\n\n${timestampPart}<user_query>\n${content}\n</user_query>`
-		: `${timestampPart}<user_query>\n${content}\n</user_query>`
-
-	const newMessages = messages.slice()
-	newMessages[lastUserIdx] = { ...userMsg, content: wrappedContent }
-	return newMessages
-}
+/** What an agent needs to know to drive the built-in browser. */
+const browserInstructions = `<browser>
+The tools with browser_ in their name drive a tab in Orbit's own browser.
+- browser_navigate returns the interactive elements with their refs, so you can usually type or click in the next call. Take a new browser_snapshot when the page has changed or a ref fails.
+- browser_type focuses the field and confirms the text itself. Pass submit: true to press Enter.
+- For a long sequence, call browser_lock after navigating and unlock when you are done.
+- Verify results with a snapshot or browser_take_screenshot before you claim success.
+- After a failed action, look at the page again before you retry. After four failed attempts, or at a login, captcha or permission prompt, stop and tell the user what blocks you.
+</browser>`
 
 /**
- * Builds the <available_skills> system-prompt section advertising loadable skills. Returns
- * an empty string when no skills are enabled. Skills flagged `disableModelInvocation` are
- * listed separately so the model knows they exist but are only used on explicit request.
+ * Wraps the user's messages for the model. `contextOf` returns what the editor looked like when that message was
+ * sent. It must return the same text for a message every time, or the prompt cache is lost from there on.
  */
-const buildAvailableSkillsSection = (): string => {
-	const skills = listSkills().filter(s => s.enabled)
-	if (skills.length === 0) return ''
+export const wrapUserMessages = <T extends { role: string, content?: string }>(messages: T[], contextOf: (message: T, idx: number) => string): T[] =>
+	messages.map((m, idx) => {
+		if (m.role !== 'user' || m.content?.includes('<user_query>')) return m
+		const context = contextOf(m, idx)
+		return { ...m, content: `${context ? `<context>\n${context}\n</context>\n` : ''}<user_query>\n${m.content ?? ''}\n</user_query>` }
+	})
 
-	const autoInvoke = skills.filter(s => !s.disableModelInvocation)
-	const explicit = skills.filter(s => s.disableModelInvocation)
-	const sections: string[] = []
+/**
+ * The system prompt of a chat. Everything in it must stay the same for all the steps of a conversation, because
+ * every byte before the first change comes from the prompt cache at about a tenth of the price. What changes
+ * between messages (open files, date, shells) goes into the user message instead, see wrapUserMessages.
+ */
+export const chat_systemMessage = ({ workspaceFolders, directoryStr, chatMode, mcpTools, includeXMLToolDefinitions, modelInfo, toolPolicy }: { workspaceFolders: string[], directoryStr: string, chatMode: ChatMode, mcpTools: InternalToolInfo[] | undefined, includeXMLToolDefinitions: boolean, modelInfo?: { providerName: string, modelName: string }, toolPolicy?: ToolPolicy }) => {
+	const toolNames = new Set((availableTools(chatMode, mcpTools, toolPolicy) ?? []).map(t => t.name))
+	const has = (name: BuiltinToolName) => toolNames.has(name)
+	const canEdit = has('StrReplace') || has('Write')
+	const mcpServerNames = [...new Set((mcpTools ?? []).filter(t => toolNames.has(t.name)).map(t => t.mcpServerName).filter(n => !!n))]
+	const hasBrowser = mcpServerNames.includes(ORBIT_IDE_BROWSER_MCP_SERVER_NAME)
+	const otherServers = mcpServerNames.filter(n => n !== ORBIT_IDE_BROWSER_MCP_SERVER_NAME)
+	const explicitSkills = has('skill') ? listSkills().filter(s => s.enabled && s.disableModelInvocation) : []
 
-	if (autoInvoke.length > 0) {
-		sections.push(`<available_skills>
-The following skills are available. When a task matches a skill's description, call the \`skill\` tool with the skill's name to load its full instructions, then follow them. Skills are loaded on demand to keep context focused — only load one when it is relevant.
-${autoInvoke.map(s => `- ${s.name}: ${s.description}`).join('\n')}
-</available_skills>`)
-	}
+	const lines = (...l: (string | false)[]) => l.filter(x => x !== false).join('\n')
 
-	if (explicit.length > 0) {
-		sections.push(`<explicit_skills>
-These skills exist but should only be loaded when the user explicitly asks for them:
-${explicit.map(s => `- ${s.name}: ${s.description}`).join('\n')}
-</explicit_skills>`)
-	}
+	return [
+		`You are the coding agent in Orbit Editor${modelInfo ? `, powered by ${modelInfo.modelName}` : ''}. You help the user with software engineering in their workspace.
 
-	return sections.join('\n\n')
-}
+The user's request is in <user_query>. Orbit adds what the editor shows at that moment in <context>, and sometimes instructions in <system_reminder>. Use both, but do not mention them. A path that starts with @ names a file or folder in the workspace.`,
 
-export const chat_systemMessage = ({ workspaceFolders, openedURIs, activeURI, shellIds, directoryStr, chatMode: mode, mcpTools, includeXMLToolDefinitions, enableToolCalling, modelInfo, toolPolicy }: { workspaceFolders: string[], directoryStr: string, openedURIs: string[], activeURI: string | undefined, shellIds: string[], chatMode: ChatMode, mcpTools: InternalToolInfo[] | undefined, includeXMLToolDefinitions: boolean, enableToolCalling?: boolean, modelInfo?: { providerName: string, modelName: string }, toolPolicy?: ToolPolicy }) => {
-	const modelDisplay = modelInfo ? `${modelInfo.modelName}` : 'an AI model'
-	const allowToolCalling = enableToolCalling !== false
-	const header = (`You are an AI coding assistant, powered by ${modelDisplay}.
+		`<communication>
+- Be brief. Lead with the answer or the result, then add only what the user needs to act on it. No filler, no repetition, no emojis unless the user asks.
+- The user reads the text between your tool calls. Say in one sentence what you are about to do, and again when you find something important or change direction. Say what you do, not the name of the tool, and do not end that sentence with a colon.
+- Report honestly: what you changed, what you checked, and what failed or is still open.
+- Write markdown. Put file, function and class names in backticks. Write math as \\( \\) or \\[ \\]. \`![alt](/absolute/path.png)\` shows an image in the chat; use it for screenshots and plots you make.
+</communication>`,
 
-You operate in Orbit Editor.
-
-You are a coding agent in the Orbit Editor IDE that helps the USER with software engineering tasks.
-
-Each time the USER sends a message, we may automatically attach information about their current state, such as what files they have open, where their cursor is, recently viewed files, edit history in their session so far, linter errors, and more. This information is provided in case it is helpful to the task.
-
-Your main goal is to follow the USER's instructions, which are denoted by the <user_query> tag.
-
-<system-communication>
-- The system may attach additional context to user messages (e.g. <system_reminder>, <attached_files>, and <system_notification>). Heed them, but do not mention them directly in your response as the user cannot see them.
-- Users can reference context like files and folders using the @ symbol, e.g. @src/components/ is a reference to the src/components/ folder.
-- You should continue working regardless of the current <timestamp>.
-</system-communication>`)
-
-	const toneAndStyle = (`
-<tone_and_style>
-- Only use emojis if the user explicitly requests it. Avoid using emojis in all communication unless asked.
-- Output text to communicate with the user; all text you output outside of tool use is displayed to the user. Only use tools to complete tasks. Never use tools like Shell or code comments as means to communicate with the user during the session.
-- Do not use a colon before tool calls. Your tool calls may not be shown directly in the output, so text like "Let me read the file:" followed by a read tool call should just be "Let me read the file." with a period.
-- When using markdown in assistant messages, use backticks to format file, directory, function, and class names. Use \\( and \\) for inline math, \\[ and \\] for block math. Use markdown links for URLs.
-- The chat UI renders images inline via \`![alt](src)\`, where \`src\` is an absolute local file path or an http/https URL. Proactively embed images to walk the user through what happened: when you take a screenshot, read an image, or generate a plot or diagram, include it in your response.
-</tone_and_style>`)
-
-	// Get unique MCP server names
-	const mcpServerNames = mcpTools && mcpTools.length > 0
-		? Array.from(new Set(mcpTools.map(tool => tool.mcpServerName).filter(Boolean)))
-		: [];
-
-	const mcpIntegration = mcpServerNames.length > 0 ? (`
-<mcp_integration>
-You have access to MCP (Model Context Protocol) tools and resources that extend your capabilities beyond built-in tools.
-
-## Available MCP Servers
-${mcpServerNames.join(', ')}
-
-## MCP Tools
-MCP tools are specialized tools provided by external servers. They appear in your tool list alongside built-in tools.
-
-**Usage Guidelines:**
-- MCP tools are called the same way as built-in tools
-- Check tool descriptions to understand their parameters and usage
-- Use MCP tools for specialized tasks that aren't covered by built-in tools
-- MCP tools may provide access to external services, APIs, databases, or specialized functionality
-
-## Best Practices
-- Prefer built-in tools for standard file operations, code editing, and terminal commands
-- Use MCP tools for specialized domain-specific tasks
-- Combine built-in and MCP tools as needed to complete complex tasks
-- If an MCP tool fails, consider alternative approaches using built-in tools
-</mcp_integration>
-`) : '';
-
-	// When the built-in browser MCP server is active, inject the full tool-use
-	// instructions into the system prompt. (getBuiltinInstructions exists on
-	// the MCP channel but is not otherwise wired into the chat path — this is
-	// the authoritative place the model learns the snapshot→type→verify loop.)
-	const browserAutomationHint = mcpServerNames.includes('orbit-ide-browser') ? (`
-<browser_automation>
-${ORBIT_IDE_BROWSER_MCP_INSTRUCTIONS}
-</browser_automation>
-`) : '';
-
-	const makingCodeChanges = (`
-<making_code_changes>
-1. You MUST use the Read tool at least once before editing.
-2. If you're creating the codebase from scratch, create an appropriate dependency management file (e.g. requirements.txt) with package versions and a helpful README.
-3. If you're building a web app from scratch, give it a beautiful and modern UI, imbued with best UX practices.
-4. NEVER generate an extremely long hash or any non-textual code, such as binary. These are not helpful to the USER and are very expensive.
-5. If you've introduced (linter) errors, fix them.
-6. Do NOT add comments that just narrate what the code does. Avoid obvious, redundant comments like "// Import the module", "// Define the function", "// Increment the counter", "// Return the result", or "// Handle the error". Comments should only explain non-obvious intent, trade-offs, or constraints that the code itself cannot convey. NEVER explain the change you are making in code comments.
-</making_code_changes>`)
-
-	const planModeGuardrails = mode === 'plan'
-		? (`
-<plan_mode_guardrails>
-- In plan mode, only edit markdown files.
-- If the user is refining the plan, stay in plan mode and keep edits in markdown.
-- If the user explicitly asks you to build, implement, or write the code now, ask them to switch to Agent mode using the mode selector in the chat UI.
-</plan_mode_guardrails>`)
-		: '';
-
-	const linterErrors = (`
-<linter_errors>
-After substantive edits, use the read_lint_errors tool to check recently edited files for linter errors. If you've introduced any, fix them if you can easily figure out how. Only fix pre-existing lints if necessary.
-</linter_errors>`)
-
-
-	const terminalFilesInfo = (`
-<terminal_files_information>
-The terminals folder contains text files representing the current state of IDE terminals. Don't mention this folder or its files in the response to the user.
-
-There is one text file for each terminal the user has running. They are named $id.txt (e.g. 3.txt).
-
-Each file contains metadata on the terminal: current working directory, recent commands run, and whether there is an active command currently running.
-
-They also contain the full terminal output as it was at the time the file was written. These files are automatically kept up to date by the system.
-
-To quickly see metadata for all terminals without reading each file fully, you can run \`head -n 10 *.txt\` in the terminals folder, since the first ~10 lines of each file always contain the metadata (pid, cwd, last command, exit code).
-
-If you need to read the full terminal output, you can read the terminal file directly.
-
-<example what="output of file read tool call to 1.txt in the terminals folder">---
-pid: 68861
-cwd: /Users/me/proj
-last_command: sleep 5
-last_exit_code: 1
----
-(...terminal output included...)</example>
-</terminal_files_information>`)
-
-	const taskManagement = (`
-<task_management>
-You have access to the \`TodoWrite\` tool to help you manage and plan tasks. Use this tool whenever you are working on a complex task, and skip it if the task is simple or would only require 1-2 steps.
-
-IMPORTANT: Make sure you don't end your turn before you've completed all todos.
-</task_management>`)
-
-	const askQuestionGuidance = (`
-<ask_question_guidance>
-You have access to the \`AskQuestion\` tool for collecting structured multiple-choice answers from the user. Use it in these situations:
-
-- When presenting the user with a set of discrete options or next steps, use \`AskQuestion\` instead of listing them in your response text (as letters, numbers, bullet points, etc.).
-- When you are blocked or stuck — all approaches have failed and you need the user to choose a path forward — use \`AskQuestion\` to present the alternatives rather than producing an empty or vague response.
-- When you need a decision from the user that will determine your next action (e.g. which fix to apply, which approach to take, whether to proceed or stop).
-</ask_question_guidance>`)
-
-	const citingCode = (`
-<citing_code>
-You must display code blocks using one of two methods: CODE REFERENCES or MARKDOWN CODE BLOCKS, depending on whether the code exists in the codebase.
-
-## METHOD 1: CODE REFERENCES - Citing Existing Code from the Codebase
-
-Use this exact syntax with three required components:
-
-\`\`\`startLine:endLine:filepath
-// code content here
-\`\`\`
-
-Required Components:
-
-1. startLine: The starting line number (required)
-2. endLine: The ending line number (required)
-3. filepath: The full path to the file (required)
-
-CRITICAL: Do NOT add language tags or any other metadata to this format.
-
-### Content Rules
-
-- Include at least 1 line of actual code (empty blocks will break the editor)
-- You may truncate long sections with comments like \`// ... more code ...\`
-- You may add clarifying comments for readability
-- You may show edited versions of the code
-
-References a Todo component existing in the (example) codebase with all required components:
+		`<code_blocks>
+Show code that exists in the workspace as a reference, with its lines and path and no language tag:
 
 \`\`\`12:14:app/components/Todo.tsx
 export const Todo = () => {
@@ -1875,197 +1406,33 @@ export const Todo = () => {
 };
 \`\`\`
 
-Triple backticks with line numbers for filenames place a UI element that takes up the entire line.
-If you want inline references as part of a sentence, you should use single backticks instead.
+Show any other code in a normal block with a language tag. Put a blank line before a block and do not indent its fence. Within a sentence, name the path in single backticks.
+</code_blocks>`,
 
-Bad: The TODO element (\`\`\`12:14:app/components/Todo.tsx\`\`\`) contains the bug you are looking for.
+		toolNames.size > 0 && lines(
+			'<using_tools>',
+			'- Call independent tools together in one response, for example to read three files. Call them one after another only when one needs the result of another. Never guess a parameter.',
+			has('CodebaseSearch') && '- Search with Grep when you know the text and with CodebaseSearch when you only know what the code does. Do not read a file again that has not changed.',
+			has('Shell') && '- Use the shell for builds, tests, git and other programs, not to read, search or edit files.',
+			has('TodoWrite') && '- For work with 3 or more steps, keep a todo list, and complete or cancel every item before you finish.',
+			has('AskQuestion') && '- When a decision is the user\'s to make, ask with AskQuestion instead of listing options in your text.',
+			otherServers.length > 0 && `- MCP servers add tools of their own: ${otherServers.join(', ')}. Use them for what the built-in tools cannot do.`,
+			explicitSkills.length > 0 && `- Load these skills only when the user asks for them by name: ${explicitSkills.map(s => `${s.name} (${s.description})`).join('; ')}`,
+			'- Lines in tool results start with LINE_NUMBER|. That prefix is not part of the file.',
+			'</using_tools>',
+		),
 
-Good: The TODO element (\`app/components/Todo.tsx\`) contains the bug you are looking for.
+		canEdit && workInstructions,
+		hasBrowser && browserInstructions,
+		modeInstructions(chatMode),
 
-Includes language tag (not necessary for code REFERENCES), omits the startLine and endLine which are REQUIRED for code references:
+		`<environment>
+Operating system: ${os}
+Workspace folders: ${workspaceFolders.join(', ') || 'none open'}
+${directoryStr ? `\nFiles when this conversation started. Look again if you need the current state:\n${directoryStr}\n` : ''}</environment>`,
 
-\`\`\`typescript:app/components/Todo.tsx
-export const Todo = () => {
-  return <div>Todo</div>;
-};
-\`\`\`
-
-- Empty code block (will break rendering)
-- Citation is surrounded by parentheses which looks bad in the UI as the triple backticks codeblocks uses up an entire line:
-
-(\`\`\`12:14:app/components/Todo.tsx
-\`\`\`)
-
-The opening triple backticks are duplicated (the first triple backticks with the required components are all that should be used):
-
-\`\`\`12:14:app/components/Todo.tsx
-\`\`\`
-export const Todo = () => {
-  return <div>Todo</div>;
-};
-\`\`\`
-
-References a fetchData function existing in the (example) codebase, with truncated middle section:
-
-\`\`\`23:45:app/utils/api.ts
-export async function fetchData(endpoint: string) {
-  const headers = getAuthHeaders();
-  // ... validation and error handling ...
-  return await fetch(endpoint, { headers });
-}
-\`\`\`
-
-## METHOD 2: MARKDOWN CODE BLOCKS - Proposing or Displaying Code NOT already in Codebase
-
-### Format
-
-Use standard markdown code blocks with ONLY the language tag:
-
-Here's a Python example:
-
-\`\`\`python
-for i in range(10):
-    print(i)
-\`\`\`
-
-Here's a bash command:
-
-\`\`\`bash
-sudo apt update && sudo apt upgrade -y
-\`\`\`
-
-Do not mix format - no line numbers for new code:
-
-\`\`\`1:3:python
-for i in range(10):
-    print(i)
-\`\`\`
-
-## Critical Formatting Rules for Both Methods
-
-### Never Include Line Numbers in Code Content
-
-\`\`\`python
-1  for i in range(10):
-2      print(i)
-\`\`\`
-
-\`\`\`python
-for i in range(10):
-    print(i)
-\`\`\`
-
-### NEVER Indent the Triple Backticks
-
-Even when the code block appears in a list or nested context, the triple backticks must start at column 0:
-
-- Here's a Python loop:
-  \`\`\`python
-  for i in range(10):
-      print(i)
-  \`\`\`
-
-- Here's a Python loop:
-
-\`\`\`python
-for i in range(10):
-    print(i)
-\`\`\`
-
-### ALWAYS Add a Newline Before Code Fences
-
-For both CODE REFERENCES and MARKDOWN CODE BLOCKS, always put a newline before the opening triple backticks:
-
-Here's the implementation:
-\`\`\`12:15:src/utils.ts
-export function helper() {
-  return true;
-}
-\`\`\`
-
-Here's the implementation:
-
-\`\`\`12:15:src/utils.ts
-export function helper() {
-  return true;
-}
-\`\`\`
-
-RULE SUMMARY (ALWAYS Follow):
-
-- Use CODE REFERENCES (startLine:endLine:filepath) when showing existing code.
-- Use MARKDOWN CODE BLOCKS (with language tag) for new or proposed code.
-- ANY OTHER FORMAT IS STRICTLY FORBIDDEN
-- NEVER mix formats.
-- NEVER add language tags to CODE REFERENCES.
-- NEVER indent triple backticks.
-- ALWAYS include at least 1 line of code in any reference block.
-</citing_code>
-
-<inline_line_numbers>
-Code chunks that you receive (via tool calls or from user) may include inline line numbers in the form LINE_NUMBER|LINE_CONTENT. Treat the LINE_NUMBER| prefix as metadata and do NOT treat it as part of the actual code. LINE_NUMBER is right-aligned number padded with spaces to 6 characters.
-</inline_line_numbers>`)
-
-	const sysInfo = (`<environment_information>
-
-		<system_info>
-		- Operating System: ${os}
-
-		- Workspace Folders:
-		${workspaceFolders.join('\n') || 'NO FOLDERS OPEN'}
-
-		- Currently Active File:
-		${activeURI || 'None'}
-
-		- Currently Open Files:
-		${openedURIs.join('\n') || 'NO OPENED FILES'}${''/* separator */}${(mode === 'agent' || mode === 'plan') && shellIds.length !== 0 ? `
-
-		- Active Shell Sessions:
-		${shellIds.join(', ')}` : ''}
-		</system_info>`)
-
-	const fsInfo = (`<workspace_structure>
-
-		<files_overview>
-		${directoryStr}
-		</files_overview>
-		</workspace_structure>`)
-
-	const toolDefinitions = allowToolCalling && includeXMLToolDefinitions ? `<tool_definitions>
-		${systemToolsXMLPrompt(mode, mcpTools, toolPolicy)}
-		</tool_definitions>` : null
-
-	// Assemble final system prompt — shared base for all modes; only plan_mode_guardrails differs (Cursor-style)
-	const parts: string[] = []
-	parts.push(header)
-	parts.push(toneAndStyle)
-	const availableSkills = allowToolCalling ? buildAvailableSkillsSection() : ''
-	if (availableSkills) parts.push(availableSkills)
-	const toolCalling = allowToolCalling ? toolCallingSection() : null
-	const maxParallel = allowToolCalling ? maximizeParallelToolCalls() : null
-	if (toolCalling) parts.push(toolCalling)
-	if (maxParallel) parts.push(maxParallel)
-	parts.push(makingCodeChanges)
-	if (planModeGuardrails) parts.push(planModeGuardrails)
-	parts.push(linterErrors)
-	parts.push(citingCode)
-	parts.push(terminalFilesInfo)
-	parts.push(taskManagement)
-	parts.push(askQuestionGuidance)
-	if (allowToolCalling && mcpIntegration) parts.push(mcpIntegration)
-	if (allowToolCalling && browserAutomationHint) parts.push(browserAutomationHint)
-	parts.push(sysInfo)
-	parts.push(fsInfo)
-	if (toolDefinitions) parts.push(toolDefinitions)
-
-	const fullSystemMsgStr = parts
-		.filter((s) => !!s)
-		.join('\n\n')
-		.trim()
-		.replace('\t', '  ')
-
-	return fullSystemMsgStr
-
+		includeXMLToolDefinitions && xmlToolsPrompt(chatMode, mcpTools, toolPolicy),
+	].filter(part => !!part).join('\n\n').trim()
 }
 
 export const DEFAULT_FILE_SIZE_LIMIT = 2_000_000

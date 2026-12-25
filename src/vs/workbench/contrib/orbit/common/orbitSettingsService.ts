@@ -11,7 +11,7 @@ import { registerSingleton, InstantiationType } from '../../../../platform/insta
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { IMetricsService } from './metricsService.js';
-import { defaultProviderSettings, getModelCapabilities, ModelOverrides } from './modelCapabilities.js';
+import { defaultProviderSettings, getModelCapabilities, ModelOverrides, successorOfRetiredModel } from './modelCapabilities.js';
 import { clearClinePassModelMetadata, setClinePassModelMetadata } from './clinePassModelMetadata.js';
 import { VOID_SETTINGS_STORAGE_KEY } from './storageKeys.js';
 import { defaultSettingsOfProvider, displayInfoOfProviderName, FeatureName, ProviderName, ModelSelectionOfFeature, SettingsOfProvider, SettingName, providerNames, ModelSelection, modelSelectionsEqual, featureNames, VoidStatefulModelInfo, GlobalSettings, GlobalSettingName, defaultGlobalSettings, ModelSelectionOptions, OptionsOfModelSelection, ChatMode, OverridesOfModel, defaultOverridesOfModel, MCPUserStateOfName as MCPUserStateOfName, MCPUserState, authGatedProviderNames, normalizeExecutionTargetSetting } from './orbitSettingsTypes.js';
@@ -130,8 +130,10 @@ export const modelFilterOfFeatureName: {
 }
 
 
-const _stateWithMergedDefaultModels = (state: VoidSettingsState): VoidSettingsState => {
+export const _stateWithMergedDefaultModels = (state: VoidSettingsState): VoidSettingsState => {
 	let newSettingsOfProvider = state.settingsOfProvider
+	const newModelSelectionOfFeature = { ...state.modelSelectionOfFeature }
+	const newModelNames = new Set(Object.entries(defaultSettingsOfProvider).flatMap(([p, { models }]) => models.map(m => `${p}/${m.modelName}`)))
 
 	// recompute default models
 	for (const providerName of providerNames) {
@@ -139,6 +141,18 @@ const _stateWithMergedDefaultModels = (state: VoidSettingsState): VoidSettingsSt
 		const currentModels = newSettingsOfProvider[providerName]?.models ?? []
 		const defaultModelNames = defaultModels.map(m => m.modelName)
 		const newModels = _modelsWithSwappedInNewModels({ existingModels: currentModels, models: defaultModelNames, type: 'default' })
+
+		// a selected default model that left the list: move to its successor if the provider retired it, else keep it as a custom model
+		for (const featureName of featureNames) {
+			const selection = newModelSelectionOfFeature[featureName]
+			if (selection?.providerName !== providerName || newModelNames.has(`${providerName}/${selection.modelName}`)) continue
+			const old = currentModels.find(m => m.modelName === selection.modelName && m.type === 'default')
+			if (!old) continue
+			const successor = successorOfRetiredModel(providerName, selection.modelName)
+			if (successor) newModelSelectionOfFeature[featureName] = { providerName, modelName: successor }
+			else if (!newModels.some(m => m.modelName === old.modelName)) newModels.push({ ...old, type: 'custom' })
+		}
+
 		newSettingsOfProvider = {
 			...newSettingsOfProvider,
 			[providerName]: {
@@ -150,6 +164,7 @@ const _stateWithMergedDefaultModels = (state: VoidSettingsState): VoidSettingsSt
 	return {
 		...state,
 		settingsOfProvider: newSettingsOfProvider,
+		modelSelectionOfFeature: newModelSelectionOfFeature,
 	}
 }
 

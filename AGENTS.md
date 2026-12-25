@@ -63,7 +63,8 @@ See [browser/react/README.md](./src/vs/workbench/contrib/orbit/browser/react/REA
 | Provider settings | `common/orbitSettingsTypes.ts`, `common/modelCapabilities.ts` |
 | Chat threads & checkpoints | `browser/chatThreadService.ts` |
 | Tool execution | `browser/toolsService.ts` |
-| LLM provider implementations | `electron-main/llmMessage/sendLLMMessage.impl.ts` |
+| LLM provider implementations | `electron-main/llmMessage/sendLLMMessage.impl.ts` (table), one file per API next to it, `runStream.ts` for retries, timeouts and abort |
+| Messages sent to a model | `common/convertToLLMMessages.ts` |
 | Sidebar React UI | `browser/react/src/sidebar-tsx/` |
 | Subagents | `common/subAgentRegistry.ts`, `browser/subAgentOrchestratorService.ts` |
 | Skills | `common/skillRegistry.ts`, `browser/skillLoader.ts` |

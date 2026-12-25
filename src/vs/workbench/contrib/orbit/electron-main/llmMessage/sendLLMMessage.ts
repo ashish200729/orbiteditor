@@ -5,7 +5,6 @@
 
 import { SendLLMMessageParams, OnText, OnFinalMessage, OnError } from '../../common/sendLLMMessageTypes.js';
 import { IMetricsService } from '../../common/metricsService.js';
-import { displayInfoOfProviderName } from '../../common/orbitSettingsTypes.js';
 import { sendLLMMessageToProviderImplementation } from './sendLLMMessage.impl.js';
 
 
@@ -129,10 +128,6 @@ export const sendLLMMessage = async ({
 		if (_didAbort) return
 		_cancelPendingText() // drop any buffered streaming frame on error
 		console.error('sendLLMMessage onError:', errorMessage)
-
-		// handle failed to fetch errors, which give 0 information by design
-		if (errorMessage === 'TypeError: fetch failed')
-			errorMessage = `Failed to fetch from ${displayInfoOfProviderName(providerName).title}. This likely means you specified the wrong endpoint in Orbit's Settings, or your local model provider like Ollama is powered off.`
 
 		captureLLMEvent(`${loggingName} - Error`, { error: errorMessage })
 		onError_({ message: errorMessage, fullError })

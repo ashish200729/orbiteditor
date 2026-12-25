@@ -28,6 +28,7 @@ This repo contains the full source code for Orbit Editor's desktop app. If you'r
 - **Bring your own model** — Connect any provider (OpenAI, Anthropic, Google, local) or run models locally. Messages go directly to the provider without retaining your data.
 - **Checkpoints & change visualization** — Inspect, revert, and replay edits as you work, with a clear view of what changed and why.
 - **Plan mode** — Collaboratively design an implementation approach before any code is written.
+- **Debug mode** — Finds the cause of a bug with temporary logs, fixes it, and removes the logs.
 - **MCP integration** — Extend agent capabilities with Model Context Protocol servers.
 - **Skills** — Reusable, scoped workflows that encode project-specific knowledge and best practices.
 
@@ -72,6 +73,7 @@ For a guide on how to develop your own version of Orbit, see [HOW_TO_CONTRIBUTE]
 
 Additional feature docs:
 
+- [Chat modes](./docs/chat-modes.md)
 - [Plan mode](./docs/plan-mode.md)
 - [Subagents](./docs/orbit-subagents.md)
 
