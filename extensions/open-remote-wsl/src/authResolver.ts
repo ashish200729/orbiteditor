@@ -88,7 +88,7 @@ export class RemoteWSLResolver implements vscode.RemoteAuthorityResolver, vscode
 
 					const closeRemote = 'Close Remote';
 					const retry = 'Retry';
-					const result = await vscode.window.showErrorMessage(`Could not establish connection to WSL distro "${distroName}"`, { modal: true }, closeRemote, retry);
+					const result = await vscode.window.showErrorMessage(`Could not establish connection to WSL distro "${distroName}"`, { modal: true, detail: e instanceof Error ? e.message : String(e) }, closeRemote, retry);
 					if (result === closeRemote) {
 						await vscode.commands.executeCommand('workbench.action.remote.close');
 					} else if (result === retry) {

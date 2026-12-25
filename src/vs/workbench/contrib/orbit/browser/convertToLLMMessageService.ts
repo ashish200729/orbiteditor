@@ -12,10 +12,9 @@ import { IVoidSettingsService } from '../common/orbitSettingsService.js';
 import { ChatMode, FeatureName, ModelSelection } from '../common/orbitSettingsTypes.js';
 import { IDirectoryStrService } from '../common/directoryStrService.js';
 import { ITerminalToolService } from './terminalToolService.js';
-import { IVoidModelService } from '../common/orbitModelService.js';
+import { IProjectRulesService } from './projectRulesService.js';
 import { URI } from '../../../../base/common/uri.js';
 import { relativePath } from '../../../../base/common/resources.js';
-import { EndOfLinePreference } from '../../../../editor/common/model.js';
 import { withConfiguredToolsOnly } from '../common/webTools.js';
 import { IMCPService } from '../common/mcpService.js';
 import { prepareMessages, SimpleLLMMessage } from '../common/convertToLLMMessages.js';
@@ -56,41 +55,15 @@ class ConvertToLLMMessageService extends Disposable implements IConvertToLLMMess
 		@IDirectoryStrService private readonly directoryStrService: IDirectoryStrService,
 		@ITerminalToolService private readonly terminalToolService: ITerminalToolService,
 		@IVoidSettingsService private readonly voidSettingsService: IVoidSettingsService,
-		@IVoidModelService private readonly voidModelService: IVoidModelService,
+		@IProjectRulesService private readonly projectRulesService: IProjectRulesService,
 		@IMCPService private readonly mcpService: IMCPService,
 	) {
 		super()
 	}
 
-	// Read .orbitrules files from workspace folders
-	private _getOrbitRulesFileContents(workspaceFolderPaths?: string[]): string {
-		try {
-			const workspaceFolders = workspaceFolderPaths === undefined
-				? this.workspaceContextService.getWorkspace().folders.map(folder => folder.uri)
-				: workspaceFolderPaths.map(path => URI.file(path));
-			let orbitRules = '';
-			for (const folder of workspaceFolders) {
-				const uri = URI.joinPath(folder, '.orbitrules')
-				const { model } = this.voidModelService.getModel(uri)
-				if (!model) continue
-				orbitRules += model.getValue(EndOfLinePreference.LF) + '\n\n';
-			}
-			return orbitRules.trim();
-		}
-		catch (e) {
-			return ''
-		}
-	}
-
-	// Get combined AI instructions from settings and .orbitrules files
-	private _getCombinedAIInstructions(workspaceFolderPaths?: string[]): string {
-		const globalAIInstructions = this.voidSettingsService.state.globalSettings.aiInstructions;
-		const orbitRulesFileContent = this._getOrbitRulesFileContents(workspaceFolderPaths);
-
-		const ans: string[] = []
-		if (globalAIInstructions) ans.push(globalAIInstructions)
-		if (orbitRulesFileContent) ans.push(orbitRulesFileContent)
-		return ans.join('\n\n')
+	// The instructions from Settings, then the rule files (projectRulesService.ts)
+	private _combineAIInstructions(rules: string): string {
+		return [this.voidSettingsService.state.globalSettings.aiInstructions, rules].filter(Boolean).join('\n\n')
 	}
 
 
@@ -186,7 +159,7 @@ class ConvertToLLMMessageService extends Disposable implements IConvertToLLMMess
 
 	prepareLLMSimpleMessages: IConvertToLLMMessageService['prepareLLMSimpleMessages'] = ({ simpleMessages, systemMessage, modelSelection, featureName }) => {
 		if (modelSelection === null) return { messages: [], separateSystemMessage: undefined }
-		return this._prepare({ messages: simpleMessages, systemMessage, aiInstructions: this._getCombinedAIInstructions(), modelSelection, featureName, toolDefinitionChars: 0 })
+		return this._prepare({ messages: simpleMessages, systemMessage, aiInstructions: this._combineAIInstructions(this.projectRulesService.getAlwaysInstructions()), modelSelection, featureName, toolDefinitionChars: 0 })
 	}
 
 	private _prepare({ messages, systemMessage, aiInstructions, modelSelection, featureName, toolDefinitionChars }: { messages: SimpleLLMMessage[], systemMessage: string, aiInstructions: string, modelSelection: ModelSelection, featureName: FeatureName, toolDefinitionChars: number }) {
@@ -247,7 +220,7 @@ class ConvertToLLMMessageService extends Disposable implements IConvertToLLMMess
 		const toolDefinitionChars = !specialToolFormat ? 0
 			: (availableTools(chatMode, mcpTools, toolPolicy) ?? []).reduce((n, t) => n + t.name.length + t.description.length + JSON.stringify(t.inputSchema ?? t.params).length, 0)
 
-		return this._prepare({ messages, systemMessage, aiInstructions: this._getCombinedAIInstructions(workspaceFolderPaths), modelSelection, featureName: 'Chat', toolDefinitionChars })
+		return this._prepare({ messages, systemMessage, aiInstructions: this._combineAIInstructions(await this.projectRulesService.getInstructions({ folderPaths: workspaceFolderPaths, chatMessages })), modelSelection, featureName: 'Chat', toolDefinitionChars })
 	}
 
 

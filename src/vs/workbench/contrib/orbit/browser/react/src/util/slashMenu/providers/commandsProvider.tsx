@@ -6,6 +6,7 @@
 import { MessageSquare, Zap } from 'lucide-react';
 import type { SlashCategoryProvider } from '../types.js';
 import { BUILTIN_COMMANDS } from '../../../../../../common/slashCommands/builtinCommands.js';
+import { getCustomCommand } from '../../../../../../common/slashCommands/customCommands.js';
 
 /** Commands category: built-in prompt templates, inserted as `/command` tokens. */
 export const commandsProvider: SlashCategoryProvider = {
@@ -21,7 +22,7 @@ export const commandsProvider: SlashCategoryProvider = {
 			icon: MessageSquare,
 			onSelect: () => ctx.accessor.get('IAgentWindowService').requestWorkspacePanel('sideChat', undefined, { parentThreadId: ctx.threadId! }),
 		}] : []),
-		...BUILTIN_COMMANDS.map(c => ({
+		...BUILTIN_COMMANDS.filter(c => !getCustomCommand(c.name)).map(c => ({
 			id: `commands:${c.name}`,
 			categoryId: 'commands' as const,
 			name: c.name,

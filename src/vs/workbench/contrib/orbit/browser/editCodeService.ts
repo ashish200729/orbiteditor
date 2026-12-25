@@ -28,7 +28,7 @@ import { IVoidCommandBarService } from './orbitCommandBarService.js';
 import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
 import { VOID_ACCEPT_DIFF_ACTION_ID, VOID_REJECT_DIFF_ACTION_ID } from './actionIDs.js';
 
-import { mountCtrlK } from './react/out/quick-edit-tsx/index.js'
+import { mountReactLazily } from './helpers/mountReactLazily.js';
 import { QuickEditPropsType } from './quickEditActions.js';
 import { IModelContentChangedEvent } from '../../../../editor/common/textModelEvents.js';
 import { localize } from '../../../../nls.js';
@@ -472,9 +472,7 @@ class EditCodeService extends Disposable implements IEditCodeService {
 			})
 
 			// mount react
-			let disposeFn: (() => void) | undefined = undefined
-			this._instantiationService.invokeFunction(accessor => {
-				disposeFn = mountCtrlK(domNode, accessor, {
+			const mount = mountReactLazily(this._instantiationService, domNode, async () => (await import('./react/out/quick-edit-tsx/index.js')).mountCtrlK, {
 
 					diffareaid: ctrlKZone.diffareaid,
 
@@ -499,14 +497,13 @@ class EditCodeService extends Disposable implements IEditCodeService {
 						this.mostRecentTextOfCtrlKZoneId[ctrlKZone.diffareaid] = text;
 					},
 					initText: this.mostRecentTextOfCtrlKZoneId[ctrlKZone.diffareaid] ?? null,
-				} satisfies QuickEditPropsType)?.dispose
-			})
+				} satisfies QuickEditPropsType)
 
 			// cleanup
 			return () => {
 				if (focusTimeout !== undefined) clearTimeout(focusTimeout)
 				editor.changeViewZones(accessor => { if (zoneId) accessor.removeZone(zoneId) })
-				disposeFn?.()
+				mount.dispose()
 			}
 		})
 

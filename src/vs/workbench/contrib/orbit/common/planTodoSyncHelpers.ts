@@ -4,21 +4,19 @@
  *--------------------------------------------------------------------------------------*/
 
 import { TodoItem } from './chatThreadServiceTypes.js';
-import { updatePlanSection, todosToNumberedMarkdown, syncPlanStatus, parseNumberedTodoMarkdown } from './planTemplate.js';
+import { mergeChecklist, readChecklist } from './planChecklist.js';
+import { syncPlanStatus } from './planTemplate.js';
 import { normalizeTodoList } from './todoToolHelpers.js';
 export { syncPlanChecklistToThreadTodos } from './planDraftHelpers.js';
 
 export const PLAN_SYNC_MAX_FAILURES = 3;
 
 /**
- * Applies thread todos to a plan file's checklist and syncs status.
+ * Merges the thread's todos into the plan file and updates the plan status. `base` is the list at the last sync, so
+ * steps the user or a plan tool added, checked off or removed since then survive.
  */
-export function buildPlanContentFromTodos(planContent: string, todos: readonly TodoItem[]): string {
-	const normalized = normalizeTodoList(todos);
-	const todosMarkdown = todosToNumberedMarkdown(normalized);
-	let updated = updatePlanSection(planContent, 'checklist', todosMarkdown);
-	updated = syncPlanStatus(updated);
-	return updated;
+export function buildPlanContentFromTodos(planContent: string, todos: readonly TodoItem[], base: readonly TodoItem[] = readChecklist(planContent)): string {
+	return syncPlanStatus(mergeChecklist(planContent, base, normalizeTodoList(todos)));
 }
 
 export function shouldNotifyPlanSyncFailure(failureCount: number): boolean {
@@ -40,31 +38,6 @@ export function shouldNotifyPlanSyncFailure(failureCount: number): boolean {
  */
 export function shouldNotifyPlanSyncFailureOnce(failureCount: number, alreadyNotifiedThisStreak: boolean): boolean {
 	return shouldNotifyPlanSyncFailure(failureCount) && !alreadyNotifiedThisStreak;
-}
-
-/**
- * Extracts the todo ids currently persisted in the plan file's checklist
- * section, in order. Used by the ID-reconciliation safety net to detect a full
- * turnover (the agent ignored the reuse-id instruction and invented new ids).
- */
-export function getPlanChecklistIds(planContent: string): string[] {
-	const parsed = parseNumberedTodoMarkdown(extractChecklistSection(planContent));
-	return parsed.map(t => t.id);
-}
-
-function extractChecklistSection(content: string): string {
-	const marker = '## Implementation Checklist';
-	const markerIndex = content.indexOf(marker);
-	if (markerIndex === -1) {
-		return '';
-	}
-	const start = content.indexOf('\n', markerIndex) + 1;
-	if (start === 0) {
-		return '';
-	}
-	const nextSectionMatch = content.slice(start).match(/\n## /);
-	const end = nextSectionMatch && nextSectionMatch.index !== undefined ? start + nextSectionMatch.index : content.length;
-	return content.slice(start, end);
 }
 
 /**

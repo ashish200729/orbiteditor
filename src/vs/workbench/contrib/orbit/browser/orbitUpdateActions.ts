@@ -3,176 +3,135 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import { Disposable } from '../../../../base/common/lifecycle.js';
-import { isMacintosh, isWindows } from '../../../../base/common/platform.js';
-import Severity from '../../../../base/common/severity.js';
-import { ServicesAccessor } from '../../../../editor/browser/editorExtensions.js';
-import { localize2 } from '../../../../nls.js';
+import { toAction } from '../../../../base/common/actions.js';
+import { disposableTimeout } from '../../../../base/common/async.js';
+import { Disposable, IDisposable } from '../../../../base/common/lifecycle.js';
+import { URI } from '../../../../base/common/uri.js';
+import { localize, localize2 } from '../../../../nls.js';
 import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
-import { INotificationActions, INotificationHandle, INotificationService } from '../../../../platform/notification/common/notification.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
+import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
+import { createDecorator, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
+import { ILogService } from '../../../../platform/log/common/log.js';
+import { INotificationHandle, INotificationService, Severity } from '../../../../platform/notification/common/notification.js';
+import { IOpenerService } from '../../../../platform/opener/common/opener.js';
+import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
 import { IMetricsService } from '../common/metricsService.js';
 import { ORBIT_RELEASES_URL } from '../common/orbitUpdateManifest.js';
+import { automaticUpdateChecks, shouldOfferUpdate } from '../common/orbitUpdatePolicy.js';
 import { IVoidUpdateService } from '../common/orbitUpdateService.js';
-import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
-import * as dom from '../../../../base/browser/dom.js';
 import { VoidCheckUpdateRespose } from '../common/orbitUpdateServiceTypes.js';
-import { IAction } from '../../../../base/common/actions.js';
+import { IChatThreadService } from './chatThreadService.js';
 
+const FIRST_CHECK_MS = 30 * 1000;
+const CHECK_EVERY_MS = 3 * 60 * 60 * 1000;
 
+interface IOrbitUpdateUi {
+	readonly _serviceBrand: undefined;
+	checkNow(): Promise<void>;
+	checkQuietly(): Promise<void>;
+}
 
+const IOrbitUpdateUi = createDecorator<IOrbitUpdateUi>('orbitUpdateUi');
 
-const notifyUpdate = (res: VoidCheckUpdateRespose & { message: string }, notifService: INotificationService, voidUpdateService: IVoidUpdateService): INotificationHandle => {
-	const message = res?.message || `A new version of Orbit is available. Download it from [GitHub Releases](${ORBIT_RELEASES_URL}).`;
+class OrbitUpdateUi implements IOrbitUpdateUi {
+	declare readonly _serviceBrand: undefined;
 
-	let actions: INotificationActions | undefined;
+	private notification: INotificationHandle | undefined;
+	private offeredVersion: string | undefined;
 
-	if (res?.action) {
-		const primary: IAction[] = [];
+	constructor(
+		@IVoidUpdateService private readonly updateService: IVoidUpdateService,
+		@INotificationService private readonly notificationService: INotificationService,
+		@IDialogService private readonly dialogService: IDialogService,
+		@IOpenerService private readonly openerService: IOpenerService,
+		@IChatThreadService private readonly chatThreadService: IChatThreadService,
+		@IMetricsService private readonly metricsService: IMetricsService,
+		@ILogService private readonly logService: ILogService,
+	) { }
 
-		if (res.action === 'install') {
-			const installLabel = isWindows ? 'Install now' : isMacintosh ? 'Install update' : 'Install update';
-			primary.push({
-				label: installLabel,
-				id: 'orbit.updater.install',
-				enabled: true,
-				tooltip: '',
-				class: undefined,
-				run: async () => {
-					try {
-						await voidUpdateService.install();
-					} catch (error) {
-						notifService.error(`Orbit update install failed: ${error}`);
-					}
-				}
-			});
+	async checkNow(): Promise<void> {
+		const status = this.notificationService.status(localize('orbit.update.checking', "Checking for Orbit updates..."));
+		try {
+			const result = await this.updateService.check(true);
+			this.report('Manual', result);
+			this.show(result ?? { message: localize('orbit.update.failed', "Orbit could not check for updates."), action: 'openRelease' });
+		} catch (error) {
+			this.logService.error('[Orbit Update] Check failed', error);
+			this.show({ message: localize('orbit.update.failed', "Orbit could not check for updates."), action: 'openRelease' });
+		} finally {
+			status.dispose();
 		}
-
-		if (res.action === 'openRelease') {
-			primary.push({
-				label: `Open releases`,
-				id: 'orbit.updater.openRelease',
-				enabled: true,
-				tooltip: '',
-				class: undefined,
-				run: () => {
-					const { window } = dom.getActiveWindow();
-					window.open(ORBIT_RELEASES_URL);
-				}
-			});
-		} else if (res.action === 'install') {
-			primary.push({
-				id: 'orbit.updater.site',
-				enabled: true,
-				label: `View release`,
-				tooltip: '',
-				class: undefined,
-				run: () => {
-					const { window } = dom.getActiveWindow();
-					window.open(ORBIT_RELEASES_URL);
-				}
-			});
-		}
-
-		actions = {
-			primary: primary,
-			secondary: [{
-				id: 'orbit.updater.close',
-				enabled: true,
-				label: `Later`,
-				tooltip: '',
-				class: undefined,
-				run: () => {
-					notifController.close();
-				}
-			}]
-		};
-	}
-	else {
-		actions = undefined;
 	}
 
-	const notifController = notifService.notify({
-		severity: Severity.Info,
-		message: message,
-		sticky: true,
-		progress: actions ? { worked: 0, total: 100 } : undefined,
-		actions: actions,
-	});
-
-	return notifController;
-};
-
-const notifyErrChecking = (notifService: INotificationService): INotificationHandle => {
-	const message = `Orbit could not check for updates. You can download the latest version from [GitHub Releases](${ORBIT_RELEASES_URL}).`;
-	const notifController = notifService.notify({
-		severity: Severity.Info,
-		message: message,
-		sticky: true,
-	});
-	return notifController;
-};
-
-
-const performVoidCheck = async (
-	explicit: boolean,
-	notifService: INotificationService,
-	voidUpdateService: IVoidUpdateService,
-	metricsService: IMetricsService,
-): Promise<INotificationHandle | null> => {
-
-	const metricsTag = explicit ? 'Manual' : 'Auto';
-
-	console.log('[Orbit Update] Starting check, explicit:', explicit);
-	metricsService.capture(`Orbit Update ${metricsTag}: Checking...`, {});
-
-	const statusHandle = explicit ? notifService.status('Checking for Orbit updates...') : undefined;
-
-	try {
-		const res = await voidUpdateService.check(explicit);
-		console.log('[Orbit Update] Check result:', res);
-
-		if (!res) {
-			const notifController = notifyErrChecking(notifService);
-			metricsService.capture(`Orbit Update ${metricsTag}: Error`, { res });
-			return notifController;
-		}
-
-		if (res.message) {
-			if (!explicit && res.action === 'install' && isWindows) {
-				metricsService.capture(`Orbit Update ${metricsTag}: AutoInstall`, { res });
-				try {
-					await voidUpdateService.install();
-					return null;
-				} catch (error) {
-					notifService.error(`Automatic Orbit update failed: ${error}`);
-				}
+	/** Checks in the background. Only a ready update is worth interrupting for; the log has the rest. */
+	async checkQuietly(): Promise<void> {
+		try {
+			const result = await this.updateService.check(false);
+			this.report('Auto', result);
+			if (shouldOfferUpdate(result, this.offeredVersion)) {
+				this.show(result);
 			}
-
-			const notifController = notifyUpdate(res, notifService, voidUpdateService);
-			metricsService.capture(`Orbit Update ${metricsTag}: Yes`, { res });
-			return notifController;
+		} catch (error) {
+			this.logService.warn('[Orbit Update] Background check failed', error);
 		}
-
-		console.log('[Orbit Update] No message to show - up to date or silent check');
-		metricsService.capture(`Orbit Update ${metricsTag}: No`, { res });
-		if (explicit) {
-			notifService.info('Orbit is up-to-date.');
-		}
-		return null;
-	} catch (error) {
-		console.error('[Orbit Update] Check threw', error);
-		const notifController = notifyErrChecking(notifService);
-		metricsService.capture(`Orbit Update ${metricsTag}: Error`, { error: String(error) });
-		return notifController;
-	} finally {
-		statusHandle?.dispose();
 	}
-};
 
+	private report(kind: 'Manual' | 'Auto', result: VoidCheckUpdateRespose): void {
+		const outcome = result?.message ? (result.action === 'install' ? 'Yes' : 'No') : result ? 'No' : 'Error';
+		this.metricsService.capture(`Orbit Update ${kind}: ${outcome}`, {});
+	}
 
-// Action
-let lastNotifController: INotificationHandle | null = null;
+	private show(result: VoidCheckUpdateRespose): void {
+		if (!result?.message) {
+			return;
+		}
+		this.notification?.close();
+		if (!result.action) {
+			this.notification = this.notificationService.notify({ severity: Severity.Info, message: result.message });
+			return;
+		}
+		const releases = toAction({ id: 'orbit.updater.openRelease', label: localize('orbit.update.releases', "View releases"), run: () => this.openerService.open(URI.parse(ORBIT_RELEASES_URL), { openExternal: true }) });
+		if (result.action === 'install') {
+			this.offeredVersion = result.version;
+		}
+		this.notification = this.notificationService.notify({
+			severity: Severity.Info,
+			message: result.message,
+			sticky: result.action === 'install',
+			actions: {
+				primary: result.action === 'install'
+					? [toAction({ id: 'orbit.updater.install', label: localize('orbit.update.install', "Restart to update"), run: () => this.install() }), releases]
+					: [releases],
+			},
+		});
+	}
 
+	private async install(): Promise<void> {
+		const isAgentRunning = Object.values(this.chatThreadService.streamState).some(s => s?.isRunning !== undefined);
+		if (isAgentRunning) {
+			const { confirmed } = await this.dialogService.confirm({
+				type: Severity.Warning,
+				message: localize('orbit.update.agentRunning', "An agent is still working"),
+				detail: localize('orbit.update.agentRunningDetail', "Installing the update restarts Orbit and stops the agent."),
+				primaryButton: localize('orbit.update.stopAndInstall', "Stop agent and update"),
+			});
+			if (!confirmed) {
+				this.offeredVersion = undefined; // ask again at the next check
+				return;
+			}
+		}
+		try {
+			await this.updateService.install();
+		} catch (error) {
+			this.logService.error('[Orbit Update] Install failed', error);
+			this.show({ message: localize('orbit.update.installFailed', "The update could not be installed: {0}", error instanceof Error ? error.message : String(error)), action: 'openRelease' });
+		}
+	}
+}
+
+registerSingleton(IOrbitUpdateUi, OrbitUpdateUi, InstantiationType.Delayed);
 
 registerAction2(class extends Action2 {
 	constructor() {
@@ -182,47 +141,35 @@ registerAction2(class extends Action2 {
 			title: localize2('voidCheckUpdate', 'Orbit: Check for Updates'),
 		});
 	}
-	async run(accessor: ServicesAccessor): Promise<void> {
-		const voidUpdateService = accessor.get(IVoidUpdateService);
-		const notifService = accessor.get(INotificationService);
-		const metricsService = accessor.get(IMetricsService);
-
-		const currNotifController = lastNotifController;
-
-		const newController = await performVoidCheck(true, notifService, voidUpdateService, metricsService);
-
-		if (newController) {
-			currNotifController?.close();
-			lastNotifController = newController;
-		}
+	run(accessor: ServicesAccessor): Promise<void> {
+		return accessor.get(IOrbitUpdateUi).checkNow();
 	}
 });
 
-// on mount
-class VoidUpdateWorkbenchContribution extends Disposable implements IWorkbenchContribution {
+class OrbitUpdateContribution extends Disposable implements IWorkbenchContribution {
 	static readonly ID = 'workbench.contrib.void.voidUpdate';
+
 	constructor(
-		@IVoidUpdateService voidUpdateService: IVoidUpdateService,
-		@IMetricsService metricsService: IMetricsService,
-		@INotificationService notifService: INotificationService,
+		@IOrbitUpdateUi updateUi: IOrbitUpdateUi,
+		@IConfigurationService configurationService: IConfigurationService,
 	) {
 		super();
-
-		const autoCheck = () => {
-			performVoidCheck(false, notifService, voidUpdateService, metricsService);
+		// Read the setting at each check so a change needs no restart.
+		const checks = () => automaticUpdateChecks(configurationService.getValue<string>('update.mode'));
+		let timer: IDisposable | undefined;
+		const schedule = (delay: number, kind: 'onStart' | 'periodically') => {
+			timer = disposableTimeout(async () => {
+				if (checks()[kind]) {
+					await updateUi.checkQuietly();
+				}
+				if (!this._store.isDisposed) {
+					schedule(CHECK_EVERY_MS, 'periodically');
+				}
+			}, delay);
 		};
-
-		// check once 5 seconds after mount
-		// check every 3 hours
-		const { window } = dom.getActiveWindow();
-
-		const initId = window.setTimeout(() => autoCheck(), 5 * 1000);
-		this._register({ dispose: () => window.clearTimeout(initId) });
-
-
-		const intervalId = window.setInterval(() => autoCheck(), 3 * 60 * 60 * 1000); // every 3 hrs
-		this._register({ dispose: () => window.clearInterval(intervalId) });
-
+		schedule(FIRST_CHECK_MS, 'onStart');
+		this._register({ dispose: () => timer?.dispose() });
 	}
 }
-registerWorkbenchContribution2(VoidUpdateWorkbenchContribution.ID, VoidUpdateWorkbenchContribution, WorkbenchPhase.BlockRestore);
+
+registerWorkbenchContribution2(OrbitUpdateContribution.ID, OrbitUpdateContribution, WorkbenchPhase.Eventually);

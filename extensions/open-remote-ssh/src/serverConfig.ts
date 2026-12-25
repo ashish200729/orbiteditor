@@ -21,6 +21,7 @@ export interface IServerConfig {
 	commit: string;
 	quality: string;
 	release?: string; // void-like specific
+	orbitVersion: string;
 	serverApplicationName: string;
 	serverDataFolderName: string;
 	serverDownloadUrlTemplate?: string; // void-like specific
@@ -35,7 +36,8 @@ export async function getVSCodeServerConfig(): Promise<IServerConfig> {
 		version: vscode.version.replace('-insider', ''),
 		commit: productJson.commit,
 		quality: productJson.quality,
-		release: productJson.release,
+		release: productJson.orbitRelease ?? productJson.release,
+		orbitVersion: productJson.orbitVersion ?? '',
 		serverApplicationName: customServerBinaryName || productJson.serverApplicationName,
 		serverDataFolderName: productJson.serverDataFolderName,
 		serverDownloadUrlTemplate: productJson.serverDownloadUrlTemplate,

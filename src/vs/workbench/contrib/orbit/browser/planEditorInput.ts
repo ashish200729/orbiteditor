@@ -3,312 +3,167 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import { URI } from '../../../../base/common/uri.js';
-import { EditorInputCapabilities, IUntypedEditorInput, ISaveOptions, GroupIdentifier } from '../../../common/editor.js';
-import { EditorInput } from '../../../common/editor/editorInput.js';
-import { IFileService, FileChangeType } from '../../../../platform/files/common/files.js';
-import { ILabelService } from '../../../../platform/label/common/label.js';
-import { IFilesConfigurationService } from '../../../services/filesConfiguration/common/filesConfigurationService.js';
-import { ParsedPlan, parsePlanFile } from '../common/planTemplate.js';
+import { RunOnceScheduler } from '../../../../base/common/async.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
-import { isEqual } from '../../../../base/common/resources.js';
 import { Emitter } from '../../../../base/common/event.js';
-import { IDisposable } from '../../../../base/common/lifecycle.js';
-import { VOID_PLAN_EDITOR_ID } from './planEditorConstants.js';
+import { isEqual } from '../../../../base/common/resources.js';
+import { URI } from '../../../../base/common/uri.js';
+import { FileChangeType, IFileService } from '../../../../platform/files/common/files.js';
+import { ILabelService } from '../../../../platform/label/common/label.js';
+import { ILogService } from '../../../../platform/log/common/log.js';
+import { EditorInputCapabilities, IUntypedEditorInput } from '../../../common/editor.js';
+import { EditorInput } from '../../../common/editor/editorInput.js';
+import { IFilesConfigurationService } from '../../../services/filesConfiguration/common/filesConfigurationService.js';
 import { planFileLock } from '../common/planFileLock.js';
+import { mergePlan } from '../common/planMerge.js';
+import { VOID_PLAN_EDITOR_ID } from './planEditorConstants.js';
+
+const AUTOSAVE_MS = 1000;
 
 /**
- * Formats an arbitrary error from a plan-file load into a display string.
- * Extracted as a pure helper so the error-shaping is unit-testable without
- * instantiating a PlanEditorInput.
+ * A plan open in the editor. The agent writes its progress to the same file, so the text here is merged with the file
+ * whenever either side changes: `onDisk` is the last text both sides agreed on.
  */
-export function formatPlanLoadError(error: unknown): string {
-	if (error instanceof Error) {
-		return error.message;
-	}
-	return String(error);
-}
-
 export class PlanEditorInput extends EditorInput {
 	static readonly ID = 'workbench.input.void.planEditor';
 
-	private _resource: URI;
-	private _parsedPlan: ParsedPlan | undefined;
-	private _isDirty: boolean = false;
-	private _currentContent: string = '';
-	private _fileWatcher: IDisposable | undefined;
-	// Phase 1.5 (C4) fix: distinguish self-writes (our save(), the planTodoSyncService
-	// writing the latest todoList back, etc.) from genuine external writes. Two layers:
-	//   1. A short ignore window after a known self-write (works for the sync service
-	//      that does not live inside this input).
-	//   2. A content-hash check on our own save() so we never reload our own content.
-	private _selfWriteSerial: number = 0;
-	private _lastSelfWriteHash: string = '';
-	private _lastSelfWriteAt: number = 0;
-	/** Whether the most recent self-write recorded a content hash. When it did, the hash is
-	 * authoritative and the timestamp window is NOT used — otherwise a genuine external edit
-	 * landing within the window would be silently dropped. */
-	private _lastSelfWriteHadContent: boolean = false;
-	private static readonly SELF_WRITE_IGNORE_MS = 1500;
+	private onDisk = '';
+	private content = '';
+	private dirty = false;
+	private readonly autosave = this._register(new RunOnceScheduler(() => this.save(), AUTOSAVE_MS));
 
-	// Public for PlanTodoSyncService to call when it writes the plan file.
-	// When the caller knows the written content (e.g. the sync service), it passes
-	// it in so we can record a content hash for certainty-based self-write
-	// detection. When the caller is our own save() path, it sets the hash
-	// directly; callers without the content can omit it and fall back to the
-	// timestamp-based ignore window.
-	notifySelfWrite(content?: string): void {
-		this._selfWriteSerial += 1;
-		this._lastSelfWriteAt = Date.now();
-		this._lastSelfWriteHadContent = content !== undefined;
-		if (content !== undefined) {
-			this._lastSelfWriteHash = this._hash(content);
-		}
-	}
+	/** The text changed for a reason other than the user's typing. */
+	private readonly _onDidMergeContent = this._register(new Emitter<void>());
+	readonly onDidMergeContent = this._onDidMergeContent.event;
 
-	// Event for external file changes
-	private readonly _onDidChangeExternalContent = new Emitter<void>();
-	readonly onDidChangeExternalContent = this._onDidChangeExternalContent.event;
+	/** Both sides changed these sections; the user's version was kept. */
+	private readonly _onDidFindConflict = this._register(new Emitter<string[]>());
+	readonly onDidFindConflict = this._onDidFindConflict.event;
 
-	// Phase 2.6 (H6) fix: emit when the file on disk changed while we have dirty
-	// in-memory edits. The pane subscribes and prompts the user.
-	private readonly _onDidDetectExternalConflict = new Emitter<void>();
-	readonly onDidDetectExternalConflict = this._onDidDetectExternalConflict.event;
-	hasExternalConflict(): boolean { return this._hasExternalConflict; }
-	private _hasExternalConflict: boolean = false;
+	private readonly _onDidFailToSave = this._register(new Emitter<string>());
+	readonly onDidFailToSave = this._onDidFailToSave.event;
 
 	constructor(
-		resource: URI,
+		override readonly resource: URI,
 		@IFileService private readonly fileService: IFileService,
 		@ILabelService private readonly labelService: ILabelService,
-		@IFilesConfigurationService private readonly filesConfigurationService: IFilesConfigurationService
+		@IFilesConfigurationService private readonly filesConfigurationService: IFilesConfigurationService,
+		@ILogService private readonly logService: ILogService,
 	) {
 		super();
-		this._resource = resource;
-		this._setupFileWatcher();
-	}
-
-	// Setup file watcher to detect external changes
-	private _setupFileWatcher(): void {
-		this._fileWatcher = this.fileService.watch(this._resource);
-
-		// Listen for file changes
-		this._register(this.fileService.onDidFilesChange(async (event) => {
-			// Check if our file was updated
-			const wasUpdated = event.contains(this._resource, FileChangeType.UPDATED);
-
-			if (!wasUpdated) {
-				return;
+		this._register(this.fileService.watch(this.resource));
+		this._register(this.fileService.onDidFilesChange(e => {
+			if (e.contains(this.resource, FileChangeType.UPDATED, FileChangeType.ADDED)) {
+				void this.mergeFromDisk();
 			}
-
-			// Phase 1.5 (C4) fix: ignore self-writes. The content hash is authoritative:
-			// when the last self-write recorded its content, only a hash match counts as
-			// a self-write — the timestamp window is just a fallback for callers that
-			// couldn't provide the written content. (Checking the window first would drop
-			// genuine external edits that land within it.)
-			let onDiskContent: string | undefined;
-			try {
-				const content = await this.fileService.readFile(this._resource);
-				onDiskContent = content.value.toString();
-			} catch {
-				// File deleted or unreadable - leave handling to existing logic
-				return;
-			}
-			if (this._lastSelfWriteHash && this._hash(onDiskContent) === this._lastSelfWriteHash) {
-				// This is our own written content; nothing to do.
-				return;
-			}
-			if (!this._lastSelfWriteHadContent && Date.now() - this._lastSelfWriteAt < PlanEditorInput.SELF_WRITE_IGNORE_MS) {
-				// Hashless self-write (caller couldn't provide content) — fall back to the window.
-				return;
-			}
-
-			if (this._isDirty) {
-				// Phase 2.6 (H6) fix: don't silently drop the user's in-memory edits.
-				// Mark an external conflict; the pane will surface a notification.
-				this._hasExternalConflict = true;
-				this._onDidDetectExternalConflict.fire();
-				return;
-			}
-
-			// File was changed externally (not by us) and we have no in-memory edits.
-			// Reload it.
-			console.log('[PlanEditorInput] External file change detected, reloading...');
-			this._currentContent = onDiskContent;
-			try {
-				this._parsedPlan = parsePlanFile(onDiskContent);
-			} catch {
-				// Ignore parse errors; UI will show the raw text.
-			}
-			this._onDidChangeExternalContent.fire();
 		}));
 	}
 
-	// Cheap content hash for self-write detection. Not cryptographic; we just need
-	// a quick equality check.
-	private _hash(s: string): string {
-		// Use the string's length + a simple rolling hash. This is O(n) but n is small.
-		// Real implementations could use a digest; we avoid pulling in crypto here.
-		let h = 0;
-		for (let i = 0; i < s.length; i++) {
-			h = (h * 31 + s.charCodeAt(i)) | 0;
-		}
-		return `${s.length}:${h}`;
-	}
-
-	// Core EditorInput overrides
-	override get typeId(): string {
-		return PlanEditorInput.ID;
-	}
-
-	override get editorId(): string {
-		return VOID_PLAN_EDITOR_ID;
-	}
-
-	override get resource(): URI {
-		return this._resource;
-	}
-
+	override get typeId(): string { return PlanEditorInput.ID; }
+	override get editorId(): string { return VOID_PLAN_EDITOR_ID; }
 	override get capabilities(): EditorInputCapabilities {
-		let capabilities = EditorInputCapabilities.CanSplitInGroup;
+		return this.filesConfigurationService.isReadonly(this.resource)
+			? EditorInputCapabilities.CanSplitInGroup | EditorInputCapabilities.Readonly
+			: EditorInputCapabilities.CanSplitInGroup;
+	}
+	override getName(): string { return this.labelService.getUriBasenameLabel(this.resource); }
+	override isDirty(): boolean { return this.dirty; }
 
-		if (this.filesConfigurationService.isReadonly(this._resource)) {
-			capabilities |= EditorInputCapabilities.Readonly;
+	getContent(): string { return this.content; }
+
+	/** Reads the file, unless there are unsaved edits. Throws when it cannot be read. */
+	async load(): Promise<string> {
+		if (!this.dirty) {
+			this.onDisk = this.content = await this.read();
 		}
-
-		return capabilities;
+		return this.content;
 	}
 
-	// Display name
-	override getName(): string {
-		return this.labelService.getUriBasenameLabel(this._resource);
-	}
-
-	// Dirty state
-	override isDirty(): boolean {
-		return this._isDirty;
-	}
-
-	// Get current parsed plan
-	getParsedPlan(): ParsedPlan | undefined {
-		return this._parsedPlan;
-	}
-
-	// Get current content
-	getCurrentContent(): string {
-		return this._currentContent;
-	}
-
-	// Load plan from file system
-	async loadPlan(): Promise<ParsedPlan> {
-		try {
-			const content = await this.fileService.readFile(this._resource);
-			const contentStr = content.value.toString();
-			this._currentContent = contentStr;
-			this._parsedPlan = parsePlanFile(contentStr);
-			return this._parsedPlan;
-		} catch (error) {
-			// Return fallback plan with error message
-			return this.createErrorPlan(error);
-		}
-	}
-
-	// Update content (from React component)
 	updateContent(content: string): void {
-		if (this._currentContent !== content) {
-			this._currentContent = content;
-			try {
-				this._parsedPlan = parsePlanFile(content);
-			} catch {
-				// Ignore parse errors during editing
-			}
-			this._isDirty = true;
-			// Any pending external conflict is superseded by the user's in-memory edit.
-			this._hasExternalConflict = false;
+		if (this.content === content) {
+			return;
+		}
+		this.content = content;
+		this.setDirty(content !== this.onDisk);
+		this.autosave.schedule();
+	}
+
+	private setDirty(dirty: boolean): void {
+		if (this.dirty !== dirty) {
+			this.dirty = dirty;
 			this._onDidChangeDirty.fire();
 		}
 	}
 
-	// Save to file system
-	override async save(group: GroupIdentifier, options?: ISaveOptions): Promise<EditorInput | IUntypedEditorInput | undefined> {
+	private async read(): Promise<string> {
+		return (await this.fileService.readFile(this.resource)).value.toString().replace(/\r\n?/g, '\n');
+	}
+
+	private async mergeFromDisk(): Promise<void> {
 		try {
-			const content = this._currentContent;
-			// Serialize with plan tool/sync writes (they all take planFileLock) so a manual editor save
-			// can't interleave with and clobber a concurrent tool write. Atomic write = no truncation
-			// on crash mid-write.
-			await planFileLock.withLock(this._resource.fsPath, () => this.fileService.writeFile(
-				this._resource,
-				VSBuffer.fromString(content),
-				{ atomic: { postfix: '.orbittmp' } }
-			));
-			// Phase 1.5 (C4) fix: record the self-write hash + timestamp so the
-			// file-watcher's follow-up event for our own write is recognized and
-			// ignored.
-			this._selfWriteSerial += 1;
-			this._lastSelfWriteHash = this._hash(content);
-			this._lastSelfWriteAt = Date.now();
-			this._lastSelfWriteHadContent = true;
-			this._isDirty = false;
-			this._hasExternalConflict = false;
-			this._onDidChangeDirty.fire();
+			// Under the lock, so the text cannot be older than a save that is under way.
+			await planFileLock.withLock(this.resource.fsPath, async () => this.adopt(await this.read()));
+		} catch (error) {
+			this.logService.trace('[PlanEditor] The plan could not be read after a change', error);
+		}
+	}
+
+	/** Takes over a new version of the file and keeps the user's edits on top of it. */
+	private adopt(onDisk: string): void {
+		if (onDisk === this.onDisk) {
+			return;
+		}
+		const { content, conflicts } = mergePlan(this.onDisk, this.content, onDisk);
+		this.onDisk = onDisk;
+		if (content !== this.content) {
+			this.content = content;
+			this._onDidMergeContent.fire();
+		}
+		this.setDirty(content !== onDisk);
+		if (this.dirty) {
+			this.autosave.schedule();
+		}
+		if (conflicts.length > 0) {
+			this._onDidFindConflict.fire(conflicts);
+		}
+	}
+
+	override async save(): Promise<EditorInput | IUntypedEditorInput | undefined> {
+		this.autosave.cancel();
+		if (!this.dirty) {
+			return this;
+		}
+		try {
+			// The lock keeps the agent's writes out between the read and the write.
+			await planFileLock.withLock(this.resource.fsPath, async () => {
+				if (await this.fileService.exists(this.resource)) {
+					this.adopt(await this.read());
+				}
+				const saved = this.content;
+				await this.fileService.writeFile(this.resource, VSBuffer.fromString(saved), { atomic: { postfix: '.orbittmp' } });
+				this.onDisk = saved;
+			});
+			this.setDirty(this.content !== this.onDisk); // the user can type during the write
 			return this;
 		} catch (error) {
-			console.error('Failed to save plan:', error);
+			this.logService.error('[PlanEditor] Could not save the plan', error);
+			this._onDidFailToSave.fire(error instanceof Error ? error.message : String(error));
 			return undefined;
 		}
 	}
 
-	// Revert unsaved changes
-	override async revert(group: GroupIdentifier, options?: any): Promise<void> {
-		await this.loadPlan();
-		this._isDirty = false;
-		this._hasExternalConflict = false;
-		this._onDidChangeDirty.fire();
+	override async revert(): Promise<void> {
+		this.autosave.cancel();
+		this.setDirty(false);
+		await this.load();
+		this._onDidMergeContent.fire();
 	}
 
-	// Helper: Create fallback plan for errors
-	private createErrorPlan(error: any): ParsedPlan {
-		return {
-			metadata: {
-				title: 'Parse Error',
-				created: new Date().toISOString(),
-				updated: new Date().toISOString(),
-				status: 'planning'
-			},
-			sections: {
-				overview: `**Error loading plan file:**\n\n${formatPlanLoadError(error)}`,
-				files: '',
-				steps: '',
-				checklist: '',
-				testing: '',
-				notes: ''
-			},
-			rawContent: this._currentContent
-		};
-	}
-
-	// Match other editor inputs
 	override matches(other: EditorInput | IUntypedEditorInput): boolean {
-		if (other instanceof PlanEditorInput) {
-			return isEqual(other.resource, this._resource);
-		}
-		return false;
+		return super.matches(other) || (other instanceof PlanEditorInput && isEqual(other.resource, this.resource));
 	}
 
-	// Serialization
-	override toUntyped(): IUntypedEditorInput | undefined {
-		return {
-			resource: this._resource,
-			options: {
-				override: this.editorId
-			}
-		};
-	}
-
-	override dispose(): void {
-		this._fileWatcher?.dispose();
-		this._onDidChangeExternalContent.dispose();
-		this._onDidDetectExternalConflict.dispose();
-		super.dispose();
+	override toUntyped(): IUntypedEditorInput {
+		return { resource: this.resource, options: { override: this.editorId } };
 	}
 }

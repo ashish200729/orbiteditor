@@ -23,9 +23,8 @@ import { URI } from '../../../../base/common/uri.js';
 import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
 
 
-import { mountVoidSettings } from './react/out/orbit-settings-tsx/index.js'
+import { mountReactLazily } from './helpers/mountReactLazily.js';
 import { Codicon } from '../../../../base/common/codicons.js';
-import { toDisposable } from '../../../../base/common/lifecycle.js';
 
 
 // refer to preferences.contribution.ts keybindings editor
@@ -89,14 +88,7 @@ class VoidSettingsPane extends EditorPane {
 		// this._scrollbar.scanDomNode();
 
 		// Mount React into the scrollable content
-		this.instantiationService.invokeFunction(accessor => {
-			const disposeFn = mountVoidSettings(settingsElt, accessor)?.dispose;
-			this._register(toDisposable(() => disposeFn?.()))
-
-			// setTimeout(() => { // this is a complete hack and I don't really understand how scrollbar works here
-			// 	this._scrollbar?.scanDomNode();
-			// }, 1000)
-		});
+		this._register(mountReactLazily(this.instantiationService, settingsElt, async () => (await import('./react/out/orbit-settings-tsx/index.js')).mountVoidSettings));
 	}
 
 	layout(dimension: Dimension): void {

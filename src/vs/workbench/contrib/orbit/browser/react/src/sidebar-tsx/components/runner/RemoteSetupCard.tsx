@@ -61,13 +61,12 @@ export const RemoteSetupCard = ({
 	threadId?: string;
 	compact?: boolean;
 }) => {
-	const params = isRemoteSetupParams(toolMessage.params)
+	const params: RemoteSetupParams = isRemoteSetupParams(toolMessage.params)
 		? toolMessage.params
 		: isRemoteSetupParams(toolMessage.rawParams)
 			? toolMessage.rawParams
-			: { steps: [] as RemoteSetupStep[] };
-	const steps = params.steps ?? [];
-	const progress = typeof params.progress === 'string' ? params.progress : undefined;
+			: { steps: [] };
+	const { steps, progress } = params;
 	const isRunning = toolMessage.type === 'running_now';
 	const [isOpen, setIsOpen] = useState(false);
 
@@ -90,35 +89,22 @@ export const RemoteSetupCard = ({
 				type="button"
 				onClick={() => setIsOpen(prev => !prev)}
 				aria-expanded={isOpen}
-				className="
-					group flex items-center gap-1.5 w-full
-					bg-transparent border-none p-0 py-0.5
-					cursor-pointer select-none
-					text-void-fg-3 text-[12px]
-					opacity-80 hover:opacity-100
-					transition-opacity duration-150 ease-out
-				"
+				className="flex items-center gap-1.5 w-full min-h-[24px] bg-transparent border-none p-0 cursor-pointer select-none text-sm text-void-fg-3 hover:text-void-fg-2"
 			>
 				<IconSlot>
 					<ChevronRight
-						size={11}
-						strokeWidth={2.5}
-						className={`
-							text-void-fg-4/50
-							transition-transform duration-200 ease-out
-							${isOpen ? 'rotate-90' : 'rotate-0'}
-						`}
+						size={12}
+						className={`text-void-fg-4 transition-transform duration-150 ease-out motion-reduce:transition-none ${isOpen ? 'rotate-90' : ''}`}
 					/>
 				</IconSlot>
 				{isRunning ? (
-					<span className="font-medium min-w-0 truncate" style={{ color: 'var(--vscode-descriptionForeground)' }}>
-						{/* Shimmer alone while collapsed — expanded steps show OrbitProgressIndicator. */}
+					<span className="min-w-0 truncate">
 						<TextShimmer duration={1.5} spread={2}>{headerLabel}</TextShimmer>
 					</span>
 				) : (
-					<span className="font-medium truncate flex items-center gap-1.5 min-w-0">
+					<span className="truncate flex items-center gap-1.5 min-w-0">
 						<IconSlot>
-							<Check size={12} className="text-void-fg-3" strokeWidth={2.5} />
+							<Check size={12} className="text-void-fg-3" />
 						</IconSlot>
 						<span className="truncate">{headerLabel}</span>
 					</span>
@@ -127,10 +113,7 @@ export const RemoteSetupCard = ({
 
 			<CollapsibleSection isOpen={isOpen} contentClassName="mt-1.5">
 				<div
-					className="
-						rounded-lg border border-void-border-3/40 bg-void-bg-2/40
-						px-2.5 py-2 flex flex-col gap-1.5
-					"
+					className="rounded-md border border-void-border-3 px-2 py-2 flex flex-col gap-2"
 					role="status"
 					aria-label="Workspace setup"
 				>
@@ -144,14 +127,14 @@ export const RemoteSetupCard = ({
 										{showSpinner ? (
 											<OrbitProgressIndicator size="xs" variant="muted" label={step.label} />
 										) : (
-											<Check size={12} className="text-void-fg-3" strokeWidth={2.5} />
+											<Check size={12} className="text-void-fg-3" />
 										)}
 									</IconSlot>
 								</span>
 								<div className="min-w-0 flex-1">
-									<div className="text-[12px] text-void-fg-2 leading-snug truncate">{step.label}</div>
+									<div className="text-sm text-void-fg-2 truncate" title={step.label}>{step.label}</div>
 									{step.detail ? (
-										<div className="text-[11px] text-void-fg-4 leading-snug whitespace-pre-wrap break-words mt-0.5 max-h-24 overflow-y-auto void-custom-scrollable">
+										<div className="text-sm text-void-fg-4 whitespace-pre-wrap break-words mt-0.5 max-h-24 overflow-y-auto void-custom-scrollable">
 											{step.detail}
 										</div>
 									) : null}
@@ -160,7 +143,7 @@ export const RemoteSetupCard = ({
 						);
 					})}
 					{progress ? (
-						<div className="text-[11px] text-void-fg-4 pl-5 pt-0.5 truncate">{progress}</div>
+						<div className="text-sm text-void-fg-4 truncate" style={{ paddingLeft: 22 }} title={progress}>{progress}</div>
 					) : null}
 				</div>
 			</CollapsibleSection>

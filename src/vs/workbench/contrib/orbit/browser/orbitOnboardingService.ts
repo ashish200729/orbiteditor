@@ -6,47 +6,46 @@
 import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
-import { ServicesAccessor } from '../../../../editor/browser/editorExtensions.js';
-import { mountVoidOnboarding } from './react/out/orbit-onboarding/index.js'
-import { h, getActiveWindow } from '../../../../base/browser/dom.js';
+import { mountReactLazily } from './helpers/mountReactLazily.js';
+import { IVoidSettingsService } from '../common/orbitSettingsService.js';
+import { h } from '../../../../base/browser/dom.js';
+import { mainWindow } from '../../../../base/browser/window.js';
 
-// Onboarding contribution that mounts the component at startup
+/** Mounts the onboarding flow for people who have not finished it, or who restart it from Settings. */
 export class OnboardingContribution extends Disposable implements IWorkbenchContribution {
 	static readonly ID = 'workbench.contrib.voidOnboarding';
 
 	constructor(
 		@IInstantiationService private readonly instantiationService: IInstantiationService,
+		@IVoidSettingsService private readonly voidSettingsService: IVoidSettingsService,
 	) {
 		super();
-		this.initialize();
+		this.voidSettingsService.waitForInitState.then(() => this.mountIfNeeded());
 	}
 
-	private initialize(): void {
-		// Get the active window reference for multi-window support
-		const targetWindow = getActiveWindow();
-
-		// Find the monaco-workbench element using the proper window reference
-		const workbench = targetWindow.document.querySelector('.monaco-workbench');
-
-		if (workbench) {
-
-			const onboardingContainer = h('div.void-onboarding-container').root;
-			workbench.appendChild(onboardingContainer);
-			this.instantiationService.invokeFunction((accessor: ServicesAccessor) => {
-				const result = mountVoidOnboarding(onboardingContainer, accessor);
-				if (result && typeof result.dispose === 'function') {
-					this._register(toDisposable(result.dispose));
-				}
-			});
-			// Register cleanup for the DOM element
-			this._register(toDisposable(() => {
-				if (onboardingContainer.parentElement) {
-					onboardingContainer.parentElement.removeChild(onboardingContainer);
+	private mountIfNeeded(): void {
+		if (this._store.isDisposed) {
+			return;
+		}
+		if (this.voidSettingsService.state.globalSettings.isOnboardingComplete) {
+			const listener = this._register(this.voidSettingsService.onDidChangeState(() => {
+				if (!this.voidSettingsService.state.globalSettings.isOnboardingComplete) {
+					this._store.delete(listener);
+					this.mountIfNeeded();
 				}
 			}));
+			return;
 		}
+
+		const workbench = mainWindow.document.querySelector('.monaco-workbench');
+		if (!workbench) {
+			return;
+		}
+		const onboardingContainer = h('div.void-onboarding-container').root;
+		workbench.appendChild(onboardingContainer);
+		this._register(mountReactLazily(this.instantiationService, onboardingContainer, async () => (await import('./react/out/orbit-onboarding/index.js')).mountVoidOnboarding));
+		this._register(toDisposable(() => onboardingContainer.remove()));
 	}
 }
 
-// Register the contribution to be initialized during the AfterRestored phase
 registerWorkbenchContribution2(OnboardingContribution.ID, OnboardingContribution, WorkbenchPhase.AfterRestored);

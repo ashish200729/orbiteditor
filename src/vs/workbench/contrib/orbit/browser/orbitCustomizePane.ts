@@ -21,9 +21,8 @@ import { ServicesAccessor } from '../../../../editor/browser/editorExtensions.js
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { URI } from '../../../../base/common/uri.js';
 
-import { mountVoidCustomize } from './react/out/customize-tsx/index.js'
+import { mountReactLazily } from './helpers/mountReactLazily.js';
 import { Codicon } from '../../../../base/common/codicons.js';
-import { toDisposable } from '../../../../base/common/lifecycle.js';
 import { setPendingOrbitCustomize } from './orbitCustomizeNavigation.js';
 
 
@@ -79,10 +78,7 @@ class VoidCustomizePane extends EditorPane {
 
 		parent.appendChild(customizeElt);
 
-		this.instantiationService.invokeFunction(accessor => {
-			const disposeFn = mountVoidCustomize(customizeElt, accessor)?.dispose;
-			this._register(toDisposable(() => disposeFn?.()))
-		});
+		this._register(mountReactLazily(this.instantiationService, customizeElt, async () => (await import('./react/out/customize-tsx/index.js')).mountVoidCustomize));
 	}
 
 	layout(dimension: Dimension): void {

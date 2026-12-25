@@ -6,9 +6,9 @@
 import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
-import { ServicesAccessor } from '../../../../editor/browser/editorExtensions.js';
-import { mountVoidTooltip } from './react/out/orbit-tooltip/index.js';
-import { h, getActiveWindow } from '../../../../base/browser/dom.js';
+import { mountReactLazily } from './helpers/mountReactLazily.js';
+import { h } from '../../../../base/browser/dom.js';
+import { mainWindow } from '../../../../base/browser/window.js';
 
 // Tooltip contribution that mounts the component at startup
 export class TooltipContribution extends Disposable implements IWorkbenchContribution {
@@ -22,11 +22,7 @@ export class TooltipContribution extends Disposable implements IWorkbenchContrib
 	}
 
 	private initializeTooltip(): void {
-		// Get the active window reference for multi-window support
-		const targetWindow = getActiveWindow();
-
-		// Find the monaco-workbench element using the proper window reference
-		const workbench = targetWindow.document.querySelector('.monaco-workbench');
+		const workbench = mainWindow.document.querySelector('.monaco-workbench');
 
 		if (workbench) {
 			// Create a container element for the tooltip using h function
@@ -49,13 +45,7 @@ export class TooltipContribution extends Disposable implements IWorkbenchContrib
 			} as Partial<CSSStyleDeclaration>);
 			workbench.appendChild(tooltipContainer);
 
-			// Mount the React component
-			this.instantiationService.invokeFunction((accessor: ServicesAccessor) => {
-				const result = mountVoidTooltip(tooltipContainer, accessor);
-				if (result && typeof result.dispose === 'function') {
-					this._register(toDisposable(result.dispose));
-				}
-			});
+			this._register(mountReactLazily(this.instantiationService, tooltipContainer, async () => (await import('./react/out/orbit-tooltip/index.js')).mountVoidTooltip));
 
 			// Register cleanup for the DOM element
 			this._register(toDisposable(() => {
@@ -67,5 +57,4 @@ export class TooltipContribution extends Disposable implements IWorkbenchContrib
 	}
 }
 
-// Register the contribution to be initialized during the AfterRestored phase
-registerWorkbenchContribution2(TooltipContribution.ID, TooltipContribution, WorkbenchPhase.AfterRestored);
+registerWorkbenchContribution2(TooltipContribution.ID, TooltipContribution, WorkbenchPhase.Eventually);

@@ -3,9 +3,9 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import * as ReactDOM from 'react-dom/client'
-import { _registerServices } from './services.js';
+import { _registerServices, lastRegisteredAccessor, RootAccessorProvider } from './services.js';
 
 
 import { ServicesAccessor } from '../../../../../../../editor/browser/editorExtensions.js';
@@ -17,11 +17,12 @@ export const mountFnGenerator = (Component: (params: any) => React.ReactNode) =>
 	}
 
 	const disposables = _registerServices(accessor)
+	const rootAccessor = lastRegisteredAccessor()
 
 	const root = ReactDOM.createRoot(rootElement)
 
 	const rerender = (props?: any) => {
-		root.render(<Component {...props} />); // tailwind dark theme indicator
+		root.render(<RootAccessorProvider value={rootAccessor}><Component {...props} /></RootAccessorProvider>);
 	}
 	const dispose = () => {
 		root.unmount();

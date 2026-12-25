@@ -377,7 +377,7 @@ export const prepareMessages = ({ messages: messages_, systemMessage, aiInstruct
 	const { contextWindow, specialToolFormat, supportsSystemMessage, supportsVision } = capabilities
 
 	let system = [
-		aiInstructions && `GUIDELINES (from the user's .orbitrules file):\n${aiInstructions}`,
+		aiInstructions && `GUIDELINES (from the user's settings and rule files; when they conflict, later ones win):\n${aiInstructions}`,
 		systemMessage,
 	].filter(Boolean).join('\n\n').trim()
 

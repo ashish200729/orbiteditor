@@ -3,6 +3,7 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
+import { readChecklist } from './planChecklist.js';
 import { URI } from '../../../../base/common/uri.js';
 import { PlanDraft, TodoItem } from './chatThreadServiceTypes.js';
 import { PlanTodoItem } from './toolsServiceTypes.js';
@@ -160,6 +161,7 @@ export function updateDraftFromPlanContent(
 		createdAt: existingDraft?.createdAt ?? parsed.metadata.created ?? now,
 		updatedAt: now,
 		savedPlanPath: existingDraft?.savedPlanPath,
+		savedContent: existingDraft?.savedContent,
 	};
 }
 
@@ -174,16 +176,12 @@ export function parsePlanSectionTitles(planMarkdown: string): string[] {
 	return titles;
 }
 
+/** The checklist of a plan as thread todos. Older plans can keep items with ids outside the checklist section. */
 export function syncPlanChecklistToThreadTodos(planContent: string): TodoItem[] {
-	const parsed = parsePlanFile(planContent);
-	const checklistContent = parsed.sections.checklist;
-	type ParsedChecklistTodo = { id: string; content: string; status?: 'pending' | 'in_progress' | 'completed' | 'cancelled' };
-	let parsedTodos: ParsedChecklistTodo[] = parseNumberedTodoMarkdown(checklistContent);
-	if (parsedTodos.length === 0) {
-		parsedTodos = parseTodosFromMarkdown(checklistContent || planContent);
-	}
-	const executionTodos = parsedTodos.map(todo => convertPlanTodoToExecutionTodo(todo));
-	return normalizeTodoList(executionTodos);
+	const plan = planContent.replace(/\r\n?/g, '\n');
+	const checklist = readChecklist(plan);
+	const todos = checklist.length > 0 ? checklist : parseTodosFromMarkdown(plan);
+	return normalizeTodoList(todos.map(todo => convertPlanTodoToExecutionTodo(todo)));
 }
 
 /** Proposed on-disk filename for a draft (Cursor-style *.plan.md slug in .void/plans/). */
@@ -224,6 +222,7 @@ export function createPlanDraftFromParams(
 		createdAt: existingDraft?.createdAt ?? now,
 		updatedAt: now,
 		savedPlanPath: existingDraft?.savedPlanPath,
+		savedContent: existingDraft?.savedContent,
 	};
 }
 

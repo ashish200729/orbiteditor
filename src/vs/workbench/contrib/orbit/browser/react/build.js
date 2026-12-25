@@ -167,6 +167,9 @@ if (isWatch) {
 	// Ensure src2/ is a faithful, stale-free mirror of src/ before generating.
 	cleanGeneratedSrc2();
 
+	// Shared chunks have hashed names, so old ones would pile up and be copied into the app.
+	fs.rmSync(path.join(__dirname, 'out'), { recursive: true, force: true });
+
 	// Run scope-tailwind once
 	execSync('npx scope-tailwind ./src -o src2/ -s void-scope -c styles.css -p "void-"', { stdio: 'inherit' });
 

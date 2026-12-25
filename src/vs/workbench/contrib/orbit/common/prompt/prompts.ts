@@ -14,7 +14,7 @@ import { BuiltinToolCallParams, BuiltinToolName, BuiltinToolResultType, ToolName
 import { ChatMode } from '../orbitSettingsTypes.js';
 import { listSubAgents } from '../subAgentRegistry.js';
 import { listSkills, getSkill } from '../skillRegistry.js';
-import { getBuiltinCommand } from '../slashCommands/builtinCommands.js';
+import { getSlashCommandTemplate } from '../slashCommands/customCommands.js';
 import { ORBIT_IDE_BROWSER_MCP_SERVER_NAME } from '../builtinMcp/orbitIdeBrowserMcpTypes.js';
 
 // Triple backtick wrapper used throughout the prompts for code blocks
@@ -1592,8 +1592,8 @@ const slashCommandsBlock = (names: string[]): string => {
 	for (const name of names) {
 		if (seen.has(name)) continue
 		seen.add(name)
-		const cmd = getBuiltinCommand(name)
-		if (cmd) { blocks.push(`/${name}:\n${cmd.template}`); continue }
+		const template = getSlashCommandTemplate(name)
+		if (template) { blocks.push(`/${name}:\n${template}`); continue }
 		const skill = getSkill(name)
 		if (skill?.enabled) blocks.push(`/${name} (skill):\n${skill.body}`)
 	}

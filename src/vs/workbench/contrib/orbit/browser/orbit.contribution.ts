@@ -46,7 +46,10 @@ import './openAiCodexActions.js'
 import './clinePassAuthActions.js'
 import './xAiGrokActions.js'
 
-import './convertToLLMMessageWorkbenchContrib.js'
+// rules and slash commands from .cursor, .orbit, AGENTS.md and CLAUDE.md
+import './projectRulesService.js'
+import './customCommandsService.js'
+import './projectConfigActions.js'
 
 // tools
 import './toolsService.js'
@@ -85,9 +88,6 @@ import './historyDropdownService.js'
 // register onboarding service
 import './orbitOnboardingService.js'
 
-// register misc service
-import './miscWokrbenchContrib.js'
-
 // register file service (for explorer context menu)
 import './fileService.js'
 
@@ -103,6 +103,8 @@ import './planEditorInput.js'
 import './planEditorPane.js'
 import './planEditorCommands.js'
 import './planEditorRegistration.js'
+import './planService.js'
+import './planTodoSyncService.js'
 
 // ---------- common (unclear if these actually need to be imported, because they're already imported wherever they're used) ----------
 

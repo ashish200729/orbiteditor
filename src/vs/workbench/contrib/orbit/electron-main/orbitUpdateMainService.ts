@@ -7,7 +7,7 @@ import { spawn } from 'child_process';
 import * as fs from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
-import { CancellationToken } from '../../../../base/common/cancellation.js';
+import { CancellationToken, CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { isLinux, isMacintosh, isWindows } from '../../../../base/common/platform.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -31,6 +31,7 @@ class OrbitManifestSignatureError extends Error { }
 interface IDownloadedUpdate {
 	readonly version: string;
 	readonly packagePath: string;
+	readonly sha256: string;
 }
 
 // Requests must never hang indefinitely — the update UI has no way to cancel
@@ -39,6 +40,8 @@ interface IDownloadedUpdate {
 // slow-but-progressing download is unaffected.
 const MANIFEST_REQUEST_TIMEOUT_MS = 10_000;
 const DOWNLOAD_CONNECT_TIMEOUT_MS = 20_000;
+// Gives up on a download that stops sending, so a stalled connection cannot block every later check.
+const DOWNLOAD_STALL_TIMEOUT_MS = 60_000;
 
 export class VoidMainUpdateService extends Disposable implements IVoidUpdateService {
 	_serviceBrand: undefined;
@@ -61,7 +64,7 @@ export class VoidMainUpdateService extends Disposable implements IVoidUpdateServ
 	async check(explicit: boolean): Promise<VoidCheckUpdateRespose> {
 		if (!this._envMainService.isBuilt) {
 			return explicit
-				? { message: 'Orbit updates are available in release builds only. Install a built .app from GitHub Releases or run ./scripts/release-macos.sh to create one.' }
+				? { message: 'This is a development build. Updates are available in release builds only.' }
 				: { message: null };
 		}
 
@@ -119,9 +122,8 @@ export class VoidMainUpdateService extends Disposable implements IVoidUpdateServ
 				}
 			}
 
-			this._downloadPromise = this._downloadUpdate(latestVersion, asset.url, asset.sha256);
+			this._downloadPromise = this._downloadUpdate(latestVersion, asset.url, asset.sha256).finally(() => { this._downloadPromise = undefined; });
 			const downloaded = await this._downloadPromise;
-			this._downloadPromise = undefined;
 
 			if (!downloaded) {
 				return this._manifestErrorResponse(explicit, 'The update download failed. Please try again in a few minutes.');
@@ -145,7 +147,12 @@ export class VoidMainUpdateService extends Disposable implements IVoidUpdateServ
 			throw new Error('No downloaded update is available to install.');
 		}
 
-		const packagePath = this._downloadedUpdate.packagePath;
+		const { packagePath, sha256 } = this._downloadedUpdate;
+		// The file can have changed since the download, and on Linux it is installed as root.
+		if (!await this._verifyCachedDownload(packagePath, sha256)) {
+			this._downloadedUpdate = undefined;
+			throw new Error('The downloaded update is damaged. Check for updates again to download a fresh copy.');
+		}
 		this._logService.info(`[Orbit Update] Installing from ${packagePath}`);
 
 		if (isWindows) {
@@ -310,39 +317,68 @@ export class VoidMainUpdateService extends Disposable implements IVoidUpdateServ
 		}
 	}
 
-	private async _downloadUpdate(version: string, url: string, sha256hash?: string): Promise<IDownloadedUpdate | undefined> {
+	private async _downloadUpdate(version: string, url: string, sha256: string): Promise<IDownloadedUpdate | undefined> {
+		const request = new CancellationTokenSource();
 		try {
-			const cacheDir = path.join(tmpdir(), 'orbit-editor-updates', version);
-			await fs.promises.mkdir(cacheDir, { recursive: true });
+			// Not the shared temp folder, where another account could create the path first and swap the package.
+			const updatesDir = path.join(this._envMainService.userDataPath, 'orbit-updates');
+			const cacheDir = path.join(updatesDir, version);
+			await fs.promises.mkdir(cacheDir, { recursive: true, mode: 0o700 });
+			for (const other of await fs.promises.readdir(updatesDir)) {
+				if (other !== version) {
+					await fs.promises.rm(path.join(updatesDir, other), { recursive: true, force: true }).catch(() => undefined);
+				}
+			}
 
 			const fileName = this._getFileNameFromUrl(url);
 			const downloadPath = path.join(cacheDir, fileName);
 			const tempPath = `${downloadPath}.tmp`;
 
-			if (await this._verifyCachedDownload(downloadPath, sha256hash)) {
-				this._downloadedUpdate = { version, packagePath: downloadPath };
+			if (await this._verifyCachedDownload(downloadPath, sha256)) {
+				this._downloadedUpdate = { version, packagePath: downloadPath, sha256 };
 				return this._downloadedUpdate;
 			}
 
 			this._logService.info(`[Orbit Update] Downloading ${url}`);
 
-			const context = await this._requestService.request({ type: 'GET', url, timeout: DOWNLOAD_CONNECT_TIMEOUT_MS }, CancellationToken.None);
+			const context = await this._requestService.request({ type: 'GET', url, timeout: DOWNLOAD_CONNECT_TIMEOUT_MS }, request.token);
 			if (context.res.statusCode !== 200) {
 				throw new Error(`Download failed with status ${context.res.statusCode}`);
 			}
 
-			await this._fileService.writeFile(URI.file(tempPath), context.stream);
-			if (sha256hash) {
-				await checksum(tempPath, sha256hash);
-			}
+			await this._failWhenStalled(this._fileService.writeFile(URI.file(tempPath), context.stream), tempPath);
+			await checksum(tempPath, sha256);
 			await pfs.Promises.rename(tempPath, downloadPath, false);
 
-			this._downloadedUpdate = { version, packagePath: downloadPath };
+			this._downloadedUpdate = { version, packagePath: downloadPath, sha256 };
 			this._logService.info(`[Orbit Update] Downloaded to ${downloadPath}`);
 			return this._downloadedUpdate;
 		} catch (error) {
 			this._logService.error('[Orbit Update] Download failed', error);
+			request.cancel();
 			return undefined;
+		} finally {
+			request.dispose();
+		}
+	}
+
+	/** Rejects once `file` has stopped growing for a while. */
+	private async _failWhenStalled<T>(download: Promise<T>, file: string): Promise<T> {
+		let timer: ReturnType<typeof setInterval> | undefined;
+		let lastSize = -1;
+		const stalled = new Promise<never>((_resolve, reject) => {
+			timer = setInterval(async () => {
+				const size = await fs.promises.stat(file).then(s => s.size, () => 0);
+				if (size === lastSize) {
+					reject(new Error('The download stalled'));
+				}
+				lastSize = size;
+			}, DOWNLOAD_STALL_TIMEOUT_MS);
+		});
+		try {
+			return await Promise.race([download, stalled]);
+		} finally {
+			clearInterval(timer);
 		}
 	}
 

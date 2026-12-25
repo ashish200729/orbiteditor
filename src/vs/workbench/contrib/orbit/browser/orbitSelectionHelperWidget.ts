@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { Disposable, IDisposable } from '../../../../base/common/lifecycle.js';
+import { Disposable } from '../../../../base/common/lifecycle.js';
 import { ICodeEditor, IOverlayWidget, IOverlayWidgetPosition } from '../../../../editor/browser/editorBrowser.js';
 import { EditorContributionInstantiation, registerEditorContribution } from '../../../../editor/browser/editorExtensions.js';
 import { ICursorSelectionChangedEvent } from '../../../../editor/common/cursorEvents.js';
@@ -11,7 +11,7 @@ import { IEditorContribution } from '../../../../editor/common/editorCommon.js';
 import { Selection } from '../../../../editor/common/core/selection.js';
 import { RunOnceScheduler } from '../../../../base/common/async.js';
 import * as dom from '../../../../base/browser/dom.js';
-import { mountVoidSelectionHelper } from './react/out/orbit-editor-widgets-tsx/index.js';
+import { ILazyReactMount, mountReactLazily } from './helpers/mountReactLazily.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { IVoidSettingsService } from '../common/orbitSettingsService.js';
 import { EditorOption } from '../../../../editor/common/config/editorOptions.js';
@@ -33,7 +33,6 @@ export class SelectionHelperContribution extends Disposable implements IEditorCo
 	private _rootHTML: HTMLElement;
 	private _rerender: (props?: any) => void = () => { };
 	private _rerenderKey: number = 0;
-	private _reactComponentDisposable: IDisposable | null = null;
 
 	// internal
 	private _isVisible = false;
@@ -58,22 +57,15 @@ export class SelectionHelperContribution extends Disposable implements IEditorCo
 		root.style.pointerEvents = 'none';
 		root.style.marginLeft = '16px';
 
-		// Initialize React component
-		this._instantiationService.invokeFunction(accessor => {
-			if (this._reactComponentDisposable) {
-				this._reactComponentDisposable.dispose();
+		// Mounted on the first selection: most editors, like the ones inside chat, never show the helper.
+		let mount: ILazyReactMount | undefined;
+		this._rerender = props => {
+			if (mount) {
+				mount.rerender(props);
+			} else {
+				mount = this._register(mountReactLazily(this._instantiationService, content, async () => (await import('./react/out/orbit-editor-widgets-tsx/index.js')).mountVoidSelectionHelper, props));
 			}
-			const res = mountVoidSelectionHelper(content, accessor);
-			if (!res) return;
-
-			this._reactComponentDisposable = res;
-			this._rerender = res.rerender;
-
-			if (this._reactComponentDisposable) {
-				this._register(this._reactComponentDisposable);
-			}
-
-		});
+		};
 
 		this._rootHTML = root;
 
@@ -270,9 +262,6 @@ export class SelectionHelperContribution extends Disposable implements IEditorCo
 
 	override dispose(): void {
 		this._hideHelper();
-		if (this._reactComponentDisposable) {
-			this._reactComponentDisposable.dispose();
-		}
 		this._editor.removeOverlayWidget(this);
 		this._showScheduler.dispose();
 		super.dispose();

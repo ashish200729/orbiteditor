@@ -6,7 +6,7 @@
 import * as React from 'react';
 import * as ReactDOM from 'react-dom/client';
 import { AgentWindowPortal, AgentWindowPortalTargets } from './AgentWindowPortal.js';
-import { _registerServices } from '../util/services.js';
+import { _registerServices, lastRegisteredAccessor, RootAccessorProvider } from '../util/services.js';
 import { ServicesAccessor } from '../../../../../../../editor/browser/editorExtensions.js';
 
 /**
@@ -29,6 +29,7 @@ export const mountAgentWindow = (targets: AgentWindowPortalTargets, accessor: Se
 	// re-binds the accessor and re-subscribes listeners; we dispose the previous
 	// set when the window closes.
 	const disposables = _registerServices(accessor);
+	const rootAccessor = lastRegisteredAccessor();
 
 	const host = document.createElement('div');
 	host.className = 'agent-window-react-host';
@@ -37,12 +38,14 @@ export const mountAgentWindow = (targets: AgentWindowPortalTargets, accessor: Se
 
 	const root = ReactDOM.createRoot(host);
 	root.render(
-		<AgentWindowPortal
-			sidebarEl={targets.sidebarEl}
-			mainEl={targets.mainEl}
-			tooltipEl={targets.tooltipEl}
-			workspaceEl={targets.workspaceEl}
-		/>
+		<RootAccessorProvider value={rootAccessor}>
+			<AgentWindowPortal
+				sidebarEl={targets.sidebarEl}
+				mainEl={targets.mainEl}
+				tooltipEl={targets.tooltipEl}
+				workspaceEl={targets.workspaceEl}
+			/>
+		</RootAccessorProvider>
 	);
 
 	return {

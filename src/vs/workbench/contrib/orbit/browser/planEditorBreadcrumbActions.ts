@@ -13,13 +13,8 @@ const PLAN_EDITOR_BREADCRUMB_ACTIONS_CLASS = 'plan-editor-breadcrumb-actions';
 const MAX_MOUNT_ATTEMPTS = 20;
 
 export interface PlanEditorTitleActionsState {
-	threadId?: string;
-	isDraft: boolean;
-	isDirty: boolean;
-	isSaving: boolean;
-	isStarting: boolean;
-	onSaveToWorkspace?: () => void;
-	onBuild?: () => void;
+	threadId: string | undefined;
+	onBuild: () => void;
 }
 
 /** Resolve the VS Code title row that hosts breadcrumbs (multi-tab or single-tab layout). */

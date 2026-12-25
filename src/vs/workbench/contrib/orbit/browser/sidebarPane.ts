@@ -33,12 +33,11 @@ import { IKeybindingService } from '../../../../platform/keybinding/common/keybi
 import { IOpenerService } from '../../../../platform/opener/common/opener.js';
 import { ITelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
 import { IHoverService } from '../../../../platform/hover/browser/hover.js';
-import { mountSidebar } from './react/out/sidebar-tsx/index.js';
+import { mountReactLazily } from './helpers/mountReactLazily.js';
 
 import { Codicon } from '../../../../base/common/codicons.js';
 import { Orientation } from '../../../../base/browser/ui/sash/sash.js';
 // import { IDisposable } from '../../../../base/common/lifecycle.js';
-import { toDisposable } from '../../../../base/common/lifecycle.js';
 import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
 import { ServicesAccessor } from '../../../../editor/browser/editorExtensions.js';
 import { IViewsService } from '../../../services/views/common/viewsService.js';
@@ -77,12 +76,7 @@ class SidebarViewPane extends ViewPane {
 		// parent.style.overflow = 'auto'
 		parent.style.userSelect = 'text'
 
-		// gets set immediately
-		this.instantiationService.invokeFunction(accessor => {
-			// mount react
-			const disposeFn: (() => void) | undefined = mountSidebar(parent, accessor)?.dispose;
-			this._register(toDisposable(() => disposeFn?.()))
-		});
+		this._register(mountReactLazily(this.instantiationService, parent, async () => (await import('./react/out/sidebar-tsx/index.js')).mountSidebar));
 	}
 
 	protected override layoutBody(height: number, width: number): void {
