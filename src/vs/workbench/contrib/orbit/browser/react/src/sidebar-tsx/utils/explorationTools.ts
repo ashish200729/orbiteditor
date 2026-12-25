@@ -1,13 +1,13 @@
-/*---------------------------------------------------------------------------------------------
- *  Copyright 2025 Glass Devtools, Inc. All rights reserved.
+/*--------------------------------------------------------------------------------------
+ *  Copyright 2025 Orbit Editor. All rights reserved.
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
- *--------------------------------------------------------------------------------------------*/
+ *--------------------------------------------------------------------------------------*/
 
 import { ChatMessage } from '../../../../../common/chatThreadServiceTypes.js';
 import { isABuiltinToolName } from '../../../../../common/prompt/prompts.js';
 import { resolveLegacyToolName } from '../constants/legacyToolNameMap.js';
 
-/** Built-in tools grouped into the Cursor-style "Exploring" scroll block. */
+/** Built-in tools that only look at the project. Runs of them fold into one line. */
 export const EXPLORATION_TOOL_NAMES = ['Read', 'Glob', 'Grep', 'CodebaseSearch', 'read_lint_errors'] as const;
 export type ExplorationToolName = typeof EXPLORATION_TOOL_NAMES[number];
 
@@ -25,60 +25,47 @@ export const isExplorationToolMessage = (msg: ChatMessage): boolean => {
 	return msg.role === 'tool'
 		&& msg.type !== 'invalid_params'
 		&& msg.type !== 'tool_request'
+		&& !msg.mcpServerName
 		&& isABuiltinToolName(msg.name)
 		&& EXPLORATION_TOOL_SET.has(msg.name);
 };
 
-export const isExplorationToolName = (name: string): boolean => {
-	return !!resolveExplorationToolName(name);
-};
+const times = (n: number): string => n === 1 ? 'once' : `${n} times`;
 
-export type ExplorationToolStats = {
-	files: number;
-	searches: number;
-	errors: number;
-};
+/** "Read 3 files, searched 2 times", with failures and skips in brackets. */
+export const formatExploredSummary = (tools: readonly (ChatMessage & { role: 'tool' })[]): string => {
+	const files = new Set<string>();
+	let searches = 0;
+	let lints = 0;
+	let failed = 0;
+	let canceled = 0;
 
-export const countExplorationToolStats = (
-	messages: Array<{ index: number }>,
-	previousMessages: ChatMessage[],
-): ExplorationToolStats => {
-	const stats: ExplorationToolStats = { files: 0, searches: 0, errors: 0 };
-
-	for (const { index } of messages) {
-		const msg = previousMessages[index];
-		if (msg.role !== 'tool') continue;
-
-		if (msg.name === 'Read' || msg.name === 'read_lint_errors') {
-			stats.files++;
-		} else if (msg.name === 'Glob' || msg.name === 'Grep' || msg.name === 'CodebaseSearch') {
-			stats.searches++;
+	for (const tool of tools) {
+		if (tool.type === 'tool_error' || tool.type === 'invalid_params') {
+			failed++;
+		} else if (tool.type === 'rejected') {
+			canceled++;
 		}
-
-		if (msg.type === 'tool_error' || msg.type === 'invalid_params') {
-			stats.errors++;
+		if (tool.name === 'Read') {
+			files.add(String(tool.rawParams?.path ?? tool.rawParams?.uri ?? tool.id));
+		} else if (tool.name === 'read_lint_errors') {
+			lints++;
+		} else {
+			searches++;
 		}
 	}
 
-	return stats;
-};
-
-export const formatExploredSummary = (stats: ExplorationToolStats, totalCount: number): string => {
 	const parts: string[] = [];
-	if (stats.files > 0) {
-		parts.push(`${stats.files} file${stats.files !== 1 ? 's' : ''}`);
+	if (files.size > 0) {
+		parts.push(`read ${files.size} file${files.size === 1 ? '' : 's'}`);
 	}
-	if (stats.searches > 0) {
-		parts.push(`${stats.searches} search${stats.searches !== 1 ? 'es' : ''}`);
+	if (searches > 0) {
+		parts.push(`searched ${times(searches)}`);
 	}
-
-	let summary = parts.length > 0
-		? `Explored ${parts.join(', ')}`
-		: `Explored ${totalCount} tool${totalCount !== 1 ? 's' : ''}`;
-
-	if (stats.errors > 0) {
-		summary += ` (${stats.errors} failed)`;
+	if (lints > 0) {
+		parts.push(`checked problems ${times(lints)}`);
 	}
-
-	return summary;
+	const summary = parts.join(', ');
+	const notes = [failed > 0 ? `${failed} failed` : '', canceled > 0 ? `${canceled} canceled` : ''].filter(Boolean).join(', ');
+	return summary.charAt(0).toUpperCase() + summary.slice(1) + (notes ? ` (${notes})` : '');
 };

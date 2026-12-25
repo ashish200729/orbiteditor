@@ -9,7 +9,7 @@ import { useTodoContext } from '../../../contexts/TodoContext.js';
 import { TodoCompactCard } from './TodoCompactCard.js';
 import { TodoUpdateStatusLine } from './TodoUpdateStatusLine.js';
 import { getTodoUpdatePresentation } from './todoLabels.js';
-import { applyTodoWrite, getBubbleTodoProgress, TODO_CARD_PREVIEW_ROWS } from './todoState.js';
+import { applyTodoWrite, getBubbleTodoProgress } from './todoState.js';
 
 export const TodoToolWithState = ({
 	todos,
@@ -55,7 +55,6 @@ export const TodoToolWithState = ({
 	);
 
 	const showCompactCard = isCreation || presentation.kind === 'created';
-	const previewMode = isCreation || !merge ? 'creation' : 'update';
 
 	const todosForDisplay = useMemo(() => {
 		if (!showCompactCard || !isCreation || liveTodos.length === 0) {
@@ -74,9 +73,6 @@ export const TodoToolWithState = ({
 			<TodoCompactCard
 				todos={todosForDisplay}
 				variant="inline"
-				previewMode={previewMode}
-				maxPreviewRows={TODO_CARD_PREVIEW_ROWS}
-				defaultExpanded={isStreaming}
 				isStreaming={isStreaming}
 			/>
 		);

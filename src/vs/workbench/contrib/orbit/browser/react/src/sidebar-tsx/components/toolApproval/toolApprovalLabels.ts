@@ -36,40 +36,13 @@ export const getAutoApproveLabel = (type: ToolApprovalType): string => {
 	}
 };
 
-/** Short verb for the primary action, customized per category. */
-export const getApproveActionLabel = (type: ToolApprovalType | undefined): string => {
-	switch (type) {
-		case 'edits': return 'Approve';
-		case 'terminal': return 'Approve';
-		case 'MCP tools': return 'Approve';
-		default: return 'Approve';
-	}
-};
-
 /** aria-label for the approve button, including the category for screen readers. */
 export const getApproveAriaLabel = (type: ToolApprovalType | undefined): string => {
 	const label = getApprovalTypeLabel(type ?? 'MCP tools');
 	return `Approve ${label.toLowerCase()}`;
 };
 
-/** aria-label for the deny button, including the category for screen readers. */
-export const getDenyAriaLabel = (type: ToolApprovalType | undefined): string => {
-	const label = getApprovalTypeLabel(type ?? 'MCP tools');
-	return `Deny ${label.toLowerCase()}`;
-};
-
-/* -------------------------------------------------------------------------- */
-/* Compact premium button labels                                            */
-/*                                                                            */
-/* These back the lean footer (Skip · Always Run · Run ↵). The legacy helpers  */
-/* above (`getApprovalTypeLabel`, `getAutoApproveLabel`) are untouched — they  */
-/* still back the Settings page's full-sentence copy.                          */
-/* -------------------------------------------------------------------------- */
-
-/**
- * Visible label for the ghost "Skip" button. Same for every approval type.
- * (aria-labels still use the descriptive `Skip {type}` form via `getDenyAriaLabel`.)
- */
+/** The same for every approval type; `getSkipAriaLabel` names the type. */
 export const getSkipLabel = (): string => 'Skip';
 
 /**

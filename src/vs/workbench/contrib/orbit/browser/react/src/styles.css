@@ -1112,75 +1112,6 @@ select:-webkit-autofill:focus {
 	@apply bg-vscode-dropdown-bg text-vscode-dropdown-foreground border-vscode-dropdown-border focus:outline-vscode-focus-border;
 } */
 
-/* Sidebar chat stream error banner */
-.sidebar-chat-error {
-	border: 1px solid color-mix(in srgb, var(--vscode-inputValidation-errorBorder, #f14c4c) 42%, var(--void-border-2) 58%);
-	background-color: color-mix(in srgb, var(--vscode-inputValidation-errorBackground, rgba(244, 76, 76, 0.18)) 32%, var(--void-bg-2) 68%);
-	border-radius: 10px;
-	overflow: hidden;
-	min-width: 0;
-	width: 100%;
-}
-
-.sidebar-chat-error-icon {
-	color: var(--vscode-errorForeground, var(--vscode-inputValidation-errorForeground, #f48771));
-	flex-shrink: 0;
-	opacity: 0.95;
-}
-
-.sidebar-chat-error-title {
-	color: var(--vscode-inputValidation-errorForeground, var(--vscode-errorForeground, #f48771));
-	font-weight: 600;
-	font-size: 11px;
-	line-height: 1.35;
-}
-
-.sidebar-chat-error-message {
-	color: var(--void-fg-2);
-	font-size: 11px;
-	line-height: 1.5;
-	word-break: break-word;
-	overflow-wrap: anywhere;
-}
-
-.sidebar-chat-error-details {
-	border-top: 1px solid var(--void-border-2);
-	background-color: color-mix(in srgb, var(--void-bg-3) 62%, var(--void-bg-2) 38%);
-}
-
-.sidebar-chat-error-details-pre {
-	color: var(--void-fg-3);
-	font-family: var(--vscode-editor-font-family, var(--monaco-monospace-font, monospace));
-	font-size: 10px;
-	line-height: 1.5;
-	white-space: pre-wrap;
-	word-break: break-word;
-	overflow-wrap: anywhere;
-	overflow-x: auto;
-	margin: 0;
-}
-
-.sidebar-chat-error-action-btn {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	padding: 4px;
-	border-radius: 4px;
-	color: var(--void-fg-3);
-	transition: color 0.15s ease, background-color 0.15s ease;
-	flex-shrink: 0;
-}
-
-.sidebar-chat-error-action-btn:hover {
-	color: var(--void-fg-1);
-	background-color: color-mix(in srgb, var(--void-bg-1) 85%, transparent);
-}
-
-.sidebar-chat-error-action-btn:focus-visible {
-	outline: 2px solid var(--vscode-focusBorder, var(--void-link-color));
-	outline-offset: 1px;
-}
-
 /* Plan status badges */
 .plan-status-badge {
 	display: inline-flex;
@@ -3075,79 +3006,6 @@ select:-webkit-autofill:focus {
 	opacity: 0.8 !important;
 }
 
-/* Unified diff view for edit tool cards */
-.unified-diff-editor .view-lines {
-	font-size: 10px !important;
-	line-height: 1.5 !important;
-}
-
-.unified-diff-line-added {
-	background-color: rgba(34, 197, 94, 0.1) !important;
-	box-shadow: inset 2px 0 0 0 rgba(34, 197, 94, 0.7) !important;
-}
-
-.unified-diff-line-removed {
-	background-color: rgba(239, 68, 68, 0.1) !important;
-	box-shadow: inset 2px 0 0 0 rgba(239, 68, 68, 0.7) !important;
-}
-
-@keyframes unified-diff-cursor-blink {
-	0%, 49% { opacity: 1; }
-	50%, 100% { opacity: 0; }
-}
-
-.unified-diff-streaming-cursor {
-	display: inline-block;
-	width: 2px;
-	height: 1em;
-	margin-left: 1px;
-	vertical-align: text-bottom;
-	background-color: var(--vscode-editor-foreground);
-	animation: unified-diff-cursor-blink 1s step-end infinite;
-}
-
-.edit-tool-expandable-fade {
-	background: linear-gradient(
-		to bottom,
-		rgba(var(--vscode-editor-background-rgb, 30, 30, 30), 0),
-		var(--vscode-editor-background)
-	);
-}
-
-.edit-tool-card {
-	isolation: isolate;
-}
-
-.edit-tool-card-body {
-	background: var(--vscode-editor-background);
-	overflow: hidden;
-	position: relative;
-}
-
-.edit-tool-expandable-content {
-	overscroll-behavior: contain;
-	scrollbar-width: thin;
-	scrollbar-color: rgba(var(--vscode-void-fg-4-rgb, 128, 128, 128), 0.25) transparent;
-	background: var(--vscode-editor-background);
-}
-
-.edit-tool-active-viewport {
-	overscroll-behavior: contain;
-}
-
-.edit-tool-expandable-streaming {
-	overscroll-behavior: contain;
-}
-
-.edit-tool-diff-view,
-.edit-tool-streaming-view {
-	overflow: hidden;
-}
-
-.unified-diff-editor {
-	overflow: hidden !important;
-}
-
 .edit-tool-file-icon .monaco-icon-label {
 	display: inline-flex;
 	align-items: center;
@@ -3185,65 +3043,6 @@ select:-webkit-autofill:focus {
 	line-height: 16px !important;
 }
 
-.edit-tool-card-header-main {
-	align-items: center;
-	line-height: 1;
-}
-
-.edit-tool-card-header-icon {
-	flex-shrink: 0;
-	align-self: center;
-}
-
-.edit-tool-card-header-filename {
-	min-width: 0;
-	flex: 1 1 auto;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	line-height: 16px;
-}
-
-@keyframes edit-tool-line-fade-in {
-	from {
-		opacity: 0.35;
-	}
-	to {
-		opacity: 1;
-	}
-}
-
-/* Single pulsing dot used by the edit-tool loading/placeholder states.
-   Replaces the old three-bouncing-dots treatment for a calmer, more
-   deliberate look that matches the TextShimmer loading label beside it. */
-.edit-tool-loading-dot {
-	display: inline-block;
-	width: 5px;
-	height: 5px;
-	flex-shrink: 0;
-	border-radius: 9999px;
-	background-color: var(--void-fg-2, currentColor);
-	opacity: 0.55;
-	animation: edit-tool-loading-pulse 1.4s ease-in-out infinite;
-}
-
-@keyframes edit-tool-loading-pulse {
-	0%, 100% {
-		opacity: 0.25;
-		transform: scale(0.85);
-	}
-	50% {
-		opacity: 0.7;
-		transform: scale(1.1);
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.edit-tool-loading-dot {
-		animation: none;
-		opacity: 0.5;
-	}
-}
 /* Composer quote attachments remain inside the scoped React tree. */
 .orbit-text-quotes {
 	display: flex;
@@ -3324,6 +3123,1228 @@ select:-webkit-autofill:focus {
 /* ==== composer: input box, mentions, model and mode pickers, queue ==== */
 
 /* ==== transcript: messages, markdown, tool cards, approvals ==== */
+
+/* The gutter is reserved, so a scrollbar that appears does not change the width of every row. */
+[data-orbit-transcript] {
+	scrollbar-gutter: stable;
+	overflow-anchor: auto;
+}
+
+/* Rhythm: a turn is a column of rows with one gap. Rows carry no margins of their own. */
+.ot-turn {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+	padding-bottom: 16px;
+}
+
+/* Rows out of view are not laid out or painted. The browser keeps their last height once it knows it. */
+.ot-item {
+	position: relative;
+	min-width: 0;
+	flex-shrink: 0;
+	content-visibility: auto;
+	contain-intrinsic-block-size: auto 28px;
+}
+
+/* The question stays at the top while its answer scrolls by, and the next turn pushes it out. */
+.ot-item-user {
+	position: sticky;
+	top: 0;
+	z-index: 20;
+	flex-shrink: 0;
+	padding: 8px 0 4px;
+	background: var(--void-sidebar-shell-bg);
+}
+
+@keyframes ot-enter {
+	from { opacity: 0; }
+	to { opacity: 1; }
+}
+
+.ot-enter {
+	animation: ot-enter 120ms ease-out;
+}
+
+.ot-user {
+	position: relative;
+	width: 100%;
+	overflow-wrap: anywhere;
+}
+
+.ot-user-bubble {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	padding: 8px 10px;
+	border: 1px solid var(--void-border-3);
+	border-radius: 8px;
+	background: var(--vscode-input-background);
+	color: var(--void-fg-1);
+	white-space: pre-wrap;
+	transition: border-color 120ms ease-out;
+}
+
+.ot-user-bubble[data-editable='true'] {
+	cursor: pointer;
+}
+
+.ot-user-bubble[data-editable='true']:hover {
+	border-color: var(--void-border-1);
+}
+
+.ot-user-actions {
+	position: absolute;
+	top: 5px;
+	right: 5px;
+	display: flex;
+	border-radius: 4px;
+	background: var(--vscode-input-background);
+	opacity: 0;
+	transition: opacity 120ms ease-out;
+}
+
+.ot-user:hover .ot-user-actions,
+.ot-user-actions:focus-within,
+.ot-user-actions[data-visible='true'] {
+	opacity: 1;
+}
+
+.ot-icon-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--void-icon-fg);
+	cursor: pointer;
+	transition: background-color 100ms ease-out;
+}
+
+.ot-icon-action:hover:not(:disabled):not([aria-disabled='true']),
+.ot-icon-action[aria-pressed='true'] {
+	background: var(--void-toolbar-hover-bg);
+}
+
+.ot-icon-action:disabled,
+.ot-icon-action[aria-disabled='true'] {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.ot-icon-action:focus-visible,
+.ot-text-action:focus-visible,
+.ot-row:focus-visible,
+.ot-row-target:focus-visible,
+.ot-approval-btn:focus-visible,
+.ot-card-title:focus-visible,
+.ot-card-expand:focus-visible,
+.ot-shell-header:focus-visible,
+.ot-code-file:focus-visible,
+.ot-code-body:focus-visible,
+.ot-shell-output:focus-visible,
+.ot-table:focus-visible,
+.ot-review button:focus-visible,
+.ot-agent > button:focus-visible,
+.ot-jump:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
+
+.ot-text-action {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	flex-shrink: 0;
+	height: 22px;
+	padding: 0 6px;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color 100ms ease-out, color 100ms ease-out;
+}
+
+.ot-text-action:hover {
+	background: var(--void-toolbar-hover-bg);
+	color: var(--vscode-foreground);
+}
+
+.ot-text-action[data-primary='true'] {
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+}
+
+.ot-text-action[data-primary='true']:hover {
+	background: var(--vscode-button-hoverBackground);
+}
+
+.ot-response-actions {
+	display: flex;
+	gap: 2px;
+	height: 24px;
+	margin: 4px 0 0 -5px;
+	opacity: 0;
+	transition: opacity 120ms ease-out;
+}
+
+.ot-response-actions[data-last='true'],
+.ot-item:hover > .ot-response-actions,
+.ot-response-actions:focus-within {
+	opacity: 1;
+}
+
+.ot-jump {
+	position: absolute;
+	bottom: 10px;
+	left: 50%;
+	z-index: 30;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	margin-left: -14px;
+	border: 1px solid var(--void-border-2);
+	border-radius: 14px;
+	background: var(--vscode-editorWidget-background);
+	color: var(--void-icon-fg);
+	box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+	cursor: pointer;
+	opacity: 0;
+	transform: translateY(4px);
+	pointer-events: none;
+	transition: opacity 120ms ease-out, transform 120ms ease-out;
+}
+
+.ot-jump[data-visible='true'] {
+	opacity: 1;
+	transform: none;
+	pointer-events: auto;
+}
+
+.ot-jump:hover {
+	color: var(--vscode-foreground);
+	border-color: var(--void-border-1);
+}
+
+/* A step of the agent as one quiet line. */
+.ot-row {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	width: 100%;
+	min-width: 0;
+	min-height: 22px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+	line-height: 18px;
+	text-align: left;
+	transition: color 100ms ease-out;
+}
+
+.ot-row[aria-expanded],
+.ot-row[role='button'] {
+	cursor: pointer;
+}
+
+.ot-row[aria-expanded]:hover,
+.ot-row[role='button']:hover {
+	color: var(--vscode-foreground);
+}
+
+.ot-row[data-muted='true'] {
+	text-decoration: line-through;
+	opacity: 0.7;
+}
+
+.ot-row-caret {
+	flex-shrink: 0;
+	opacity: 0.7;
+	transition: transform 120ms ease-out;
+}
+
+[aria-expanded='true'] > .ot-row-caret {
+	transform: rotate(90deg);
+}
+
+.ot-row-target {
+	min-width: 0;
+	overflow: hidden;
+	padding: 0;
+	border: none;
+	background: transparent;
+	color: inherit;
+	font-size: inherit;
+	text-align: left;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	opacity: 0.8;
+}
+
+button.ot-row-target:hover,
+.ot-row:hover > .ot-row-target[data-link='true'] {
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	opacity: 1;
+	cursor: pointer;
+}
+
+.ot-row-extra {
+	flex-shrink: 0;
+	opacity: 0.7;
+}
+
+.ot-row-extra:has(button) {
+	opacity: 0;
+	transition: opacity 120ms ease-out;
+}
+
+.ot-row:hover > .ot-row-extra,
+.ot-row-extra:focus-within {
+	opacity: 1;
+}
+
+.ot-row-children {
+	margin-left: 5px;
+	padding-left: 11px;
+	border-left: 1px solid var(--void-border-3);
+}
+
+.ot-row-error {
+	margin: 0;
+	padding: 2px 0;
+	max-height: 200px;
+	overflow: auto;
+	color: var(--vscode-errorForeground);
+	font-family: var(--vscode-editor-font-family, monospace);
+	font-size: 12px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.ot-thought {
+	max-height: 320px;
+	overflow-y: auto;
+	padding: 2px 0;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+}
+
+.ot-thought[data-streaming='true'] {
+	max-height: 120px;
+	mask-image: linear-gradient(to bottom, transparent, black 16px);
+}
+
+/* The one bordered card. */
+.ot-card {
+	min-width: 0;
+	overflow: hidden;
+	border: 1px solid var(--void-border-3);
+	border-radius: 6px;
+	background: var(--vscode-editor-background);
+	transition: border-color 120ms ease-out;
+}
+
+.ot-card[data-active='true'] {
+	border-color: var(--void-border-1);
+}
+
+.ot-card-muted {
+	opacity: 0.65;
+}
+
+.ot-card-header {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	height: 30px;
+	padding: 0 4px 0 9px;
+}
+
+.ot-card-title {
+	min-width: 0;
+	overflow: hidden;
+	padding: 0;
+	border: none;
+	border-radius: 2px;
+	background: transparent;
+	color: var(--vscode-foreground);
+	font-size: 12px;
+	text-align: left;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+button.ot-card-title:not(:disabled) {
+	cursor: pointer;
+}
+
+button.ot-card-title:not(:disabled):hover {
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.ot-card-note {
+	flex-shrink: 0;
+	padding-right: 5px;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+}
+
+.ot-card-actions {
+	display: flex;
+	flex-shrink: 0;
+	margin-left: auto;
+	opacity: 0;
+	transition: opacity 120ms ease-out;
+}
+
+.ot-card:hover .ot-card-actions,
+.ot-card-actions:focus-within {
+	opacity: 1;
+}
+
+.ot-card-meta {
+	display: flex;
+	gap: 10px;
+	min-width: 0;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+}
+
+.ot-card-empty {
+	padding: 4px 9px 8px;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+}
+
+.ot-diff-stats {
+	display: inline-flex;
+	flex-shrink: 0;
+	gap: 4px;
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+}
+
+.ot-diff-stats > [data-kind='added'] {
+	color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green));
+}
+
+.ot-diff-stats > [data-kind='removed'] {
+	color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red));
+}
+
+.ot-card-viewport {
+	overflow: auto;
+	overscroll-behavior: auto;
+	border-top: 1px solid var(--void-border-3);
+	scrollbar-width: thin;
+}
+
+.ot-card-viewport[data-streaming='true'] {
+	overflow: hidden;
+}
+
+.ot-card-viewport[data-clipped='true'] {
+	mask-image: linear-gradient(to top, transparent, black 24px);
+}
+
+.ot-card-expand {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	width: 100%;
+	height: 22px;
+	border: none;
+	background: transparent;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.ot-card-expand:hover {
+	background: var(--void-toolbar-hover-bg);
+	color: var(--vscode-foreground);
+}
+
+/* Code, wherever it is drawn outside an editor. */
+.ot-diff,
+.ot-code-body,
+.ot-shell-output,
+.ot-shell-command {
+	font-family: var(--vscode-editor-font-family, monospace);
+	font-size: 12px;
+	line-height: 18px;
+	tab-size: var(--ot-tab-size, 4);
+	font-variant-ligatures: none;
+}
+
+.ot-diff {
+	width: max-content;
+	min-width: 100%;
+	padding: 4px 0;
+	color: var(--vscode-editor-foreground);
+	user-select: text;
+}
+
+.ot-diff-line {
+	min-height: 18px;
+	padding: 0 12px 0 10px;
+	border-left: 2px solid transparent;
+	white-space: pre;
+}
+
+.ot-diff-line[data-type='added'] {
+	border-left-color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green));
+	background: var(--vscode-diffEditor-insertedLineBackground, var(--vscode-diffEditor-insertedTextBackground));
+}
+
+.ot-diff-line[data-type='removed'] {
+	border-left-color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red));
+	background: var(--vscode-diffEditor-removedLineBackground, var(--vscode-diffEditor-removedTextBackground));
+}
+
+.ot-card-error {
+	padding: 6px 9px;
+	border-top: 1px solid var(--void-border-3);
+	color: var(--vscode-errorForeground);
+	font-size: 12px;
+	line-height: 18px;
+	overflow-wrap: anywhere;
+}
+
+.ot-card-error > button {
+	display: flex;
+	align-items: flex-start;
+	gap: 4px;
+	padding: 0;
+	border: none;
+	background: transparent;
+	color: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.ot-card-error > button > .ot-row-caret {
+	margin-top: 3px;
+}
+
+.ot-card-error > pre {
+	max-height: 200px;
+	overflow: auto;
+	margin: 4px 0 0;
+	white-space: pre-wrap;
+	font-family: var(--vscode-editor-font-family, monospace);
+}
+
+.ot-lints {
+	padding: 2px 9px;
+	border-top: 1px solid var(--void-border-3);
+}
+
+.ot-lint {
+	display: flex;
+	gap: 8px;
+	width: 100%;
+	padding: 2px 0 2px 17px;
+	border: none;
+	background: transparent;
+	color: var(--vscode-foreground);
+	font-size: 12px;
+	line-height: 18px;
+	text-align: left;
+	overflow-wrap: anywhere;
+	cursor: pointer;
+}
+
+.ot-lint > span {
+	flex-shrink: 0;
+	color: var(--vscode-descriptionForeground);
+	font-variant-numeric: tabular-nums;
+}
+
+.ot-approval {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	padding: 5px 6px;
+	border-top: 1px solid var(--void-border-3);
+	container-type: inline-size;
+}
+
+.ot-approval-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	flex-shrink: 0;
+	height: 24px;
+	padding: 0 8px;
+	border: 1px solid transparent;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color 100ms ease-out, color 100ms ease-out;
+}
+
+.ot-approval-btn > kbd {
+	font-family: inherit;
+	font-size: 11px;
+	opacity: 0.65;
+}
+
+.ot-approval-btn:hover:not(:disabled) {
+	background: var(--void-toolbar-hover-bg);
+	color: var(--vscode-foreground);
+}
+
+.ot-approval-btn:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.ot-approval-btn[data-kind='secondary'] {
+	border-color: var(--void-border-2);
+	color: var(--vscode-foreground);
+}
+
+.ot-approval-btn[data-kind='primary'] {
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+}
+
+.ot-approval-btn[data-kind='primary']:hover:not(:disabled) {
+	background: var(--vscode-button-hoverBackground);
+	color: var(--vscode-button-foreground);
+}
+
+.ot-approval-note {
+	min-width: 0;
+	overflow: hidden;
+	padding-left: 4px;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* In a narrow panel the buttons stay on one row and the skip key goes first. */
+@container (max-width: 270px) {
+	.ot-approval-btn[data-kind='quiet'] > kbd {
+		display: none;
+	}
+}
+
+.ot-shell-preview {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 0 9px 8px;
+}
+
+.ot-shell-command {
+	margin: 0;
+	max-height: 160px;
+	overflow: auto;
+	color: var(--vscode-editor-foreground);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+.ot-shell-command[data-prompt='true']::before {
+	content: '$ ';
+	color: var(--vscode-descriptionForeground);
+}
+
+.ot-shell-header {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	height: 100%;
+	margin-left: -4px;
+	padding: 0 4px;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--vscode-foreground);
+	cursor: pointer;
+}
+
+.ot-shell-title {
+	min-width: 0;
+	overflow: hidden;
+	font-family: var(--vscode-editor-font-family, monospace);
+	font-size: 12px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ot-shell-status {
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+	gap: 4px;
+	padding-right: 5px;
+	font-size: 11px;
+}
+
+.ot-shell-output {
+	margin: 0;
+	max-height: 180px;
+	overflow: auto;
+	padding: 6px 10px;
+	border-top: 1px solid var(--void-border-3);
+	color: var(--vscode-foreground);
+	white-space: pre;
+	user-select: text;
+	scrollbar-width: thin;
+}
+
+.ot-shell-output > .ot-shell-command {
+	margin-bottom: 4px;
+	max-height: none;
+	overflow: visible;
+}
+
+.ot-shell-output > [data-tone='muted'] { color: var(--vscode-descriptionForeground); }
+.ot-shell-output > [data-tone='success'] { color: var(--vscode-charts-green); }
+.ot-shell-output > [data-tone='warning'] { color: var(--vscode-charts-yellow); }
+.ot-shell-output > [data-tone='error'] { color: var(--vscode-charts-red); }
+
+.ot-agent {
+	display: flex;
+	align-items: center;
+	padding-right: 4px;
+}
+
+.ot-agent > button:first-child {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	padding: 6px 4px 6px 9px;
+	border: none;
+	background: transparent;
+	color: var(--vscode-foreground);
+	text-align: left;
+	cursor: pointer;
+}
+
+.ot-agent-icon {
+	display: flex;
+	flex-shrink: 0;
+	justify-content: center;
+	width: 14px;
+}
+
+.ot-agent-title,
+.ot-agent-status {
+	display: block;
+	overflow: hidden;
+	font-size: 12px;
+	line-height: 17px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ot-agent-status {
+	color: var(--vscode-descriptionForeground);
+}
+
+.ot-agent-status[data-status='failed'] {
+	color: var(--vscode-errorForeground);
+}
+
+.ot-agent-open {
+	flex-shrink: 0;
+	color: var(--void-icon-fg);
+	opacity: 0;
+	transition: opacity 120ms ease-out;
+}
+
+.ot-agent:hover .ot-agent-open,
+.ot-agent > button:focus-visible .ot-agent-open {
+	opacity: 0.8;
+}
+
+.ot-todos {
+	min-width: 0;
+	width: 100%;
+	white-space: normal;
+}
+
+.ot-todos[data-todo-variant='bubble'] {
+	margin-top: 6px;
+	padding-top: 4px;
+	border-top: 1px solid var(--void-border-3);
+}
+
+.ot-todo-count {
+	flex-shrink: 0;
+	margin-left: auto;
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	opacity: 0.8;
+}
+
+.ot-todo-list {
+	max-height: 240px;
+	overflow-y: auto;
+	scrollbar-width: thin;
+}
+
+.ot-todo {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	width: 100%;
+	min-width: 0;
+	min-height: 22px;
+	padding: 0;
+	border: none;
+	background: transparent;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+	text-align: left;
+}
+
+button.ot-todo {
+	cursor: pointer;
+}
+
+.ot-todo > span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ot-todo[data-status='in_progress'] {
+	color: var(--vscode-foreground);
+}
+
+.ot-todo[data-status='completed'] > span,
+.ot-todo[data-status='cancelled'] > span {
+	opacity: 0.6;
+	text-decoration: line-through;
+}
+
+.ot-todo-icon {
+	flex-shrink: 0;
+	opacity: 0.7;
+}
+
+.ot-todo-icon[data-status='completed'] {
+	color: var(--vscode-charts-green);
+	opacity: 1;
+}
+
+.ot-todo-icon[data-status='in_progress'] {
+	opacity: 1;
+}
+
+.ot-prose {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-width: 0;
+	color: var(--void-fg-1);
+	font-size: 13px;
+	line-height: 20px;
+	overflow-wrap: anywhere;
+}
+
+.ot-prose > * {
+	min-width: 0;
+	max-width: 100%;
+	margin: 0;
+}
+
+.ot-prose :is(h1, h2, h3, h4, h5, h6) {
+	padding-top: 6px;
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 20px;
+}
+
+.ot-prose h1 { font-size: 16px; }
+.ot-prose h2 { font-size: 15px; }
+.ot-prose h3 { font-size: 14px; }
+
+.ot-prose :is(ul, ol) {
+	padding-left: 20px;
+	margin: 0;
+}
+
+.ot-prose .ot-plan-list {
+	padding-left: 0;
+}
+
+.ot-prose li {
+	margin: 4px 0;
+	padding-left: 2px;
+}
+
+.ot-prose li::marker {
+	color: var(--vscode-descriptionForeground);
+}
+
+.ot-prose blockquote {
+	padding-left: 12px;
+	border-left: 2px solid var(--void-border-1);
+	color: var(--vscode-descriptionForeground);
+}
+
+.ot-prose hr {
+	width: 100%;
+	border: none;
+	border-top: 1px solid var(--void-border-3);
+}
+
+.ot-prose strong {
+	font-weight: 600;
+}
+
+.ot-prose img {
+	max-width: 100%;
+	border-radius: 4px;
+}
+
+.ot-prose-small {
+	gap: 6px;
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+	line-height: 18px;
+}
+
+/* Thinking reads in one tone, so headings, bold and code do not stand out of it. */
+.ot-prose-small :is(h1, h2, h3, h4, h5, h6, strong, .orbit-inline-code) {
+	color: inherit;
+	font-size: 12px;
+	line-height: 18px;
+}
+
+.ot-code-block {
+	position: relative;
+	flex-shrink: 0;
+	overflow: hidden;
+	border: 1px solid var(--void-border-3);
+	border-radius: 6px;
+	background: var(--vscode-editor-background);
+	content-visibility: auto;
+}
+
+.ot-code-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	height: 28px;
+	padding: 0 3px 0 10px;
+	border-bottom: 1px solid var(--void-border-3);
+	color: var(--vscode-descriptionForeground);
+	font-size: 12px;
+}
+
+.ot-code-file {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	padding: 0;
+	border: none;
+	border-radius: 2px;
+	background: transparent;
+	color: var(--vscode-foreground);
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.ot-code-file > span:last-child {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ot-code-file:hover > span:last-child {
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.ot-code-actions {
+	display: flex;
+	flex-shrink: 0;
+	opacity: 0;
+	transition: opacity 120ms ease-out;
+}
+
+.ot-code-block > .ot-code-actions {
+	position: absolute;
+	top: 3px;
+	right: 3px;
+	border-radius: 4px;
+	background: var(--vscode-editor-background);
+}
+
+.ot-code-block:hover .ot-code-actions,
+.ot-code-actions:focus-within {
+	opacity: 1;
+}
+
+div.ot-code-block > pre.ot-code-body {
+	margin: 0;
+	overflow: auto;
+	padding: 0;
+	background: transparent;
+	color: var(--vscode-editor-foreground);
+	white-space: pre;
+	user-select: text;
+	scrollbar-width: thin;
+}
+
+div.ot-code-block > pre.ot-code-body > code {
+	display: block;
+	width: max-content;
+	min-width: 100%;
+	padding: 8px 10px;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+}
+
+div.ot-code-block > pre.ot-code-body[data-wrap='true'] > code {
+	width: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.ot-code-line {
+	min-height: 18px;
+}
+
+.ot-table {
+	flex-shrink: 0;
+	overflow-x: auto;
+	border: 1px solid var(--void-border-3);
+	border-radius: 6px;
+	scrollbar-width: thin;
+}
+
+.ot-table > table {
+	width: 100%;
+	margin: 0;
+	border-collapse: collapse;
+	font-size: 12px;
+}
+
+.ot-table th,
+.ot-table td {
+	padding: 5px 10px;
+	border: none;
+	border-bottom: 1px solid var(--void-border-3);
+	color: var(--void-fg-1);
+	line-height: 18px;
+	white-space: nowrap;
+}
+
+.ot-table td {
+	max-width: 320px;
+	white-space: normal;
+	min-width: 72px;
+}
+
+.ot-table th {
+	font-weight: 500;
+	color: var(--vscode-descriptionForeground);
+}
+
+.ot-table tr:last-child > td {
+	border-bottom: none;
+}
+
+.ot-review {
+	container-type: inline-size;
+	border: 1px solid var(--void-sidebar-surface-border);
+	border-bottom: none;
+	border-radius: 8px 8px 0 0;
+	background: var(--vscode-editor-background);
+	font-size: 12px;
+}
+
+.ot-review-bar {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-width: 0;
+	height: 30px;
+	padding: 0 5px 0 8px;
+}
+
+.ot-review-title {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 5px;
+	min-width: 0;
+	height: 22px;
+	padding: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--vscode-foreground);
+	cursor: pointer;
+}
+
+@container (max-width: 290px) {
+	.ot-review-title > span > span {
+		display: none;
+	}
+}
+
+.ot-review-status {
+	flex-shrink: 0;
+	padding-right: 5px;
+	color: var(--vscode-descriptionForeground);
+}
+
+.ot-review-files {
+	max-height: 168px;
+	overflow-y: auto;
+	margin: 0;
+	padding: 4px 4px 0;
+	list-style: none;
+	scrollbar-width: thin;
+}
+
+.ot-review-file {
+	display: flex;
+	align-items: center;
+	height: 24px;
+	border-radius: 4px;
+}
+
+.ot-review-file:hover {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.ot-review-file > button:first-child {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	height: 100%;
+	padding: 0 4px;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--vscode-foreground);
+	text-align: left;
+	cursor: pointer;
+}
+
+.ot-review-folder {
+	flex: 1 1000 auto;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--vscode-descriptionForeground);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ot-error {
+	display: flex;
+	gap: 8px;
+	padding: 8px 6px 8px 10px;
+	border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground));
+	border-radius: 6px;
+	color: var(--vscode-foreground);
+	font-size: 12px;
+	line-height: 18px;
+}
+
+.ot-error p {
+	margin: 0;
+	color: var(--vscode-descriptionForeground);
+	overflow-wrap: anywhere;
+}
+
+.ot-error-icon {
+	flex-shrink: 0;
+	margin-top: 2px;
+	color: var(--vscode-errorForeground);
+}
+
+.ot-error-title {
+	font-weight: 500;
+}
+
+.ot-error-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	margin-top: 8px;
+}
+
+.ot-error-details {
+	margin: 8px 0 0;
+	max-height: 200px;
+	overflow: auto;
+	padding: 6px 8px;
+	border-radius: 4px;
+	background: var(--vscode-textCodeBlock-background);
+	font-family: var(--vscode-editor-font-family, monospace);
+	font-size: 12px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+/* Touch has no hover, so controls that wait for one stay visible. */
+@media (hover: none) {
+	.ot-user-actions,
+	.ot-response-actions,
+	.ot-card-actions,
+	.ot-code-actions,
+	.ot-agent-open {
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ot-enter {
+		animation: none;
+	}
+
+	.ot-jump,
+	.ot-row-caret {
+		transition: none;
+	}
+}
 
 /* ==== history: chat list, tabs, thread menus ==== */
 

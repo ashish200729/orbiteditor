@@ -33,7 +33,6 @@ export type StreamingEditToolCardState = {
 	displayFilename: string;
 	showFileIcon: boolean;
 	diffStats: { additions: number; deletions: number };
-	contentDependencyKey: string;
 	phase: EditToolInnerPhase;
 	useStreamingCode: boolean;
 	streamingText: string;
@@ -192,7 +191,6 @@ export const computeStreamingEditToolCardState = (toolCallSoFar: RawToolCallObj)
 		displayFilename,
 		showFileIcon: pathDone || hasPath,
 		diffStats,
-		contentDependencyKey: `${effectiveToolName}:${editToolType}:${oldString?.length ?? 0}:${newString?.length ?? 0}:${writeContents?.length ?? 0}:${legacyBlocks?.length ?? 0}:${isDone}`,
 		phase,
 		useStreamingCode,
 		streamingText,

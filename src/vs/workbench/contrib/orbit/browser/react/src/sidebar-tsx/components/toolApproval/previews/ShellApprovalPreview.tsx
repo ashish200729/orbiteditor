@@ -5,99 +5,33 @@
 
 import React from 'react';
 import { BuiltinToolCallParams } from '../../../../../../../common/toolsServiceTypes.js';
-import {
-	getShellCardCommandLine,
-	getShellCardMetaTags,
-	ShellCommandHighlight,
-} from '../../toolResults/shellToolCardHelpers.js';
-import { toolApprovalTheme } from '../toolApprovalTheme.js';
+import { useAccessor } from '../../../../util/services.js';
+import { getBasename } from '../../../utils/fileUtils.js';
+import { getShellCardCommandLine, getShellCardMetaTags, ShellCommandHighlight } from '../../toolResults/shellToolCardHelpers.js';
 
-/**
- * Shell / AwaitShell preview for the approval card.
- *
- * Reuses the existing `shellToolCardHelpers` (same command-line extractor,
- * meta-tag builder, and syntax highlighter) so the approval preview matches
- * the post-approval `ShellToolCard` exactly. The command renders in a
- * monospace terminal block with a `$` prefix; meta tags (cwd, background, notify…)
- * appear as a compact pill row beneath it.
- */
-export const ShellApprovalPreview = ({
-	toolName,
-	params,
-}: {
+/** The command that waits for approval, and where it will run. */
+export const ShellApprovalPreview = ({ toolName, params }: {
 	toolName: 'Shell' | 'AwaitShell',
 	params: BuiltinToolCallParams['Shell'] | BuiltinToolCallParams['AwaitShell'],
 }) => {
+	const folders = useAccessor().get('IWorkspaceContextService').getWorkspace().folders;
 	const commandLine = getShellCardCommandLine(toolName, params);
-	const metaTags = getShellCardMetaTags(toolName, params);
-	const workingDirectory = toolName === 'Shell'
-		? (params as BuiltinToolCallParams['Shell']).workingDirectory
-		: null;
+	const workingDirectory = 'workingDirectory' in params ? params.workingDirectory : null;
+	// The workspace folder is where the user expects it to run; anywhere else is worth saying.
+	const isElsewhere = !!workingDirectory && !(folders.length === 1 && folders[0].uri.fsPath === workingDirectory);
+	const tags = getShellCardMetaTags(toolName, params);
 
 	return (
-		<div className="px-3 py-2.5 flex flex-col gap-2">
-			{workingDirectory && (
-				<div
-					className="flex items-start gap-2 rounded-md px-2.5 py-1.5 text-[11px]"
-					style={{ color: toolApprovalTheme.descFg, border: `1px solid ${toolApprovalTheme.terminalBorder}` }}
-					title={workingDirectory}
-				>
-					<span className="font-medium flex-shrink-0">cwd</span>
-					<code className="min-w-0 break-all" style={{ color: toolApprovalTheme.fg }}>{workingDirectory}</code>
-				</div>
-			)}
-			{commandLine ? (
-				<div
-					className="rounded-md px-2.5 py-2 overflow-x-auto void-custom-scrollable"
-					style={{
-						background: toolApprovalTheme.terminalBg,
-						border: `1px solid ${toolApprovalTheme.terminalBorder}`,
-					}}
-				>
-					<div
-						className="flex items-start gap-1.5 font-mono text-[12px] leading-relaxed whitespace-pre"
-						style={{ color: toolApprovalTheme.fg }}
-					>
-						{toolName === 'Shell' && (
-							<span
-								className="select-none flex-shrink-0"
-								style={{ color: toolApprovalTheme.descFg }}
-							>
-								$
-							</span>
-						)}
-						<span className="min-w-0 break-words">
-							{toolName === 'Shell' && commandLine
-								? <ShellCommandHighlight command={commandLine} />
-								: <span style={{ color: toolApprovalTheme.descFg }}>{commandLine}</span>
-							}
-						</span>
-					</div>
-				</div>
-			) : (
-				<div
-					className="text-[11.5px] italic px-1"
-					style={{ color: toolApprovalTheme.descFg }}
-				>
-					No command specified
-				</div>
-			)}
-
-			{metaTags.length > 0 && (
-				<div className="flex items-center flex-wrap gap-1.5">
-					{metaTags.map((tag, i) => (
-						<span
-							key={`${tag}-${i}`}
-							className="text-[10.5px] px-1.5 py-0.5 rounded font-medium whitespace-nowrap"
-							style={{
-								color: toolApprovalTheme.descFg,
-								background: 'rgba(128, 128, 128, 0.1)',
-								border: `1px solid ${toolApprovalTheme.terminalBorder}`,
-							}}
-						>
-							{tag}
-						</span>
-					))}
+		<div className='@@ot-shell-preview'>
+			{commandLine
+				? <pre className='@@ot-shell-command' data-prompt={toolName === 'Shell'}>
+					{toolName === 'Shell' ? <ShellCommandHighlight command={commandLine} /> : commandLine}
+				</pre>
+				: <span className='text-sm text-void-fg-4'>The model sent no command.</span>}
+			{(isElsewhere || tags.length > 0) && (
+				<div className='@@ot-card-meta'>
+					{isElsewhere && <span className='truncate' title={workingDirectory}>in {getBasename(workingDirectory)}</span>}
+					{tags.map(tag => <span key={tag}>{tag}</span>)}
 				</div>
 			)}
 		</div>

@@ -52,8 +52,8 @@ export const McpApprovalPreview = ({
 					<span
 						className="text-[11px] font-medium px-1.5 py-0.5 rounded"
 						style={{
-							color: toolApprovalTheme.fg,
-							background: 'rgba(128, 128, 128, 0.1)',
+							color: 'var(--vscode-badge-foreground)',
+							background: 'var(--vscode-badge-background)',
 							border: `1px solid ${toolApprovalTheme.terminalBorder}`,
 						}}
 					>

@@ -1,16 +1,17 @@
-/*---------------------------------------------------------------------------------------------
- *  Copyright 2025 Glass Devtools, Inc. All rights reserved.
+/*--------------------------------------------------------------------------------------
+ *  Copyright 2025 Orbit Editor. All rights reserved.
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
- *--------------------------------------------------------------------------------------------*/
+ *--------------------------------------------------------------------------------------*/
 
 import React, { useMemo, useRef } from 'react';
-import { ChatMessage } from '../../../../../../common/chatThreadServiceTypes.js';
-import { isABuiltinToolName } from '../../../../../../common/prompt/prompts.js';
+import { ChatMessage, TodoItem } from '../../../../../../common/chatThreadServiceTypes.js';
+import { IsRunningType } from '../../../../../chatThreadService.js';
 import { useTodoContext } from '../../contexts/TodoContext.js';
 import { ChatBubble } from '../chatComponents/ChatBubble.js';
 import { ParallelToolGroup } from '../chatComponents/ParallelToolGroup.js';
-import { IsRunningType } from '../../../../chatThreadService.js';
+import { ResponseActions } from '../chatComponents/ResponseActions.js';
 import { ChatScrollActions } from '../../utils/scrollUtils.js';
+import { groupTranscript, TranscriptItem } from '../../utils/transcript.js';
 import { ReadOnlyChatProvider } from '../../contexts/ReadOnlyChatContext.js';
 import { RemoteTaskInlineCard } from '../runner/RemoteTaskInlineCard.js';
 
@@ -19,218 +20,113 @@ type SidebarChatMessagesProps = {
 	threadId: string;
 	currCheckpointIdx: number | undefined;
 	isRunning: IsRunningType;
-	scrollContainerRef: React.RefObject<HTMLDivElement | null>;
 	scrollActions: ChatScrollActions;
-	stickyOffset: number;
-	stickyMessageIndex: number | null;
-	userMessageIndices: number[];
 	readOnlyMessageIndices?: ReadonlySet<number>;
 	threadMessageIndices?: ReadonlyMap<number, number>;
 	remoteTaskFooters?: ReadonlyMap<number, string>;
 	workspaceRoot?: string | null;
+	/** The answer being written. It belongs to the last turn, so that turn's sticky message stays in view. */
+	tail?: React.ReactNode;
 };
+
+const keyOf = (item: TranscriptItem): string => item.type === 'explored'
+	? `explored-${item.index}`
+	: `${item.index}-${item.message.role}-${item.message.role === 'tool' ? item.message.id : ''}`;
 
 export const SidebarChatMessages = ({
 	previousMessages,
 	threadId,
 	currCheckpointIdx,
 	isRunning,
-	scrollContainerRef,
 	scrollActions,
-	stickyOffset,
-	stickyMessageIndex,
-	userMessageIndices,
 	readOnlyMessageIndices,
 	threadMessageIndices,
 	remoteTaskFooters,
 	workspaceRoot,
+	tail,
 }: SidebarChatMessagesProps) => {
 	const { liveTodos } = useTodoContext();
-	const lastUserMessageIndex = [...userMessageIndices].reverse()
-		.find(index => !readOnlyMessageIndices?.has(index)) ?? null;
+	// Only messages that arrive while the thread is open fade in; reopening a thread draws it at once.
+	const initialCountRef = useRef(previousMessages.length);
+	const isRunningNow = !!isRunning;
 
-	// Only entrance-animate messages appended after a thread is first opened — reopening/switching
-	// to a thread with existing history should render it instantly, not replay every past message.
-	const newMessageBaselineRef = useRef(previousMessages.length);
-	const baselineThreadIdRef = useRef(threadId);
-	if (baselineThreadIdRef.current !== threadId) {
-		baselineThreadIdRef.current = threadId;
-		newMessageBaselineRef.current = previousMessages.length;
-	}
+	const turns = useMemo(() => groupTranscript(previousMessages), [previousMessages]);
 
-	// Heavy pass: build the bubble content for every message. Deliberately excludes the sticky
-	// props from its deps — sticky state changes on every scroll tick, and rebuilding each bubble
-	// element per tick reconciles the entire thread. The cheap wrapper pass below re-applies
-	// sticky styling; bubble element identity is preserved so React bails out of their subtrees.
-	const messageItems = useMemo(() => {
-		const PARALLEL_TOOLS = ['Read', 'Glob', 'Grep', 'read_lint_errors'] as const;
+	const rows = useMemo(() => {
+		const threadIndexOf = (index: number) => threadMessageIndices?.get(index) ?? index;
+		const lastLocalUserIndex = turns.filter(turn => turn.userIndex !== undefined && !readOnlyMessageIndices?.has(turn.userIndex)).at(-1)?.userIndex;
 
-		const isParallelTool = (msg: ChatMessage, _index: number): boolean => {
-			return msg.role === 'tool'
-				&& msg.name !== 'RemoteSetup'
-				&& msg.type !== 'invalid_params'
-				&& msg.type !== 'tool_request'
-				&& isABuiltinToolName(msg.name)
-				&& PARALLEL_TOOLS.includes(msg.name as typeof PARALLEL_TOOLS[number]);
+		const renderItem = (item: TranscriptItem): React.ReactNode => {
+			const isReadOnly = !!readOnlyMessageIndices?.has(item.index);
+			const wrap = (node: React.ReactNode) => isReadOnly ? <ReadOnlyChatProvider>{node}</ReadOnlyChatProvider> : node;
+			const checkpointIdx = isReadOnly ? undefined : currCheckpointIdx;
+
+			if (item.type === 'explored') {
+				return wrap(<ParallelToolGroup
+					tools={item.tools}
+					threadId={threadId}
+					threadIndexOf={threadIndexOf}
+					isCheckpointGhost={!isRunningNow && threadIndexOf(item.index) > (checkpointIdx ?? Infinity)}
+				/>);
+			}
+
+			const { index, message } = item;
+			const threadIndex = threadIndexOf(index);
+			const isUser = message.role === 'user';
+			const hasCheckpoint = isUser && !isReadOnly && previousMessages[index - 1]?.role === 'checkpoint' && threadIndexOf(index - 1) === threadIndex - 1;
+			const todos: TodoItem[] | undefined = isUser && index === lastLocalUserIndex && liveTodos.length > 0 ? liveTodos : undefined;
+			return wrap(<ChatBubble
+				chatMessage={message}
+				messageIdx={threadIndex}
+				isCommitted
+				threadId={threadId}
+				// Only the comparison matters to a row. Passing the running phase itself would render every row at each step.
+				isCheckpointGhost={!isReadOnly && !isRunningNow && threadIndex > (checkpointIdx ?? Infinity)}
+				checkpointBeforeIdx={hasCheckpoint ? threadIndex - 1 : undefined}
+				isCheckpointActive={hasCheckpoint && checkpointIdx === threadIndex - 1}
+				scrollActions={isReadOnly ? null : scrollActions}
+				isAgentRunning={todos && !isReadOnly ? isRunningNow : undefined}
+			/>);
 		};
 
-		const groupedMessages: Array<
-			| { type: 'single'; message: ChatMessage; index: number }
-			| { type: 'parallel'; messages: Array<{ message: ChatMessage; index: number }> }
-		> = [];
-		let currentParallelGroup: Array<{ message: ChatMessage; index: number }> = [];
+		return turns.map((turn, turnNumber) => ({
+			turn,
+			isLast: turnNumber === turns.length - 1,
+			items: turn.items.map(item => ({ item, node: renderItem(item) })),
+		}));
+	}, [turns, previousMessages, threadId, currCheckpointIdx, isRunningNow, scrollActions, liveTodos, readOnlyMessageIndices, threadMessageIndices]);
 
-		const closeCurrentGroup = () => {
-			if (currentParallelGroup.length > 0) {
-				groupedMessages.push({ type: 'parallel', messages: [...currentParallelGroup] });
-			}
-			currentParallelGroup = [];
-		};
+	const result = rows.map(({ turn, isLast, items }) => (
+		<div key={`turn-${turn.userIndex ?? 'start'}`} className='@@ot-turn' data-turn-index={turn.userIndex}>
+			{items.map(({ item, node }) => {
+				const isUser = item.type === 'message' && item.message.role === 'user';
+				const footerTaskId = remoteTaskFooters?.get(item.index);
+				const isNew = item.index >= initialCountRef.current && item.type === 'message' && item.message.role !== 'assistant';
+				return (
+					<div
+						key={keyOf(item)}
+						data-item-index={item.index}
+						data-message-index={item.type === 'message' ? item.index : undefined}
+						data-role={item.type === 'message' ? item.message.role : undefined}
+						className={`${isUser ? '@@ot-item-user' : '@@ot-item'} ${isNew ? '@@ot-enter' : ''}`}
+					>
+						{node}
+						{item.index === turn.answerIndex && !readOnlyMessageIndices?.has(item.index) && !(isLast && isRunningNow) && (
+							<ResponseActions
+								threadId={threadId}
+								threadIndex={threadMessageIndices?.get(item.index) ?? item.index}
+								isLast={isLast}
+							/>
+						)}
+						{footerTaskId && (
+							<RemoteTaskInlineCard taskId={footerTaskId} workspaceRoot={workspaceRoot ?? null} />
+						)}
+					</div>
+				);
+			})}
+			{isLast && tail}
+		</div>
+	));
 
-		let userMessageCount = 0;
-
-		for (let i = 0; i < previousMessages.length; i++) {
-			const message = previousMessages[i];
-
-			// Checkpoints are rendered inline above their associated user message
-			if (message.role === 'checkpoint') {
-				continue;
-			}
-
-			if (isParallelTool(message, i)) {
-				currentParallelGroup.push({ message, index: i });
-				const nextIndex = i + 1;
-				if (nextIndex < previousMessages.length) {
-					const nextMsg = previousMessages[nextIndex];
-					const shouldCloseGroup = !isParallelTool(nextMsg, nextIndex)
-						|| nextMsg.role === 'user'
-						|| nextMsg.role === 'assistant'
-						|| nextMsg.role === 'checkpoint';
-					if (shouldCloseGroup) {
-						closeCurrentGroup();
-					}
-				} else {
-					closeCurrentGroup();
-				}
-			} else {
-				closeCurrentGroup();
-				groupedMessages.push({ type: 'single', message, index: i });
-			}
-		}
-		closeCurrentGroup();
-
-		return groupedMessages.map((group) => {
-			if (group.type === 'single') {
-				const i = group.index;
-				const threadMessageIdx = threadMessageIndices?.get(i) ?? i;
-				const previousMessage = i > 0 ? previousMessages[i - 1] : null;
-				const previousRole = previousMessage?.role;
-				const currentRole = group.message.role;
-				const shouldAddGap = (previousRole === 'user' && currentRole === 'assistant')
-					|| (previousRole === 'assistant' && currentRole === 'user');
-				const isUserMessage = group.message.role === 'user';
-				const showTodoOnMessage = isUserMessage
-					&& i === lastUserMessageIndex
-					&& liveTodos.length > 0;
-				const previousThreadIdx = i > 0 ? threadMessageIndices?.get(i - 1) : undefined;
-				const checkpointBeforeIdx = isUserMessage && i > 0 && previousMessages[i - 1]?.role === 'checkpoint' && previousThreadIdx === threadMessageIdx - 1
-					? threadMessageIdx - 1
-					: undefined;
-				const isLocalUserMessage = isUserMessage && !readOnlyMessageIndices?.has(i);
-				const isFirstUserMessage = isLocalUserMessage && userMessageCount === 0;
-				if (isLocalUserMessage) {
-					userMessageCount += 1;
-				}
-
-				const bubble = <ChatBubble
-					currCheckpointIdx={readOnlyMessageIndices?.has(i) ? undefined : currCheckpointIdx}
-					checkpointBeforeIdx={readOnlyMessageIndices?.has(i) ? undefined : checkpointBeforeIdx}
-					isFirstUserMessage={readOnlyMessageIndices?.has(i) ? false : isFirstUserMessage}
-					chatMessage={group.message}
-					messageIdx={threadMessageIdx}
-					isCommitted={true}
-					chatIsRunning={readOnlyMessageIndices?.has(i) ? undefined : isRunning}
-					threadId={threadId}
-					scrollActions={readOnlyMessageIndices?.has(i) ? null : scrollActions}
-					threadTodos={readOnlyMessageIndices?.has(i) ? undefined : (showTodoOnMessage ? liveTodos : undefined)}
-					isAgentRunning={readOnlyMessageIndices?.has(i) ? undefined : (showTodoOnMessage ? !!isRunning : undefined)}
-				/>;
-
-				return {
-					key: `msg-${i}-${group.message.role}-${group.message.role === 'tool' ? group.message.id : ''}`,
-					index: i as number | undefined,
-					firstIndex: i,
-					role: group.message.role as string | undefined,
-					shouldAddGap,
-					isUserMessage,
-					bubble: readOnlyMessageIndices?.has(i)
-						? <ReadOnlyChatProvider>{bubble}</ReadOnlyChatProvider>
-						: bubble,
-				};
-			}
-
-			const groupKey = `parallel-${group.messages.map(m => m.message.role === 'tool' ? m.message.id : m.index).join('-')}`;
-			const groupIsReadOnly = group.messages.some(item => readOnlyMessageIndices?.has(item.index));
-			const parallelBubble = (
-				<ParallelToolGroup
-					messages={group.messages.map(item => ({
-						...item,
-						threadIndex: threadMessageIndices?.get(item.index) ?? item.index,
-					}))}
-					threadId={threadId}
-					currCheckpointIdx={groupIsReadOnly ? undefined : currCheckpointIdx}
-					isRunning={groupIsReadOnly ? undefined : isRunning}
-					scrollContainerRef={scrollContainerRef}
-					scrollActions={scrollActions}
-					animateEntrance={group.messages[0].index >= newMessageBaselineRef.current}
-				/>
-			);
-			return {
-				key: groupKey,
-				index: undefined as number | undefined,
-				firstIndex: group.messages[0].index,
-				role: undefined as string | undefined,
-				shouldAddGap: false,
-				isUserMessage: false,
-				bubble: groupIsReadOnly
-					? <ReadOnlyChatProvider>{parallelBubble}</ReadOnlyChatProvider>
-					: parallelBubble,
-			};
-		});
-	}, [
-		previousMessages,
-		threadId,
-		currCheckpointIdx,
-		isRunning,
-		scrollActions,
-		liveTodos,
-		lastUserMessageIndex,
-		scrollContainerRef,
-		readOnlyMessageIndices,
-		threadMessageIndices,
-	]);
-
-	// Cheap pass: only the wrapper divs are recreated when sticky state changes on scroll.
-	return <>{messageItems.map(item => {
-		const isThisStickyMessage = item.isUserMessage && item.index !== undefined && stickyMessageIndex === item.index;
-		const isNewSinceOpen = item.firstIndex >= newMessageBaselineRef.current;
-		const footerTaskId = item.index !== undefined ? remoteTaskFooters?.get(item.index) : undefined;
-		return (
-			<div
-				key={item.key}
-				data-message-index={item.index}
-				data-role={item.role}
-				className={`${item.shouldAddGap ? 'mt-2' : ''}${isThisStickyMessage ? ' sticky' : ''}${isNewSinceOpen ? ' orbit-card-enter' : ''}`}
-				style={isThisStickyMessage ? {
-					top: `${stickyOffset}px`,
-					zIndex: 20,
-				} : undefined}
-			>
-				{item.bubble}
-				{footerTaskId && (
-					<RemoteTaskInlineCard taskId={footerTaskId} workspaceRoot={workspaceRoot ?? null} />
-				)}
-			</div>
-		);
-	})}</>;
+	return <>{result}{rows.length === 0 && tail}</>;
 };

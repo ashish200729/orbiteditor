@@ -16,10 +16,6 @@ export const TodoMessageAttachment = () => {
 	}
 
 	return (
-		<TodoCompactCard
-			todos={liveTodos}
-			variant="bubble"
-			defaultExpanded={false}
-		/>
+		<TodoCompactCard todos={liveTodos} variant='bubble' />
 	);
 };

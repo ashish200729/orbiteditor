@@ -45,8 +45,8 @@ export const titleOfRemovedBrowserToolName = {
 
 export const titleOfBuiltinToolName = {
 	'Read': { done: 'Read', proposed: 'Read', running: loadingTitleWrapper('Reading') },
-	'Glob': { done: 'Globbed', proposed: 'Glob', running: loadingTitleWrapper('Globbing') },
-	'Grep': { done: 'Grepped', proposed: 'Grep', running: loadingTitleWrapper('Grepping') },
+	'Glob': { done: 'Found', proposed: 'Find', running: loadingTitleWrapper('Finding') },
+	'Grep': { done: 'Searched', proposed: 'Search', running: loadingTitleWrapper('Searching') },
 	'CodebaseSearch': { done: 'Searched codebase', proposed: 'Search codebase', running: loadingTitleWrapper('Searching codebase') },
 	'StrReplace': { done: 'Edited', proposed: 'Edit', running: loadingTitleWrapper('Editing') },
 	'Write': { done: 'Wrote', proposed: 'Write', running: loadingTitleWrapper('Writing') },
@@ -66,6 +66,6 @@ export const titleOfBuiltinToolName = {
 	'task': { done: 'Agent done', proposed: 'Run agent', running: loadingTitleWrapper('Agent running') },
 	'skill': { done: 'Loaded skill', proposed: 'Load skill', running: loadingTitleWrapper('Loading skill') },
 
-} as const satisfies Record<BuiltinToolName, { done: any, proposed: any, running: any }>
+} as const satisfies Record<BuiltinToolName, { done: string, proposed: string, running: React.ReactNode }>
 
-export const TOOL_STATUS_ICON_SIZE = 14
+export const TOOL_STATUS_ICON_SIZE = 13

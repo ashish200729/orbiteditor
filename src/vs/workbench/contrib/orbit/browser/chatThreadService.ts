@@ -40,7 +40,6 @@ import { THREAD_STORAGE_KEY, QUEUED_MESSAGES_STORAGE_KEY } from '../common/stora
 import { formatRemoteTaskTerminalMessage } from '../common/runner/remoteTaskUiStatus.js';
 import { IConvertToLLMMessageService } from './convertToLLMMessageService.js';
 import { RunOnceScheduler, timeout } from '../../../../base/common/async.js';
-import { deepClone } from '../../../../base/common/objects.js';
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { IDirectoryStrService } from '../common/directoryStrService.js';
 import { IFileService } from '../../../../platform/files/common/files.js';
@@ -462,7 +461,8 @@ export interface IChatThreadService {
 
 	// thread selector
 	deleteThread(threadId: string): void;
-	duplicateThread(threadId: string): void;
+	/** Copies a thread, or its messages up to and including `throughMessageIdx`. Returns the new thread's id. */
+	duplicateThread(threadId: string, throughMessageIdx?: number): string | undefined;
 
 	// exposed getters/setters
 	// these all apply to current thread
@@ -503,6 +503,8 @@ export interface IChatThreadService {
 	/** Release the current Shell/AwaitShell wait so the agent continues while the command keeps running. */
 	releaseRunningShellToBackground(threadId: string): void;
 	dismissStreamError(threadId: string): void;
+	/** Runs the agent again after an error, from the messages that are already there. */
+	retryAfterStreamError(threadId: string): void;
 
 	// call to edit a message
 	editUserMessageAndStreamResponse({ userMessage, messageIdx, threadId, _textQuotes }: { userMessage: string, messageIdx: number, threadId: string, _textQuotes?: TextQuoteAttachment[] }): Promise<void>;
@@ -1497,11 +1499,14 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 				if (pending) {
 					this._setStreamState(threadId, pending)
 				}
-			}, 50)
+			}, 32)
 			this._llmStreamThrottleByThread.set(threadId, scheduler)
 			this._register(scheduler)
 		}
-		scheduler.schedule()
+		// Throttle, not debounce: re-arming on every chunk shows nothing until the provider pauses.
+		if (!scheduler.isScheduled()) {
+			scheduler.schedule()
+		}
 	}
 
 	private _applyPendingLlmStreamStateIfAny(threadId: string) {
@@ -3187,6 +3192,24 @@ We only need to do it for files that were edited since `from`, ie files between 
 		this._setStreamState(threadId, undefined)
 	}
 
+	retryAfterStreamError(threadId: string): void {
+		const thread = this.state.allThreads[threadId]
+		if (!thread || !this.streamState[threadId]?.error) return
+		// Drop the half-written answer. Sent back, a trailing assistant message reads as a prefill and some providers reject it.
+		const end = thread.messages.findLastIndex(m => m.role !== 'assistant' && m.role !== 'interrupted_streaming_tool') + 1
+		if (end < thread.messages.length) {
+			const newThreads = { ...this.state.allThreads, [threadId]: { ...thread, messages: thread.messages.slice(0, end) } }
+			this._storeAllThreads(newThreads)
+			this._setState({ allThreads: newThreads })
+		}
+		this._setStreamState(threadId, undefined)
+		const turnSequence = this._nextTurnSequence(threadId)
+		this._wrapRunAgentToNotify(
+			this._runChatAgent({ threadId, ...this._currentModelSelectionProps(), turnSequence }),
+			threadId
+		)
+	}
+
 
 	private async _addUserMessageAndStreamResponse({ userMessage, llmInstructions, _chatSelections, _images, _textQuotes, threadId }: { userMessage: string, llmInstructions?: string, _chatSelections?: StagingSelectionItem[], _images?: string[], _textQuotes?: TextQuoteAttachment[], threadId: string }) {
 		const thread = this.state.allThreads[threadId]
@@ -4083,13 +4106,20 @@ We only need to do it for files that were edited since `from`, ie files between 
 		this._setState({ allThreads: newThreads, currentThreadId: newCurrentThreadId, agentWindowThreadId: newAgentWindowThreadId })
 	}
 
-	duplicateThread(threadId: string) {
+	duplicateThread(threadId: string, throughMessageIdx?: number): string | undefined {
 		const { allThreads: currentThreads } = this.state
-		const threadToDuplicate = currentThreads[threadId]
-		if (!threadToDuplicate) return
-		const newThread = {
-			...deepClone(threadToDuplicate),
-			id: generateUuid(),
+		const source = currentThreads[threadId]
+		if (!source) return undefined
+		const messages = source.messages.slice(0, throughMessageIdx === undefined ? undefined : throughMessageIdx + 1)
+		// Built field by field: a deep clone turns the URIs in the messages and the Set of files into
+		// plain objects, and walks from `mountedInfo` into the DOM of the open composer.
+		const newThread: ThreadType = {
+			...source,
+			...newThreadObject(),
+			messages,
+			filesWithUserChanges: new Set(source.filesWithUserChanges),
+			agentWorkspaceId: source.agentWorkspaceId,
+			compaction: source.compaction && source.compaction.throughMessageIdx <= messages.length ? source.compaction : undefined,
 		}
 		this._turnSequenceOfThread[newThread.id] = 0
 		const newThreads = {
@@ -4098,6 +4128,7 @@ We only need to do it for files that were edited since `from`, ie files between 
 		}
 		this._storeAllThreads(newThreads)
 		this._setState({ allThreads: newThreads })
+		return newThread.id
 	}
 
 	private _addMessagesToThreadBatch(threadId: string, messages: ChatMessage[]) {

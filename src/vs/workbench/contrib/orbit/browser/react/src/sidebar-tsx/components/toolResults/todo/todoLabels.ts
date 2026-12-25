@@ -11,7 +11,6 @@ export type TodoUpdatePresentation = {
 	kind: TodoUpdateKind;
 	title: string;
 	subtitle?: string;
-	showCheck?: boolean;
 };
 
 export const getTodoUpdatePresentation = (
@@ -39,10 +38,10 @@ export const getTodoUpdatePresentation = (
 	if (changedItems.length === 1) {
 		const { type, item } = changedItems[0];
 		if (type === 'started') {
-			return { kind: 'started', title: 'Started to-do', subtitle: item.content, showCheck: true };
+			return { kind: 'started', title: 'Started to-do', subtitle: item.content };
 		}
 		if (type === 'finished') {
-			return { kind: 'finished', title: 'Finished to-do', subtitle: item.content, showCheck: true };
+			return { kind: 'finished', title: 'Finished to-do', subtitle: item.content };
 		}
 		if (type === 'cancelled') {
 			return { kind: 'cancelled', title: 'Cancelled to-do', subtitle: item.content };
