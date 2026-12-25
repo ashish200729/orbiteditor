@@ -260,7 +260,8 @@ export interface IBrowserViewService {
 
 /**
  * Resolves a raw address-bar / command value into a navigable URL.
- * Absolute URLs pass through, bare hosts get https://, everything else becomes a search query.
+ * Absolute URLs pass through, bare hosts get https:// (http:// on this machine and the local network,
+ * where dev servers rarely have a certificate), everything else becomes a search query.
  */
 export function resolveBrowserNavigationTarget(raw: string, searchEngine: 'google' | 'duckduckgo' | 'bing' = 'google'): string {
 	const trimmed = String(raw ?? '').trim();
@@ -271,7 +272,7 @@ export function resolveBrowserNavigationTarget(raw: string, searchEngine: 'googl
 		return trimmed;
 	}
 	if (!/\s/.test(trimmed) && looksLikeHost(trimmed)) {
-		return 'https://' + trimmed;
+		return (isLocalHost(hostOf(trimmed)) ? 'http://' : 'https://') + trimmed;
 	}
 	const q = encodeURIComponent(trimmed);
 	switch (searchEngine) {
@@ -284,9 +285,15 @@ export function resolveBrowserNavigationTarget(raw: string, searchEngine: 'googl
 	}
 }
 
+const hostOf = (value: string): string => value.split(/[/?#]/, 1)[0].split(':')[0].toLowerCase();
+
+const isLocalHost = (host: string): boolean =>
+	host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')
+	|| /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.0\.0\.0$)[\d.]*$/.test(host);
+
 function looksLikeHost(value: string): boolean {
-	const host = value.split(/[/?#]/, 1)[0].split(':')[0];
-	if (host.toLowerCase() === 'localhost') {
+	const host = hostOf(value);
+	if (host === 'localhost') {
 		return true;
 	}
 	if (/^(\d{1,3}\.){3}\d{1,3}$/.test(host)) {

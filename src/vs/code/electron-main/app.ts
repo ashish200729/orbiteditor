@@ -1418,10 +1418,7 @@ export class CodeApplication extends Disposable {
 		this.builtinMcpRegistry = builtinMcpRegistry;
 
 		// Void added this - native notifications
-		const nativeNotificationChannel = new NativeNotificationChannel(() => {
-			const window = accessor.get(IWindowsMainService)?.getFocusedWindow()?.win;
-			return window ?? undefined; // Convert null to undefined
-		});
+		const nativeNotificationChannel = new NativeNotificationChannel();
 		mainProcessElectronServer.registerChannel('voidNativeNotification', nativeNotificationChannel);
 
 		// Extension Host Debug Broadcasting

@@ -15,12 +15,14 @@ import {
 	compareThreadsByOrdering,
 	DEFAULT_AGENT_HISTORY_LIST_PREFS,
 	groupThreads,
+	IDE_HISTORY_LIST_PREFS,
 	parseAgentHistoryListPrefs,
 } from '../../../../common/agentHistoryListHelpers.js';
 import { searchChats } from '../../../../common/chatSearch.js';
 import { AGENT_HISTORY_LIST_PREFS_STORAGE_KEY } from '../../../../common/storageKeys.js';
 import { AgentChatHistoryFilterMenu } from '../agent-window-tsx/AgentChatHistoryFilterMenu.js';
 import { AgentWorkspacePicker } from '../agent-window-tsx/AgentWorkspacePicker.js';
+import { ThreadWorktreeIcon, useUnreadThreads } from '../agent-window-tsx/AgentThreadIndicator.js';
 import { StorageScope, StorageTarget } from '../../../../../../../platform/storage/common/storage.js';
 import { ThreadRow } from './ThreadRow.js';
 import { useThreadActions } from './useThreadActions.js';
@@ -68,9 +70,10 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 	const accessor = useAccessor();
 	const chatThreadsService = accessor.get('IChatThreadService');
 	const workspaceService = accessor.get('IAgentProjectWorkspaceService');
-	const dialogService = accessor.get('IDialogService');
 	const actions = useThreadActions({ inAgentWindow });
 	const storageService = accessor.get('IStorageService');
+	const agentWindowService = accessor.get('IAgentWindowService');
+	const unreadThreads = useUnreadThreads();
 	const agentWorkspaceState = useAgentWorkspaceState();
 
 	const [listPrefs, setListPrefs] = useState<AgentHistoryListPrefs>(() => {
@@ -99,7 +102,7 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 	}, [storageService]);
 
 	const filterMode = listPrefs.filterMode;
-	const effectiveListPrefs = inAgentWindow ? listPrefs : DEFAULT_AGENT_HISTORY_LIST_PREFS;
+	const effectiveListPrefs = inAgentWindow ? listPrefs : IDE_HISTORY_LIST_PREFS;
 
 	const threadsState = useChatThreadsState();
 	const { allThreads } = threadsState;
@@ -141,10 +144,7 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 	const handleNewThread = () => {
 		try {
 			if (inAgentWindow) {
-				chatThreadsService.openNewThread({
-					agentWorkspaceId: workspaceService.getState().activeWorkspaceId,
-					forceNew: true,
-				});
+				agentWindowService.newAgent();
 				void chatThreadsService.focusSelectedChat(true);
 			} else {
 				chatThreadsService.openNewThread({ forceNew: true });
@@ -160,10 +160,10 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 		let threads = Object.values(allThreads ?? {}).filter((t): t is ThreadType => !!t && t.sessionKind !== 'side-chat' && t.messages.length > 0);
 		// Agent window: scope by workspace (main IDE shows all threads unchanged)
 		if (inAgentWindow) {
-			threads = filterThreadsByWorkspaceId(threads, agentWorkspaceState.activeWorkspaceId, filterMode);
+			threads = filterThreadsByWorkspaceId(threads, agentWorkspaceState.activeWorkspaceId, filterMode, agentWorkspaceState.workspaces);
 		}
 		return threads.sort((a, b) => compareThreadsByOrdering(a, b, effectiveListPrefs.ordering));
-	}, [allThreads, inAgentWindow, agentWorkspaceState.activeWorkspaceId, filterMode, effectiveListPrefs.ordering]);
+	}, [allThreads, inAgentWindow, agentWorkspaceState.activeWorkspaceId, agentWorkspaceState.workspaces, filterMode, effectiveListPrefs.ordering]);
 	const archivedCount = useMemo(() => threadsInScope.filter(t => t.archivedAt).length, [threadsInScope]);
 	const sortedThreads = useMemo(() => threadsInScope.filter(t => !!t.archivedAt === isArchiveOpen), [threadsInScope, isArchiveOpen]);
 	// A search covers archived chats too
@@ -173,37 +173,14 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 		if (archivedCount === 0) { setIsArchiveOpen(false); }
 	}, [archivedCount]);
 
-	const openThread = useCallback(async (thread: ThreadType) => {
-		try {
-			// Only the Agents (auxiliary) window should mutate its own workspace
-			// selection from a thread click. The main IDE sidebar must NOT silently
-			// switch the agent workspace behind the user's back — an IDE click is a
-			// browse action, not a workspace-switch command. S1/#13.
-			const current = workspaceService.getState().activeWorkspaceId;
-			const next = thread.agentWorkspaceId;
-			if (inAgentWindow && next !== undefined && current !== next) {
-				// Match AgentWorkspacePicker: confirm before leaving a workspace
-				// that still has a running (or background) agent.
-				if (chatThreadsService.hasRunningThreadInWorkspace(current)) {
-					const { confirmed } = await dialogService.confirm({
-						type: 'warning',
-						message: 'An agent is still running in this workspace.',
-						detail: 'Switching will leave it running in the background and open a new agent in the selected workspace.',
-						primaryButton: 'Switch Anyway',
-						cancelButton: 'Stay',
-					});
-					if (!confirmed) { return; }
-				}
-				workspaceService.setActiveWorkspace(next);
-			}
-			chatThreadsService.switchToThread(thread.id, {
-				inAgentWindow,
-				adoptWorkspaceId: inAgentWindow ? workspaceService.getState().activeWorkspaceId : undefined,
-			});
-		} catch (error) {
-			console.error('Error switching thread:', error);
+	const openThread = useCallback((thread: ThreadType) => {
+		// The Agents window switches project along with the chat; the IDE only browses. S1/#13.
+		if (inAgentWindow) {
+			agentWindowService.selectThread(thread.id);
+		} else {
+			chatThreadsService.switchToThread(thread.id);
 		}
-	}, [chatThreadsService, dialogService, inAgentWindow, workspaceService]);
+	}, [chatThreadsService, agentWindowService, inAgentWindow]);
 
 	const unassignedCount = useMemo(() => {
 		if (!inAgentWindow || !allThreads) {
@@ -359,7 +336,7 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 	}, [groupOrder, groupedThreads, visibleGrouped, collapsedGroups, effectiveListPrefs.grouping]);
 
 	const isSearching = query.length > 0;
-	const showWorkspaceBadge = inAgentWindow && filterMode === 'all';
+	const showWorkspaceBadge = inAgentWindow && filterMode === 'all' && effectiveListPrefs.grouping !== 'workspace';
 
 	const badgeOf = (thread: ThreadType): string | undefined => isSearching && thread.archivedAt ? 'Archived'
 		: !showWorkspaceBadge ? undefined
@@ -375,6 +352,8 @@ const ChatHistoryContent = ({ inAgentWindow }: { inAgentWindow: boolean }) => {
 			onOpen={openThread}
 			query={hit?.inTitle ? query : undefined}
 			snippet={hit?.snippet}
+			isUnread={unreadThreads.has(thread.id)}
+			worktreeIcon={inAgentWindow && <ThreadWorktreeIcon workspaceId={thread.agentWorkspaceId} workspaces={agentWorkspaceState.workspaces} />}
 			badge={badgeOf(thread)}
 		/>
 	);

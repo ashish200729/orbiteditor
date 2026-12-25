@@ -52,7 +52,6 @@ import { IFileService } from '../../../../platform/files/common/files.js';
 import { IMCPService } from '../common/mcpService.js';
 import { RawMCPToolCall } from '../common/mcpServiceTypes.js';
 import { FileAccess } from '../../../../base/common/network.js';
-import { IVoidNativeNotificationService } from './nativeNotificationService.js';
 import { ISubAgentService } from './subAgentService.js';
 import { ITerminalToolService } from './terminalToolService.js';
 import { IAgentProjectWorkspaceService } from './agentProjectWorkspaceService.js';
@@ -441,6 +440,8 @@ export interface IChatThreadService {
 
 	/** Assign an IDE-scoped thread to an agent workspace so it can render in the Agents window. */
 	adoptThreadToAgentWorkspace(threadId: string, agentWorkspaceId: string | null): void;
+	/** Move an Agents window thread to another workspace: into a worktree, or back when it is discarded. */
+	moveThreadToAgentWorkspace(threadId: string, agentWorkspaceId: string | null): void;
 	setThreadState(threadId: string, newState: Partial<ThreadType['state']>): void;
 	getThreadMessageState(threadId: string, messageIdx: number): UserMessageState;
 	setThreadMessageState(threadId: string, messageIdx: number, newState: Partial<UserMessageState>): void;
@@ -719,7 +720,6 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		@IDirectoryStrService private readonly _directoryStringService: IDirectoryStrService,
 		@IFileService private readonly _fileService: IFileService,
 		@IMCPService private readonly _mcpService: IMCPService,
-		@IVoidNativeNotificationService private readonly _nativeNotificationService: IVoidNativeNotificationService,
 		@ISubAgentService private readonly _subAgentService: ISubAgentService,
 		@ITerminalToolService private readonly _terminalToolService: ITerminalToolService,
 		@IAgentProjectWorkspaceService private readonly _agentProjectWorkspaceService: IAgentProjectWorkspaceService,
@@ -2398,20 +2398,17 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		this._setThreadState(threadId, { currCheckpointIdx: toIdx })
 	}
 
-	/** Tells the user about a run they are not looking at. */
+	/** Tells the user about a run they are not looking at. The native notification comes from AgentAttentionService. */
 	private _notifyRunEnded(threadId: string, outcome: AgentRunOutcome) {
 		const thread = this.state.allThreads[threadId]
 		if (!thread) return
 		const title = truncate(getThreadTitle(thread), 50, '…')
-		const [heading, detail] = outcome === 'awaiting_user' ? ['Agent needs your input', `"${title}" is waiting for you.`]
-			: outcome === 'error' ? ['Agent stopped with an error', `"${title}" could not finish.`]
-				: ['Agent finished', `"${title}" is ready for review.`]
-		if (this._settingsService.state.globalSettings.enableAgentCompletionNotification) {
-			void this._nativeNotificationService.showNotification(heading, detail) // only shows while the window is not focused
-		}
+		const detail = outcome === 'awaiting_user' ? `"${title}" is waiting for you.`
+			: outcome === 'error' ? `"${title}" could not finish.`
+				: `"${title}" is ready for review.`
 
-		const isInAgentWindow = thread.agentWorkspaceId !== undefined
-		if (threadId === this.state.currentThreadId || (isInAgentWindow && threadId === this.state.agentWindowThreadId)) return
+		// Agents window chats report through AgentAttentionService: list, window title, native notification.
+		if (threadId === this.state.currentThreadId || thread.agentWorkspaceId !== undefined) return
 		// an open tab already shows a dot
 		if (outcome === 'completed' && this.state.openTabIds.includes(threadId)) return
 		this._notificationService.notify({
@@ -2426,8 +2423,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 					tooltip: '',
 					class: undefined,
 					run: () => {
-						if (isInAgentWindow) void this._getAgentWindowService().open()
-						this.switchToThread(threadId, { inAgentWindow: isInAgentWindow })
+						this.switchToThread(threadId)
 						this.state.allThreads[threadId]?.state.mountedInfo?.whenMounted.then(m => m.scrollToBottom())
 					}
 				}]
@@ -3116,9 +3112,21 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		if (!thread || thread.agentWorkspaceId !== undefined) {
 			return
 		}
+		this._setThreadAgentWorkspace(thread, agentWorkspaceId)
+	}
+
+	moveThreadToAgentWorkspace(threadId: string, agentWorkspaceId: string | null): void {
+		const thread = this.state.allThreads[threadId]
+		if (!thread || thread.agentWorkspaceId === undefined || thread.agentWorkspaceId === agentWorkspaceId) {
+			return
+		}
+		this._setThreadAgentWorkspace(thread, agentWorkspaceId)
+	}
+
+	private _setThreadAgentWorkspace(thread: ThreadType, agentWorkspaceId: string | null): void {
 		const allThreads = {
 			...this.state.allThreads,
-			[threadId]: { ...thread, agentWorkspaceId },
+			[thread.id]: { ...thread, agentWorkspaceId },
 		}
 		this._setState({ allThreads })
 	}

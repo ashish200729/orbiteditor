@@ -13,6 +13,20 @@ export type AgentWorkspaceFolder = {
 	name: string;
 };
 
+/** Present when a workspace is a Git worktree Orbit created for an agent. */
+export type AgentWorktreeInfo = {
+	/** The project the worktree was created from. Its agents are listed together with that project's. */
+	parentWorkspaceId: string;
+	/** File system path of the repository the worktree belongs to. */
+	repoRoot: string;
+	/** File system path of the worktree itself. */
+	path: string;
+	branch: string;
+	/** Branch that was checked out locally, or null for a detached HEAD. */
+	baseBranch: string | null;
+	baseCommit: string;
+};
+
 export type AgentWorkspaceConfig = {
 	/** Stable UUID, persisted across sessions. */
 	id: string;
@@ -22,6 +36,7 @@ export type AgentWorkspaceConfig = {
 	environment: AgentEnvironment;
 	createdAt: string;
 	lastUsedAt: string;
+	worktree?: AgentWorktreeInfo;
 };
 
 export type AgentWorkspaceState = {

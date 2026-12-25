@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useAccessor, useAgentWorkspaceState } from '../util/services.js';
 import { AgentWorkspacePicker } from './AgentWorkspacePicker.js';
+import { AgentCheckoutPicker } from './AgentCheckoutPicker.js';
 import { RunnerExecutionChrome } from './RunnerExecutionChrome.js';
 
 /**
@@ -84,6 +85,7 @@ export const AgentWorkspaceHeader = () => {
 				<span className="agent-workspace-header-btn-label">{label}</span>
 				<ChevronDown size={12} strokeWidth={2} className="agent-workspace-header-btn-chevron" aria-hidden />
 			</button>
+			<AgentCheckoutPicker />
 			<RunnerExecutionChrome isAgentWindow />
 			<AgentWorkspacePicker
 				open={pickerOpen}

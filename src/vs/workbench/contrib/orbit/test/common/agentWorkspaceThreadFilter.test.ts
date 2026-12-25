@@ -5,6 +5,7 @@
 
 import * as assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import type { AgentWorkspaceConfig } from '../../common/agentProjectWorkspaceTypes.js';
 import { filterThreadsByWorkspaceId } from '../../common/agentWorkspaceHelpers.js';
 
 suite('agentWorkspaceThreadFilter', () => {
@@ -36,7 +37,19 @@ suite('agentWorkspaceThreadFilter', () => {
 		assert.deepStrictEqual(result.map(t => t.id), ['legacy']);
 	});
 
-	test('all returns every thread', () => {
-		assert.strictEqual(filterThreadsByWorkspaceId(threads, 'ws-a', 'all').length, threads.length);
+	test('scoped lists a project and its worktrees together, from either side', () => {
+		const ws = (id: string, parentWorkspaceId?: string): AgentWorkspaceConfig => ({
+			id, name: id, folders: [], environment: 'local', createdAt: '', lastUsedAt: '',
+			...parentWorkspaceId ? { worktree: { parentWorkspaceId, repoRoot: '/r', path: '/w', branch: 'orbit/x', baseBranch: null, baseCommit: 'c' } } : {},
+		});
+		const workspaces = { 'ws-a': ws('ws-a'), 'ws-b': ws('ws-b'), 'tree': ws('tree', 'ws-a') };
+		const all = [...threads, { id: 'tree-1', agentWorkspaceId: 'tree' }];
+		const expected = ['empty-ws-a', 'tree-1', 'ws-a-1', 'ws-a-2'];
+		assert.deepStrictEqual(filterThreadsByWorkspaceId(all, 'ws-a', 'scoped', workspaces).map(t => t.id).sort(), expected);
+		assert.deepStrictEqual(filterThreadsByWorkspaceId(all, 'tree', 'scoped', workspaces).map(t => t.id).sort(), expected);
+	});
+
+	test('all returns every project, but not the chats of the IDE window', () => {
+		assert.deepStrictEqual(filterThreadsByWorkspaceId(threads, 'ws-a', 'all').map(t => t.id), threads.filter(t => t.id !== 'legacy').map(t => t.id));
 	});
 });

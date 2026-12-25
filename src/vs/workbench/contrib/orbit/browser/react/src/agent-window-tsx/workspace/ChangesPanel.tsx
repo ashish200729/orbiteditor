@@ -6,15 +6,16 @@
 import * as React from 'react';
 import {
 	GitBranch, ChevronDown, ChevronRight, Undo2, RefreshCw, Search, X, Check,
-	Loader2, Sparkles, MoreHorizontal, PanelRight, ChevronsDownUp, Monitor, GitCommitVertical,
-	SquareCheckBig,
+	Loader2, Sparkles, MoreHorizontal, PanelRight, ChevronsDownUp, ArrowUp,
+	ExternalLink, FolderInput, SquareCheckBig, Trash2,
 } from 'lucide-react';
 import { URI } from '../../../../../../../../base/common/uri.js';
-import { useAccessor } from '../../util/services.js';
+import { useAccessor, useAgentWorkspaceState } from '../../util/services.js';
 import { useConnectedDocument } from '../../sidebar-tsx/contexts/ConnectedWindowContext.js';
 import { VsCodeFileIcon } from '../../sidebar-tsx/utils/fileIcons.js';
-import { voidOpenFileFn } from '../../sidebar-tsx/utils/fileUtils.js';
 import type { WorkspacePanelProps } from './workspaceTypes.js';
+import { isMacintosh } from '../../../../../../../../base/common/platform.js';
+import { onMenuArrowKeys } from '../AgentMenu.js';
 import type { GitFileChange, GitRepoStatus } from '../../../../../common/orbitSCMTypes.js';
 import { GitDiffView, DiffLayout } from './GitDiffView.js';
 import { ChangesTree } from './ChangesTree.js';
@@ -42,6 +43,14 @@ export const badgeFor = (f: GitFileChange): Badge => {
 	}
 };
 
+/** A rename touches two paths; unstaging or discarding only the new one would leave the old one deleted. */
+const pathsOf = (f: GitFileChange): string[] => f.origPath ? [f.origPath, f.path] : [f.path];
+
+const mod = isMacintosh ? '⌘' : 'Ctrl+';
+
+/** Rendering starts with this many files; the rest are a click away. */
+const FILES_PER_PAGE = 200;
+
 /* ---------------------------------------------------------------------------- */
 
 const NO_TOTALS = { added: 0, removed: 0 };
@@ -52,7 +61,7 @@ const NO_TOTALS = { added: 0, removed: 0 };
  * edit — so while hidden we only remember that something changed and catch up
  * (one status read, one diff refresh per visible file) when the tab is shown again.
  */
-const useGitStatus = (isActive: boolean) => {
+const useGitStatus = (isActive: boolean, worktreeBaseCommit: string | undefined) => {
 	const accessor = useAccessor();
 	const gitService = accessor.get('IAgentGitService');
 
@@ -60,6 +69,7 @@ const useGitStatus = (isActive: boolean) => {
 	const [roots, setRoots] = React.useState<string[]>([]);
 	const [status, setStatus] = React.useState<GitRepoStatus | null>(null);
 	const [totals, setTotals] = React.useState<{ added: number; removed: number }>(NO_TOTALS);
+	const [worktreeCommits, setWorktreeCommits] = React.useState(0);
 	const [error, setError] = React.useState<string | null>(null);
 	const [refreshKey, setRefreshKey] = React.useState(0);
 	const isActiveRef = React.useRef(isActive);
@@ -104,8 +114,13 @@ const useGitStatus = (isActive: boolean) => {
 	const reload = React.useCallback(async (r: string) => {
 		const seq = ++reloadSeq.current;
 		try {
-			const [s, t] = await Promise.all([gitService.getStatus(r), gitService.getTotals(r)]);
+			const [s, t, w] = await Promise.all([
+				gitService.getStatus(r),
+				gitService.getTotals(r),
+				worktreeBaseCommit ? gitService.getAgentWorktreeState(r, worktreeBaseCommit) : undefined,
+			]);
 			if (seq !== reloadSeq.current) { return; }
+			setWorktreeCommits(w?.commits ?? 0);
 			setStatus(s);
 			setTotals(t);
 			setError(null);
@@ -113,7 +128,7 @@ const useGitStatus = (isActive: boolean) => {
 			if (seq !== reloadSeq.current) { return; }
 			setError(String(e?.message ?? e));
 		}
-	}, [gitService]);
+	}, [gitService, worktreeBaseCommit]);
 
 	React.useEffect(() => {
 		if (!root) {
@@ -160,12 +175,12 @@ const useGitStatus = (isActive: boolean) => {
 		setRoot(next);
 	}, []);
 
-	return { gitService, root, roots, selectRoot, status, totals, error, refreshKey, manualRefresh };
+	return { gitService, root, roots, selectRoot, status, totals, worktreeCommits, error, refreshKey, manualRefresh };
 };
 
 /* ---------------------------------------------------------------------------- */
 
-type CommitAction = 'branch-commit' | 'branch-commit-push' | 'commit-push' | 'commit' | 'commit-pr';
+type CommitAction = 'commit' | 'commit-push' | 'commit-pr' | 'branch-commit';
 
 export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps) => {
 	const accessor = useAccessor();
@@ -174,7 +189,11 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 	const dialogService = accessor.get('IDialogService');
 	const agentProjectWorkspaceService = accessor.get('IAgentProjectWorkspaceService');
 	const doc = useConnectedDocument();
-	const { gitService, root, roots, selectRoot, status, totals, error, refreshKey, manualRefresh } = useGitStatus(isActive);
+	const agentWorkspaceState = useAgentWorkspaceState();
+	const workspace = agentWorkspaceState.activeWorkspaceId ? agentWorkspaceState.workspaces[agentWorkspaceState.activeWorkspaceId] : undefined;
+	const worktree = workspace?.worktree;
+	const worktreeService = accessor.get('IAgentWorktreeService');
+	const { gitService, root, roots, selectRoot, status, totals, worktreeCommits, error, refreshKey, manualRefresh } = useGitStatus(isActive, worktree?.baseCommit);
 
 	const [busy, setBusy] = React.useState<string | null>(null);
 	const [message, setMessage] = React.useState('');
@@ -238,7 +257,11 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 	const statusLoading = status === null && !error;
 	const allCollapsed = count > 0 && collapsedFiles.size >= count;
 	const allFullyStaged = count > 0 && files.every(f => f.staged && !f.unstaged);
-	const anyStaged = files.some(f => f.staged);
+	const stagedCount = files.filter(f => f.staged).length;
+	const anyStaged = stagedCount > 0;
+	const canPush = !!status?.hasRemote && !!status.branch && (status.upstream ? status.ahead > 0 : count === 0);
+	const commitBlocked = busy ? 'Working…' : files.some(f => f.conflicted) ? 'Resolve the conflicts first' : !message.trim() ? 'Write a commit message first' : undefined;
+	const [limit, setLimit] = React.useState(FILES_PER_PAGE);
 	const anyUnstaged = files.some(f => f.unstaged || f.untracked || !f.staged);
 
 	const notifyResult = React.useCallback((label: string, ok: boolean, err?: string) => {
@@ -284,18 +307,13 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 		return () => doc.removeEventListener('keydown', onKey);
 	}, [doc, manualRefresh]);
 
-	// Menus are lists of div[role=menuitem*]: make them operable from the keyboard
-	// (Enter/Space activate, arrows move) and put focus inside when one opens.
+	// Menus are lists of div[role=menuitem*]: Enter/Space activate, arrows move, and focus goes inside on open.
 	const onMenuKeyDown = React.useCallback((e: React.KeyboardEvent<HTMLElement>) => {
-		const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])'));
-		const current = items.indexOf(e.target as HTMLElement);
 		if (e.key === 'Enter' || e.key === ' ') {
-			if (current >= 0) { e.preventDefault(); items[current].click(); }
-		} else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-			if (items.length === 0) { return; }
 			e.preventDefault();
-			const step = e.key === 'ArrowDown' ? 1 : -1;
-			items[(current + step + items.length) % items.length].focus();
+			(e.target as HTMLElement).click();
+		} else {
+			onMenuArrowKeys(e);
 		}
 	}, []);
 	const focusFirstMenuItem = React.useCallback((el: HTMLElement | null) => {
@@ -328,18 +346,17 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 		setStatsByFile(prev => (prev[path]?.added === added && prev[path]?.removed === removed ? prev : { ...prev, [path]: { added, removed } }));
 	}, []);
 
-	const openInIDE = (f: GitFileChange) => root && voidOpenFileFn(URI.file(`${root}/${f.path}`), accessor);
 	const openFileTab = (f: GitFileChange) => root && openInWorkspace('files', URI.file(`${root}/${f.path}`).toString());
 
 	const toggleStage = (f: GitFileChange) => root && run(`stage:${f.path}`, async () => {
 		const isStaged = f.staged && !f.unstaged;
-		const res = isStaged ? await gitService.unstage(root, [f.path]) : await gitService.stage(root, [f.path]);
+		const res = isStaged ? await gitService.unstage(root, pathsOf(f)) : await gitService.stage(root, [f.path]);
 		notifyResult(isStaged ? 'Unstage' : 'Stage', res.ok, res.error);
 	});
 	const discardFile = (f: GitFileChange) => root && run(`discard:${f.path}`, async () => {
-		const confirmed = await dialogService.confirm({ type: 'warning', message: `Discard changes to ${splitPath(f.path).name}?`, detail: 'This is irreversible.', primaryButton: 'Discard' });
+		const confirmed = await dialogService.confirm({ type: 'warning', message: `Discard changes to ${splitPath(f.path).name}?`, detail: f.untracked ? 'The file is new and will be deleted. This cannot be undone.' : 'The file goes back to the last commit. This cannot be undone.', primaryButton: 'Discard' });
 		if (!confirmed.confirmed) { return; }
-		const res = await gitService.discard(root, f.untracked ? [] : [f.path], f.untracked ? [f.path] : []);
+		const res = await gitService.discard(root, f.untracked ? [] : pathsOf(f), f.untracked ? [f.path] : []);
 		notifyResult('Discard', res.ok, res.error);
 	});
 
@@ -355,33 +372,23 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 		if (res.ok) { gitService.refresh(); }
 	});
 	const discardAll = () => root && run('discardAll', async () => {
-		const confirmed = await dialogService.confirm({ type: 'warning', message: 'Discard ALL changes in the working tree?', detail: 'This is irreversible.', primaryButton: 'Discard All' });
+		const confirmed = await dialogService.confirm({ type: 'warning', message: `Discard all changes in ${count} file${count === 1 ? '' : 's'}?`, detail: 'New files are deleted and the rest go back to the last commit. This cannot be undone.', primaryButton: 'Discard All' });
 		if (!confirmed.confirmed) { return; }
-		const tracked = files.filter(f => !f.untracked).map(f => f.path);
+		const tracked = files.filter(f => !f.untracked).flatMap(pathsOf);
 		const untracked = files.filter(f => f.untracked).map(f => f.path);
 		const res = await gitService.discard(root, tracked, untracked);
 		notifyResult('Discard all', res.ok, res.error);
 	});
 
 	const generateMessage = () => root && run('generate', async () => {
-		setOverflowOpen(false);
 		try {
 			const msg = await gitService.generateCommitMessage(root);
-			if (msg) { setMessage(msg); notificationService.info('Commit message generated.'); }
+			if (msg) { setMessage(msg); }
 		} catch (e: any) {
-			notificationService.error(`Generate message failed: ${String(e?.message ?? e)}`);
+			notificationService.error(`Could not write a commit message: ${String(e?.message ?? e)}`);
 		}
 	});
 
-	const promptMessage = async (): Promise<string | null> => {
-		const result = await dialogService.input({
-			type: 'none', message: 'Commit message', primaryButton: 'Commit',
-			inputs: [{ placeholder: 'Describe your changes', value: message }],
-		});
-		if (!result.confirmed) { return null; }
-		const v = (result.values?.[0] ?? '').trim();
-		return v || null;
-	};
 	const promptBranch = async (): Promise<string | null> => {
 		const result = await dialogService.input({
 			type: 'none', message: 'Create new branch', primaryButton: 'Create',
@@ -392,16 +399,19 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 		return v || null;
 	};
 
+	const push = async (): Promise<boolean> => {
+		const p = await gitService.push(root!, { setUpstream: !status?.upstream });
+		notifyResult('Push', p.ok, p.error);
+		return p.ok;
+	};
+
 	const doCommit = (action: CommitAction) => {
 		setCommitMenuOpen(false);
-		if (!root) { return; }
+		const msg = message.trim();
+		if (!root || !msg || count === 0 || commitBlocked) { return; }
 		run(`commit:${action}`, async () => {
-			const msg = await promptMessage();
-			if (!msg) { return; }
-			setMessage('');
-
 			let createdBranch: string | null = null;
-			if (action === 'branch-commit' || action === 'branch-commit-push') {
+			if (action === 'branch-commit') {
 				const name = await promptBranch();
 				if (!name) { return; }
 				const b = await gitService.createBranch(root, name, true);
@@ -412,33 +422,22 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 			// branch — say so, so the state isn't a surprise.
 			const branchNote = createdBranch ? ` Note: branch "${createdBranch}" was created and checked out.` : '';
 			// Commit staged; if nothing staged, stage everything first (commit-all).
-			if (!files.some(f => f.staged)) {
+			if (!anyStaged) {
 				const s = await gitService.stageAll(root);
 				if (!s.ok) { notifyResult('Stage all', false, `${s.error ?? 'unknown error'}.${branchNote}`); return; }
 			}
 			const c = await gitService.commit(root, msg);
+			// Staging everything was part of the commit; undo it with it.
+			if (!c.ok && !anyStaged) { await gitService.unstageAll(root); }
 			if (!c.ok) { notifyResult('Commit', false, `${c.error ?? 'unknown error'}.${branchNote}`); return; }
-
-			if (action === 'commit-push' || action === 'branch-commit-push') {
-				const needsUpstream = !status?.upstream || action !== 'commit-push';
-				const p = await gitService.push(root, { setUpstream: needsUpstream });
-				if (!p.ok) { notifyResult('Push', false, p.error); return; }
-			}
+			// Only now: a failed commit (hook, missing identity) must not eat the message.
+			setMessage('');
+			if (action === 'commit' || action === 'branch-commit' || !(await push())) { return; }
 			if (action === 'commit-pr') {
-				const p = await gitService.push(root, { setUpstream: !status?.upstream });
-				if (!p.ok) { notifyResult('Push', false, p.error); return; }
 				const url = await gitService.getPullRequestUrl(root);
 				if (url) { void openerService.open(URI.parse(url)); }
 				else { notificationService.info('No GitHub remote found to open a pull request.'); }
-				return;
 			}
-			notificationService.info(
-				action === 'branch-commit-push' || action === 'commit-push'
-					? 'Committed and pushed.'
-					: action === 'branch-commit'
-						? 'Branch created and committed.'
-						: 'Committed.'
-			);
 		});
 	};
 
@@ -477,8 +476,11 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 		return (
 			<div className="agent-git-empty">
 				<GitBranch size={22} strokeWidth={1.5} className="agent-git-empty-icon" />
-				<div className="agent-git-empty-label">Not a git repository</div>
-				<div className="agent-git-empty-detail">Open a folder tracked by git to see and manage changes here.</div>
+				<div className="agent-git-empty-label">{workspace ? 'No Git repository' : 'No project selected'}</div>
+				<div className="agent-git-empty-detail">{workspace ? `${workspace.name} has no Git repository. Run git init in the terminal to track changes.` : 'Select a project to see its changes here.'}</div>
+				{workspace
+					? <button type="button" className="agent-git-btn" onClick={() => openInWorkspace('terminal')}>Open Terminal</button>
+					: <button type="button" className="agent-git-btn" onClick={() => agentProjectWorkspaceService.requestOpenPicker()}>Select Project</button>}
 			</div>
 		);
 	}
@@ -487,8 +489,7 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 		<div className="agent-git" ref={panelRef} tabIndex={-1}>
 			{/* row 1 — scope / repo / branch / … / primary */}
 			<div className="agent-git-topbar">
-				<span className="agent-git-scope"><Monitor size={13} strokeWidth={1.75} /> Local</span>
-				{roots.length > 1 ? (
+				{roots.length > 1 && (
 					<div className="agent-git-branch-wrap" ref={repoRef}>
 						<button
 							type="button"
@@ -517,11 +518,10 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 							</div>
 						)}
 					</div>
-				) : (
-					<span className="agent-git-repo">{repoName}</span>
 				)}
 				<div className="agent-git-branch-wrap" ref={branchRef}>
-					<button type="button" className="agent-git-branch" onClick={openBranchMenu} title="Switch branch">
+					<button type="button" className="agent-git-branch" onClick={openBranchMenu} aria-haspopup="menu" aria-expanded={branchMenuOpen} title={worktree ? `Worktree ${worktree.path}` : `Switch branch in ${repoName}`}>
+						<GitBranch size={13} strokeWidth={1.75} className="agent-git-branch-caret" />
 						<span className="agent-git-branch-name">{status?.branch ?? (status?.detachedHead ? status.detachedHead : '…')}</span>
 						<ChevronDown size={11} strokeWidth={2} className="agent-git-branch-caret" />
 					</button>
@@ -538,10 +538,35 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 					)}
 				</div>
 				<span className="agent-git-topbar-spacer" />
+				{canPush && (
+					<button type="button" className="agent-git-btn" disabled={!!busy} onClick={() => run('push', async () => { await push(); })}
+						title={status?.upstream ? `Push to ${status.upstream}` : 'Push this branch and track it on the remote'}>
+						{busy === 'push' ? <Loader2 size={13} className="agent-git-spin" /> : <ArrowUp size={13} strokeWidth={2} />}
+						{status?.upstream ? `Push ${status.ahead}` : 'Publish'}
+					</button>
+				)}
+				{workspace && worktree && (
+					<button type="button" className="agent-git-btn" disabled={!!busy || (count === 0 && worktreeCommits === 0)} onClick={() => run('apply', () => worktreeService.applyToLocal(workspace.id))}
+						title={count === 0 && worktreeCommits === 0 ? 'The worktree has no changes yet' : 'Bring this worktree\'s work into your project folder as uncommitted changes'}>
+						{busy === 'apply' ? <Loader2 size={13} className="agent-git-spin" /> : <FolderInput size={13} strokeWidth={1.75} />}
+						Apply to Local
+					</button>
+				)}
 				<div className="agent-git-overflow-wrap" ref={overflowRef}>
-					<button type="button" className="agent-git-iconbtn" title="More actions" aria-haspopup="menu" aria-expanded={overflowOpen} onClick={() => { setOverflowOpen(v => !v); setLayoutSubOpen(false); }}><MoreHorizontal size={16} strokeWidth={2} /></button>
+					<button type="button" className="agent-git-iconbtn" title="More actions" aria-label="More actions" aria-haspopup="menu" aria-expanded={overflowOpen} onClick={() => { setOverflowOpen(v => !v); setLayoutSubOpen(false); }}><MoreHorizontal size={16} strokeWidth={2} /></button>
 					{overflowOpen && (
 						<div className="agent-git-menu right wide" role="menu" ref={focusFirstMenuItem} onKeyDown={onMenuKeyDown}>
+							{workspace && worktree && (
+								<>
+									<div className="agent-git-menu-item" role="menuitem" tabIndex={0} onClick={() => { setOverflowOpen(false); void worktreeService.openInNewWindow(workspace.id); }}>
+										<span className="agent-git-menu-label">Open Worktree in New Window</span><ExternalLink size={13} strokeWidth={1.75} className="agent-git-menu-trail" />
+									</div>
+									<div className="agent-git-menu-item" role="menuitem" tabIndex={0} onClick={() => { setOverflowOpen(false); run('discardWorktree', () => worktreeService.discard(workspace.id)); }}>
+										<span className="agent-git-menu-label">Discard Worktree…</span><Trash2 size={13} strokeWidth={1.75} className="agent-git-menu-trail" />
+									</div>
+									<div className="agent-git-menu-sep" />
+								</>
+							)}
 							<div
 								className={`agent-git-menu-item has-sub${layoutSubOpen ? ' open' : ''}`}
 								role="menuitem"
@@ -575,32 +600,14 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 								<SquareCheckBig size={13} strokeWidth={1.75} className="agent-git-menu-trail" />
 							</div>
 							<div className="agent-git-menu-item" role="menuitem" tabIndex={0} onClick={() => { setFindOpen(true); setOverflowOpen(false); }}>
-								<span className="agent-git-menu-label">Find in Changes</span><span className="agent-git-menu-kbd">⌘F</span>
-							</div>
-							<div className="agent-git-menu-item" role="menuitem" tabIndex={0} onClick={generateMessage}>
-								<span className="agent-git-menu-label">Generate Commit Message</span><Sparkles size={13} strokeWidth={1.75} className="agent-git-menu-trail" />
+								<span className="agent-git-menu-label">Find in Changes</span><span className="agent-git-menu-kbd">{mod}F</span>
 							</div>
 							<div className="agent-git-menu-item" role="menuitem" tabIndex={0} onClick={() => { collapseAll(); setOverflowOpen(false); }}>
 								<span className="agent-git-menu-label">{allCollapsed ? 'Expand All' : 'Collapse All'}</span>
 							</div>
 							<div className="agent-git-menu-item" role="menuitem" tabIndex={0} onClick={() => { manualRefresh(); setOverflowOpen(false); }}>
-								<span className="agent-git-menu-label">Refresh Changes</span><span className="agent-git-menu-kbd">⌘R</span>
+								<span className="agent-git-menu-label">Refresh Changes</span><span className="agent-git-menu-kbd">{mod}R</span>
 							</div>
-						</div>
-					)}
-				</div>
-				<div className="agent-git-primary" ref={commitRef}>
-					<button type="button" className="agent-git-primary-btn" onClick={() => doCommit('branch-commit')} disabled={!!busy || count === 0}>
-						{busy?.startsWith('commit') ? <Loader2 size={13} className="agent-git-spin" /> : <GitCommitVertical size={14} strokeWidth={1.75} />}
-						Create Branch &amp; Commit
-					</button>
-					<button type="button" className="agent-git-primary-caret" onClick={() => setCommitMenuOpen(v => !v)} disabled={count === 0}><ChevronDown size={13} strokeWidth={2} /></button>
-					{commitMenuOpen && (
-						<div className="agent-git-menu right" role="menu" ref={focusFirstMenuItem} onKeyDown={onMenuKeyDown}>
-							<div className="agent-git-menu-item" role="menuitem" tabIndex={0} onClick={() => doCommit('branch-commit-push')}><span className="agent-git-menu-label">Create Branch, Commit &amp; Push</span></div>
-							<div className="agent-git-menu-item" role="menuitem" tabIndex={0} onClick={() => doCommit('commit-push')}><span className="agent-git-menu-label">Commit &amp; Push</span></div>
-							<div className="agent-git-menu-item" role="menuitem" tabIndex={0} onClick={() => doCommit('commit')}><span className="agent-git-menu-label">Commit</span></div>
-							<div className="agent-git-menu-item" role="menuitem" tabIndex={0} onClick={() => doCommit('commit-pr')}><span className="agent-git-menu-label">Commit &amp; Create PR</span></div>
 						</div>
 					)}
 				</div>
@@ -608,11 +615,16 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 
 			{/* row 2 — summary */}
 			<div className="agent-git-summary">
-				<span className="agent-git-summary-count">{statusLoading ? 'Checking for changes…' : `${count} Uncommitted Change${count === 1 ? '' : 's'}`}</span>
+				<span className="agent-git-summary-count">{statusLoading ? 'Checking for changes…' : `${count} file${count === 1 ? '' : 's'} changed`}</span>
 				<span className="agent-git-summary-totals">
 					{totals.added > 0 && <span className="add">+{totals.added}</span>}
 					{totals.removed > 0 && <span className="del">-{totals.removed}</span>}
 				</span>
+				{worktree && worktreeCommits > 0 && (
+					<span className="agent-git-summary-commits" title={`Committed on ${worktree.branch} since it left ${worktree.baseBranch ?? worktree.baseCommit.slice(0, 7)}`}>
+						{worktreeCommits} commit{worktreeCommits === 1 ? '' : 's'}
+					</span>
+				)}
 				<span className="agent-git-topbar-spacer" />
 				<button
 					type="button"
@@ -627,10 +639,10 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 					</span>
 					<span className="agent-git-stageall-label">{allFullyStaged ? 'Unstage All' : 'Stage All'}</span>
 				</button>
-				<button type="button" className="agent-git-iconbtn" title="Refresh" onClick={manualRefresh} disabled={busy === 'stageAll'}><RefreshCw size={13} strokeWidth={1.75} /></button>
-				<button type="button" className="agent-git-iconbtn danger" title="Discard all changes" onClick={discardAll} disabled={count === 0}><Undo2 size={13} strokeWidth={1.75} /></button>
-				<button type="button" className={`agent-git-iconbtn${allCollapsed ? ' active' : ''}`} title={allCollapsed ? 'Expand all' : 'Collapse all'} onClick={collapseAll}><ChevronsDownUp size={14} strokeWidth={1.75} /></button>
-				<button type="button" className={`agent-git-iconbtn${treeVisible ? ' active' : ''}`} title="Toggle file tree" onClick={() => setTreeVisible(v => !v)}><PanelRight size={14} strokeWidth={1.75} /></button>
+				<button type="button" className="agent-git-iconbtn" title="Refresh" aria-label="Refresh" onClick={manualRefresh} disabled={busy === 'stageAll'}><RefreshCw size={13} strokeWidth={1.75} /></button>
+				<button type="button" className="agent-git-iconbtn danger" title="Discard all changes" aria-label="Discard all changes" onClick={discardAll} disabled={count === 0}><Undo2 size={13} strokeWidth={1.75} /></button>
+				<button type="button" className={`agent-git-iconbtn${allCollapsed ? ' active' : ''}`} title={allCollapsed ? 'Expand all' : 'Collapse all'} aria-label={allCollapsed ? 'Expand all' : 'Collapse all'} onClick={collapseAll} disabled={count === 0}><ChevronsDownUp size={14} strokeWidth={1.75} /></button>
+				<button type="button" className={`agent-git-iconbtn${treeVisible ? ' active' : ''}`} title="Toggle file tree" aria-label="Toggle file tree" onClick={() => setTreeVisible(v => !v)} disabled={count === 0}><PanelRight size={14} strokeWidth={1.75} /></button>
 			</div>
 
 			{findOpen && (
@@ -641,7 +653,7 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 				</div>
 			)}
 
-			{error && <div className="agent-git-error">{error}</div>}
+			{error && <div className="agent-git-error" role="alert"><span>{error}</span><button type="button" className="agent-git-btn" onClick={manualRefresh}>Retry</button></div>}
 
 			<div className="agent-git-body">
 				<div className="agent-git-difflist" ref={listRef}>
@@ -651,13 +663,13 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 					{count === 0 && !error && !statusLoading && (
 						<div className="agent-git-clean"><Check size={18} strokeWidth={1.75} /> No uncommitted changes</div>
 					)}
-					{visibleFiles.map(f => (
+					{count > 0 && visibleFiles.length === 0 && <div className="agent-git-clean">No changed file matches “{findText.trim()}”</div>}
+					{visibleFiles.slice(0, limit).map(f => (
 						<FileDiffSection
 							key={f.path}
 							ref={(el) => { sectionRefs.current[f.path] = el; }}
 							f={f}
 							root={root}
-							accessor={accessor}
 							collapsed={collapsedFiles.has(f.path)}
 							active={activePath === f.path}
 							stats={statsByFile[f.path]}
@@ -668,12 +680,16 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 							onToggle={() => toggleFile(f.path)}
 							onStats={(a, r) => reportStats(f.path, a, r)}
 							onOpenTab={() => openFileTab(f)}
-							onOpenIDE={() => openInIDE(f)}
 							onToggleStage={() => toggleStage(f)}
 							onDiscard={() => discardFile(f)}
 							onChanged={manualRefresh}
 						/>
 					))}
+					{visibleFiles.length > limit && (
+						<button type="button" className="agent-git-more" onClick={() => setLimit(l => l + FILES_PER_PAGE)}>
+							Show {Math.min(FILES_PER_PAGE, visibleFiles.length - limit)} more of {visibleFiles.length} files
+						</button>
+					)}
 				</div>
 
 				{treeVisible && count > 0 && (
@@ -684,6 +700,39 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 					</aside>
 				)}
 			</div>
+
+			{count > 0 && (
+				<div className="agent-git-commit">
+					<div className="agent-git-commit-box">
+						<textarea
+							className="agent-git-commit-input"
+							rows={Math.min(8, Math.max(2, message.split('\n').length))}
+							placeholder={`Commit message (${mod}Enter to commit)`}
+							aria-label="Commit message"
+							value={message}
+							onChange={(e) => setMessage(e.target.value)}
+							onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); doCommit('commit'); } }}
+						/>
+						<button type="button" className="agent-git-iconbtn sm agent-git-commit-ai" title="Write a message from the changes" aria-label="Write a commit message from the changes" disabled={!!busy} onClick={generateMessage}>
+							{busy === 'generate' ? <Loader2 size={14} className="agent-git-spin" /> : <Sparkles size={14} strokeWidth={1.75} />}
+						</button>
+					</div>
+					<div className="agent-git-primary" ref={commitRef}>
+						<button type="button" className="agent-git-primary-btn" onClick={() => doCommit('commit')} disabled={!!commitBlocked} title={commitBlocked}>
+							{busy?.startsWith('commit') && <Loader2 size={13} className="agent-git-spin" />}
+							{anyStaged ? `Commit ${stagedCount} Staged` : 'Commit All'}
+						</button>
+						<button type="button" className="agent-git-primary-caret" onClick={() => setCommitMenuOpen(v => !v)} disabled={!!commitBlocked} title={commitBlocked ?? 'More ways to commit'} aria-label="More ways to commit" aria-haspopup="menu" aria-expanded={commitMenuOpen}><ChevronDown size={13} strokeWidth={2} /></button>
+						{commitMenuOpen && (
+							<div className="agent-git-menu right up" role="menu" ref={focusFirstMenuItem} onKeyDown={onMenuKeyDown}>
+								<div className="agent-git-menu-item" role="menuitem" tabIndex={0} aria-disabled={!status?.hasRemote} title={status?.hasRemote ? undefined : 'This repository has no remote'} onClick={() => doCommit('commit-push')}><span className="agent-git-menu-label">Commit &amp; Push</span></div>
+								<div className="agent-git-menu-item" role="menuitem" tabIndex={0} aria-disabled={!status?.hasRemote} title={status?.hasRemote ? undefined : 'This repository has no remote'} onClick={() => doCommit('commit-pr')}><span className="agent-git-menu-label">Commit, Push &amp; Create PR</span></div>
+								<div className="agent-git-menu-item" role="menuitem" tabIndex={0} onClick={() => doCommit('branch-commit')}><span className="agent-git-menu-label">Commit to New Branch…</span></div>
+							</div>
+						)}
+					</div>
+				</div>
+			)}
 		</div>
 	);
 };
@@ -693,7 +742,6 @@ export const ChangesPanel = ({ openInWorkspace, isActive }: WorkspacePanelProps)
 const FileDiffSection = React.forwardRef<HTMLDivElement, {
 	f: GitFileChange;
 	root: string;
-	accessor: ReturnType<typeof useAccessor>;
 	collapsed: boolean;
 	active: boolean;
 	stats?: { added: number; removed: number };
@@ -704,7 +752,6 @@ const FileDiffSection = React.forwardRef<HTMLDivElement, {
 	onToggle: () => void;
 	onStats: (added: number, removed: number) => void;
 	onOpenTab: () => void;
-	onOpenIDE: () => void;
 	onToggleStage: () => void;
 	onDiscard: () => void;
 	onChanged: () => void;
@@ -721,10 +768,10 @@ const FileDiffSection = React.forwardRef<HTMLDivElement, {
 	return (
 		<div className={`agent-git-file${active ? ' active' : ''}`} ref={ref}>
 			<div className="agent-git-file-head">
-				<button type="button" className="agent-git-file-expand" onClick={onToggle} title={collapsed ? 'Expand' : 'Collapse'}>
+				<button type="button" className="agent-git-file-expand" onClick={onToggle} title={collapsed ? 'Expand' : 'Collapse'} aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${name}`} aria-expanded={!collapsed}>
 					{collapsed ? <ChevronRight size={13} strokeWidth={2} /> : <ChevronDown size={13} strokeWidth={2} />}
 				</button>
-				<button type="button" className="agent-git-file-name" onClick={onOpenTab} title={f.path}>
+				<button type="button" className="agent-git-file-name" onClick={onOpenTab} title={f.origPath ? `${f.origPath} → ${f.path}` : f.path}>
 					<span className="agent-git-file-icon"><VsCodeFileIcon uri={fileUri} filename={name} size={14} /></span>
 					<span className="agent-git-file-basename">{name}</span>
 					{dir && <span className="agent-git-file-dir">{dir}</span>}
@@ -736,12 +783,13 @@ const FileDiffSection = React.forwardRef<HTMLDivElement, {
 					</span>
 				)}
 				<div className="agent-git-file-actions">
-					<button type="button" className="agent-git-iconbtn sm danger" title="Discard file" onClick={onDiscard}><Undo2 size={12} strokeWidth={1.75} /></button>
+					<button type="button" className="agent-git-iconbtn sm danger" title="Discard changes" aria-label={`Discard changes to ${name}`} onClick={onDiscard}><Undo2 size={12} strokeWidth={1.75} /></button>
 				</div>
 				<button
 					type="button"
 					className={`agent-git-check${staged ? ' on' : ''}${partial ? ' partial' : ''}`}
-					title={staged ? 'Unstage file' : 'Stage file'}
+					title={f.conflicted ? 'Mark as resolved' : staged ? 'Unstage file' : 'Stage file'}
+					aria-label={`${staged ? 'Unstage' : 'Stage'} ${name}`}
 					aria-pressed={staged}
 					onClick={onToggleStage}
 				>
@@ -756,6 +804,7 @@ const FileDiffSection = React.forwardRef<HTMLDivElement, {
 						file={f.path}
 						staged={side === 'staged'}
 						untracked={side === 'unstaged' && f.untracked}
+						origPath={side === 'staged' ? f.origPath : undefined}
 						refreshKey={refreshKey}
 						layout={layout}
 						wordWrap={wordWrap}

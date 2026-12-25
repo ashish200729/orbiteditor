@@ -5,7 +5,7 @@
 
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.js';
-import { RunOnceScheduler } from '../../../../base/common/async.js';
+import { RunOnceScheduler, timeout } from '../../../../base/common/async.js';
 import { ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
@@ -22,6 +22,10 @@ import { isGitStatusRelevantPath } from '../common/agentWorkspaceHelpers.js';
 import { gitCommitMessage_systemMessage, gitCommitMessage_userMessage } from '../common/prompt/prompts.js';
 import { CancellationError } from '../../../../base/common/errors.js';
 import {
+	AgentWorktreeApplyResult,
+	AgentWorktreeCreateResult,
+	AgentWorktreeRemoveResult,
+	AgentWorktreeState,
 	GitCommandResult,
 	GitCommitOptions,
 	GitCompareUrlOptions,
@@ -84,6 +88,11 @@ export interface IAgentGitService {
 	getCompareUrl(root: string, options: GitCompareUrlOptions): Promise<string | null>;
 	getRemoteHttpsUrl(root: string, remote?: string): Promise<string | null>;
 	getRemoteUrl(root: string, remote?: string): Promise<string | null>;
+
+	createAgentWorktree(root: string): Promise<AgentWorktreeCreateResult>;
+	getAgentWorktreeState(worktreeRoot: string, baseCommit: string): Promise<AgentWorktreeState>;
+	applyAgentWorktree(root: string, worktreePath: string, baseCommit: string): Promise<AgentWorktreeApplyResult>;
+	removeAgentWorktree(root: string, worktreePath: string, branch: string, force: boolean): Promise<AgentWorktreeRemoveResult>;
 
 	/** Generate a commit message from the current diff using the SCM model. */
 	generateCommitMessage(root: string): Promise<string>;
@@ -176,8 +185,14 @@ class AgentGitService extends Disposable implements IAgentGitService {
 		if (roots.length === 0) {
 			return;
 		}
+		const worktreeGitDir = this.agentProjectWorkspaceService.getActiveWorktreeGitDir();
 		for (const changes of [e.rawAdded, e.rawUpdated, e.rawDeleted]) {
 			for (const resource of changes) {
+				if (worktreeGitDir && extUriBiasedIgnorePathCase.isEqualOrParent(resource, worktreeGitDir)
+					&& isGitStatusRelevantPath(`.git${resource.path.slice(worktreeGitDir.path.length)}`)) {
+					this.fsDebouncer.schedule();
+					return;
+				}
 				for (const root of roots) {
 					if (extUriBiasedIgnorePathCase.isEqualOrParent(resource, root)
 						&& isGitStatusRelevantPath(resource.path.slice(root.path.length))) {
@@ -216,7 +231,7 @@ class AgentGitService extends Disposable implements IAgentGitService {
 			if (this.cachedRoot && this.cachedRoot.path === path && this.cachedRoot.root !== null) {
 				return this.cachedRoot.root;
 			}
-			const root = await this.channel.getRepoRoot(path);
+			const root = await this.resolveRepoRootFromPath(path);
 			if (root !== null) {
 				this.cachedRoot = { path, root };
 				return root;
@@ -227,7 +242,14 @@ class AgentGitService extends Disposable implements IAgentGitService {
 	}
 
 	async resolveRepoRootFromPath(path: string): Promise<string | null> {
-		return this.channel.getRepoRoot(path);
+		try {
+			return await this.channel.getRepoRoot(path);
+		} catch {
+			// The main process checks the path against the stored project selection, which reaches it
+			// about 100ms after the user picks another project.
+			await timeout(250);
+			return this.channel.getRepoRoot(path);
+		}
 	}
 
 	/** All git roots under the active agent folders (multi-root). */
@@ -238,7 +260,7 @@ class AgentGitService extends Disposable implements IAgentGitService {
 		// workspaces (each getRepoRoot spawns a git process in the main process).
 		// Order is preserved by mapping back to the folder order before dedup. L1.
 		const rootsPerFolder = await Promise.all(
-			folders.map(uri => this.channel.getRepoRoot(uri.fsPath).catch((): string | null => null))
+			folders.map(uri => this.resolveRepoRootFromPath(uri.fsPath).catch((): string | null => null))
 		);
 		const roots: string[] = [];
 		const seen = new Set<string>();
@@ -277,13 +299,26 @@ class AgentGitService extends Disposable implements IAgentGitService {
 	getRemoteHttpsUrl(root: string, remote?: string): Promise<string | null> { return this.channel.getRemoteHttpsUrl(root, remote); }
 	getRemoteUrl(root: string, remote?: string): Promise<string | null> { return this.channel.getRemoteUrl(root, remote); }
 
+	createAgentWorktree(root: string): Promise<AgentWorktreeCreateResult> { return this.channel.createAgentWorktree(root); }
+	getAgentWorktreeState(worktreeRoot: string, baseCommit: string): Promise<AgentWorktreeState> { return this.channel.getAgentWorktreeState(worktreeRoot, baseCommit); }
+	async applyAgentWorktree(root: string, worktreePath: string, baseCommit: string): Promise<AgentWorktreeApplyResult> { return this.mutate(this.channel.applyAgentWorktree(root, worktreePath, baseCommit)); }
+	async removeAgentWorktree(root: string, worktreePath: string, branch: string, force: boolean): Promise<AgentWorktreeRemoveResult> { return this.mutate(this.channel.removeAgentWorktree(root, worktreePath, branch, force)); }
+
 	async generateCommitMessage(root: string): Promise<string> {
-		const [stat, sampledDiffs, branch, log] = await Promise.all([
+		const [trackedStat, trackedDiffs, branch, log, status] = await Promise.all([
 			this.channel.gitStat(root),
 			this.channel.gitSampledDiffs(root),
 			this.channel.gitBranch(root),
-			this.channel.gitLog(root),
+			// Fails before the first commit.
+			this.channel.gitLog(root).catch(() => ''),
+			this.channel.getStatus(root),
 		]);
+		// With nothing staged, new files are committed too, but `git diff` does not mention them.
+		const newFiles = status.files.some(f => f.staged) ? [] : status.files.filter(f => f.untracked).map(f => f.path);
+		const newDiffs = await Promise.all(newFiles.slice(0, 5).map(async file =>
+			`==== ${file} (new file) ====\n${(await this.channel.getDiff(root, { file, untracked: true, contextLines: 0 })).slice(0, 4000)}`));
+		const stat = [trackedStat, ...newFiles.slice(0, 100).map(file => ` ${file} (new file)`)].filter(Boolean).join('\n');
+		const sampledDiffs = [trackedDiffs, ...newDiffs].filter(Boolean).join('\n\n');
 
 		const modelSelection = this.voidSettingsService.state.modelSelectionOfFeature['SCM'] ?? null;
 		const modelSelectionOptions = modelSelection
@@ -322,7 +357,7 @@ class AgentGitService extends Disposable implements IAgentGitService {
 
 	/** Run a mutation, then nudge a refresh so the panel repaints even if the
 	 *  SCM watcher is slow to fire (or the change is index-only). */
-	private async mutate(op: Promise<GitCommandResult>): Promise<GitCommandResult> {
+	private async mutate<T>(op: Promise<T>): Promise<T> {
 		const result = await op;
 		this._onDidChange.fire();
 		return result;

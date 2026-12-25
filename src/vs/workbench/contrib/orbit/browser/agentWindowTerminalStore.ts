@@ -67,6 +67,9 @@ export interface IAgentWindowTerminalStore {
 	 */
 	takeReattachedInstance(id: string): ITerminalInstance | undefined;
 
+	/** Kill every shell that belongs to a workspace and forget its tabs (the workspace is being deleted). */
+	killWorkspaceTerminals(workspaceId: string): Promise<void>;
+
 	/** Remove an entry (e.g. when the user closes the tab and chooses to kill the shell). */
 	removeEntry(id: string): void;
 
@@ -210,8 +213,24 @@ class AgentWindowTerminalStore extends Disposable implements IAgentWindowTermina
 		}));
 	}
 
-	private _storageKey(): string {
-		const id = this._agentProjectWorkspaceService.getState().activeWorkspaceId ?? 'no-repo';
+	async killWorkspaceTerminals(workspaceId: string): Promise<void> {
+		const key = this._storageKey(workspaceId);
+		let entries: IAgentWindowTerminalEntry[] = [];
+		try {
+			entries = JSON.parse(this._storageService.get(key, StorageScope.APPLICATION) ?? '[]');
+		} catch { /* nothing to kill */ }
+		this._storageService.remove(key, StorageScope.APPLICATION);
+		const backend = await this._resolveLocalBackend();
+		await Promise.all(entries.map(async entry => {
+			if (typeof entry?.ptyId === 'number') {
+				try {
+					(await backend?.attachToProcess(entry.ptyId))?.shutdown(true);
+				} catch { /* already gone */ }
+			}
+		}));
+	}
+
+	private _storageKey(id = this._agentProjectWorkspaceService.getState().activeWorkspaceId ?? 'no-repo'): string {
 		return `${AGENT_WINDOW_STATE_BY_WORKSPACE_PREFIX}${id}.terminals`;
 	}
 

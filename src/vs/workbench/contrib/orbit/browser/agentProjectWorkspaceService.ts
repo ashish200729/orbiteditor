@@ -6,7 +6,7 @@
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { URI } from '../../../../base/common/uri.js';
-import { joinPath } from '../../../../base/common/resources.js';
+import { basename, joinPath } from '../../../../base/common/resources.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
@@ -18,13 +18,16 @@ import { AGENT_PROJECT_WORKSPACES_STORAGE_KEY } from '../common/storageKeys.js';
 import {
 	AgentWorkspaceConfig,
 	AgentWorkspaceState,
+	AgentWorktreeInfo,
 } from '../common/agentProjectWorkspaceTypes.js';
 import {
 	addFolderToWorkspace,
+	addWorktreeWorkspace,
 	createWorkspaceFromFolders,
 	getActiveFoldersAsUris,
 	parseAgentWorkspaceState,
 	removeFolderFromWorkspace,
+	removeWorkspace,
 	resolveDisplayPath,
 	setActiveWorkspaceId,
 	normalizeFolderUriKey,
@@ -75,6 +78,18 @@ export interface IAgentProjectWorkspaceService {
 
 	/** Build (or reuse) a workspace from the given folders and activate it. */
 	createWorkspaceFromFolders(uris: URI[]): AgentWorkspaceConfig;
+
+	/** Register a worktree Orbit created and select it. */
+	addWorktree(worktree: AgentWorktreeInfo, folder: URI): AgentWorkspaceConfig;
+
+	/** Forget a workspace without touching its files. A selected worktree falls back to its project. */
+	forgetWorkspace(id: string): void;
+
+	/** Where Git keeps the selected worktree's index and HEAD: outside its folder, in the main repository. */
+	getActiveWorktreeGitDir(): URI | undefined;
+
+	/** Worktrees created from a project, newest first. */
+	getWorktrees(projectId: string): AgentWorkspaceConfig[];
 
 	/** Recent workspace configs (most-recent-first). */
 	getRecents(): AgentWorkspaceConfig[];
@@ -161,18 +176,7 @@ class AgentProjectWorkspaceService extends Disposable implements IAgentProjectWo
 	}
 
 	setActiveWorkspace(id: string | null): void {
-		const prev = this._state.activeWorkspaceId;
-		const next = setActiveWorkspaceId(this._state, id);
-		if (next === this._state) {
-			// Unknown id — helper returned state unchanged; don't persist or fire.
-			return;
-		}
-		this._state = next;
-		this._persist();
-		this._onDidChangeState.fire();
-		if (prev !== this._state.activeWorkspaceId) {
-			this._onDidChangeActiveWorkspace.fire();
-		}
+		this._setState(setActiveWorkspaceId(this._state, id));
 	}
 
 	async openFolderPicker(): Promise<URI | undefined> {
@@ -198,17 +202,7 @@ class AgentProjectWorkspaceService extends Disposable implements IAgentProjectWo
 			this.createWorkspaceFromFolders([uri]);
 			return;
 		}
-		const next = addFolderToWorkspace(this._state, activeId, uri);
-		if (!next || next === this._state) {
-			return;
-		}
-		const previousActiveId = this._state.activeWorkspaceId;
-		this._state = next;
-		this._persist();
-		this._onDidChangeState.fire();
-		if (previousActiveId !== this._state.activeWorkspaceId) {
-			this._onDidChangeActiveWorkspace.fire();
-		}
+		this._setState(addFolderToWorkspace(this._state, activeId, uri) ?? this._state);
 	}
 
 	removeFolder(uri: URI): void {
@@ -216,17 +210,7 @@ class AgentProjectWorkspaceService extends Disposable implements IAgentProjectWo
 		if (!activeId) {
 			return;
 		}
-		const next = removeFolderFromWorkspace(this._state, activeId, uri);
-		if (!next || next === this._state) {
-			return;
-		}
-		const previousActiveId = this._state.activeWorkspaceId;
-		this._state = next;
-		this._persist();
-		this._onDidChangeState.fire();
-		if (previousActiveId !== this._state.activeWorkspaceId) {
-			this._onDidChangeActiveWorkspace.fire();
-		}
+		this._setState(removeFolderFromWorkspace(this._state, activeId, uri) ?? this._state);
 	}
 
 	async createNewFolder(parentUri: URI, name: string): Promise<URI | undefined> {
@@ -260,25 +244,47 @@ class AgentProjectWorkspaceService extends Disposable implements IAgentProjectWo
 		if (this._state.activeWorkspaceId === null) {
 			return;
 		}
-		this._state = setActiveWorkspaceId(this._state, null);
-		this._persist();
-		this._onDidChangeState.fire();
-		this._onDidChangeActiveWorkspace.fire();
+		this._setState(setActiveWorkspaceId(this._state, null));
 	}
 
 	createWorkspaceFromFolders(uris: URI[]): AgentWorkspaceConfig {
-		const previousActiveId = this._state.activeWorkspaceId;
 		const { state, workspace } = createWorkspaceFromFolders(uris, this._state);
-		if (state === this._state) {
-			return workspace;
+		this._setState(state);
+		return workspace;
+	}
+
+	addWorktree(worktree: AgentWorktreeInfo, folder: URI): AgentWorkspaceConfig {
+		const { state, workspace } = addWorktreeWorkspace(this._state, worktree, folder);
+		this._setState(state);
+		return workspace;
+	}
+
+	forgetWorkspace(id: string): void {
+		this._setState(removeWorkspace(this._state, id));
+	}
+
+	getActiveWorktreeGitDir(): URI | undefined {
+		const worktree = this.getActiveWorkspace()?.worktree;
+		return worktree && joinPath(URI.file(worktree.repoRoot), '.git', 'worktrees', basename(URI.file(worktree.path)));
+	}
+
+	getWorktrees(projectId: string): AgentWorkspaceConfig[] {
+		return Object.values(this._state.workspaces)
+			.filter(ws => ws.worktree?.parentWorkspaceId === projectId)
+			.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+	}
+
+	private _setState(next: AgentWorkspaceState): void {
+		if (next === this._state) {
+			return;
 		}
-		this._state = state;
+		const previousActiveId = this._state.activeWorkspaceId;
+		this._state = next;
 		this._persist();
 		this._onDidChangeState.fire();
-		if (previousActiveId !== this._state.activeWorkspaceId) {
+		if (previousActiveId !== next.activeWorkspaceId) {
 			this._onDidChangeActiveWorkspace.fire();
 		}
-		return workspace;
 	}
 
 	getRecents(): AgentWorkspaceConfig[] {
@@ -290,9 +296,12 @@ class AgentProjectWorkspaceService extends Disposable implements IAgentProjectWo
 	async getRecentFolderUris(): Promise<URI[]> {
 		const seen = new Set<string>();
 		const result: URI[] = [];
+		// A worktree opened in its own window lands in the IDE's history; it is not a project.
+		const worktrees = new Set(Object.values(this._state.workspaces)
+			.flatMap(ws => ws.worktree ? ws.folders.map(f => normalizeFolderUriKey(f.uri)) : []));
 		const push = (uri: URI) => {
 			const key = normalizeFolderUriKey(uri);
-			if (seen.has(key)) {
+			if (seen.has(key) || worktrees.has(key)) {
 				return;
 			}
 			seen.add(key);

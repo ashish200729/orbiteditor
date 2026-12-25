@@ -52,7 +52,7 @@ const resolveCwd = (
 	return undefined;
 };
 
-export const TerminalPanel = ({ tab, isActive, setTitle }: WorkspacePanelProps) => {
+export const TerminalPanel = ({ tab, isActive, setTitle, focusRequest = 0 }: WorkspacePanelProps) => {
 	const accessor = useAccessor();
 	const terminalInstanceService = accessor.get('ITerminalInstanceService');
 	const terminalService = accessor.get('ITerminalService');
@@ -66,6 +66,7 @@ export const TerminalPanel = ({ tab, isActive, setTitle }: WorkspacePanelProps) 
 	const instanceRef = React.useRef<ITerminalInstance | null>(null);
 	const handleRef = React.useRef<{ setPtyId: (id: number) => void; setTitle: (t: string) => void; dispose: () => void } | null>(null);
 	const [error, setError] = React.useState<string | null>(null);
+	const [session, setSession] = React.useState(0);
 	const [exited, setExited] = React.useState<number | boolean | null>(null);
 	// True when this panel skipped spawning a shell because no agent workspace
 	// folder is selected (No Repo / empty state). Renders an actionable
@@ -77,6 +78,8 @@ export const TerminalPanel = ({ tab, isActive, setTitle }: WorkspacePanelProps) 
 	// through this ref instead of the effect's captured `isActive`.
 	const isActiveRef = React.useRef(isActive);
 	isActiveRef.current = isActive;
+	const focusRequestRef = React.useRef(focusRequest);
+	focusRequestRef.current = focusRequest;
 
 	// Create (or adopt a reattached) terminal once and attach its xterm surface
 	// into this pane's DOM. The instance is NOT registered with
@@ -226,7 +229,7 @@ export const TerminalPanel = ({ tab, isActive, setTitle }: WorkspacePanelProps) 
 				// created — we're resuming after an `await`, and the user may have
 				// already switched to a different tab by now.
 				instance.setVisible(isActiveRef.current);
-				if (isActiveRef.current && canStealFocus(host)) {
+				if (isActiveRef.current && (focusRequestRef.current > 0 || canStealFocus(host))) {
 					instance.focus();
 				}
 
@@ -329,7 +332,7 @@ export const TerminalPanel = ({ tab, isActive, setTitle }: WorkspacePanelProps) 
 	// this runs once; if it bailed with noWorkspace=true and the retry effect
 	// below clears it, this re-runs and spawns the shell. M3.
 	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [noWorkspace]);
+	}, [noWorkspace, session]);
 
 	// Retry: when this panel bailed with `noWorkspace=true`, watch the workspace
 	// service and clear the flag the moment a folder becomes available so the
@@ -373,6 +376,12 @@ export const TerminalPanel = ({ tab, isActive, setTitle }: WorkspacePanelProps) 
 		}
 	}, [isActive]);
 
+	React.useEffect(() => {
+		if (focusRequest > 0) {
+			instanceRef.current?.focus();
+		}
+	}, [focusRequest]);
+
 	return (
 		<div className="agent-workspace-terminal">
 			{error ? (
@@ -380,6 +389,7 @@ export const TerminalPanel = ({ tab, isActive, setTitle }: WorkspacePanelProps) 
 					<SquareTerminal size={22} strokeWidth={1.5} className="agent-workspace-placeholder-icon" />
 					<div className="agent-workspace-placeholder-label">Terminal failed to start</div>
 					<div className="agent-workspace-placeholder-detail">{error}</div>
+					<button type="button" className="agent-git-btn" onClick={() => { setError(null); setSession(s => s + 1); }}>Retry</button>
 				</div>
 			) : exited !== null ? (
 				<div className="agent-workspace-placeholder">
@@ -392,16 +402,16 @@ export const TerminalPanel = ({ tab, isActive, setTitle }: WorkspacePanelProps) 
 			) : noWorkspace ? (
 				<div className="agent-workspace-placeholder">
 					<SquareTerminal size={22} strokeWidth={1.5} className="agent-workspace-placeholder-icon" />
-					<div className="agent-workspace-placeholder-label">No workspace selected</div>
+					<div className="agent-workspace-placeholder-label">No project selected</div>
 					<div className="agent-workspace-placeholder-detail">
-						Select a workspace to start a terminal.
+						Select a project to start a terminal in it.
 					</div>
 					<button
 						type="button"
-						className="agent-workspace-placeholder-action"
+						className="agent-git-btn"
 						onClick={() => agentProjectWorkspaceService.requestOpenPicker()}
 					>
-						Open Workspace
+						Select Project
 					</button>
 				</div>
 			) : (

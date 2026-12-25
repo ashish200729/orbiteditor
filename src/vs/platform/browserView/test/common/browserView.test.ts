@@ -9,6 +9,16 @@ import { resolveBrowserNavigationTarget, shouldDisplayBrowserUrl } from '../../c
 suite('browserView', () => {
 
 	suite('resolveBrowserNavigationTarget', () => {
+		test('dev servers on this machine or the local network open over http', () => {
+			for (const host of ['localhost:3000/a?b', 'app.localhost', '127.0.0.1:8080', '0.0.0.0:5173', '192.168.1.20', '10.0.0.4:80', '172.16.0.1', 'nas.local']) {
+				assert.strictEqual(resolveBrowserNavigationTarget(host), `http://${host}`);
+			}
+			for (const host of ['172.32.0.1', '100.1.2.3', '10.example.com', 'localhost.example.com']) {
+				assert.strictEqual(resolveBrowserNavigationTarget(host), `https://${host}`);
+			}
+			assert.strictEqual(resolveBrowserNavigationTarget('https://localhost:3000'), 'https://localhost:3000');
+		});
+
 		test('passes through absolute https URLs', () => {
 			assert.strictEqual(
 				resolveBrowserNavigationTarget('https://example.com/path'),

@@ -13,9 +13,10 @@ import { isModelCdpMethodAllowed } from '../common/browserAutomationPure.js';
 /**
  * IPC channel that exposes `BrowserViewMainService` to the renderer process.
  *
- * The renderer-side proxy is created with `context: nativeHostService.windowId`. Calls verify
- * that untrusted method arguments match the authenticated IPC connection context, and events
- * are filtered to views owned by that connection's window.
+ * The renderer-side proxy is created with the id of the window that hosts the view as its context.
+ * An auxiliary window (the Agents window) has no connection of its own: it runs in its parent's
+ * renderer. So a connection may act for its own window and for auxiliary windows it opened, and
+ * nothing else. Events are filtered the same way.
  *
  * Automation commands (attachDebugger, sendCdpCommand, listViews, getNavigationState) are
  * routed to `BrowserAutomationMainService`, which owns the CDP sessions and ref maps. The
@@ -61,7 +62,7 @@ export class BrowserViewChannel implements IServerChannel {
 		}
 		return Event.filter(source, value => {
 			const id = typeof value === 'string' ? value : (value as { id?: unknown } | null)?.id;
-			return typeof id === 'string' && this.service.getWindowIdForView(id) === windowId;
+			return typeof id === 'string' && this.service.isWindowOfConnection(this.service.getWindowIdForView(id), windowId);
 		}) as Event<T>;
 	}
 
@@ -69,8 +70,9 @@ export class BrowserViewChannel implements IServerChannel {
 		// ProxyChannel.toService sends `arg = [context, ...methodArgs]` when a context is
 		// configured. We normalize both array and single-value shapes.
 		const args: any[] = Array.isArray(arg) ? arg : [arg];
-		const windowId = this.toWindowId(ctx);
-		if (typeof args[0] !== 'number' || args[0] !== windowId) {
+		const connectionWindowId = this.toWindowId(ctx);
+		const windowId = args[0];
+		if (typeof windowId !== 'number' || !this.service.isWindowOfConnection(windowId, connectionWindowId)) {
 			throw new Error('BrowserView request window context does not match its IPC connection.');
 		}
 		// `a(0)` returns the first *method* arg (skipping the context at args[0]).

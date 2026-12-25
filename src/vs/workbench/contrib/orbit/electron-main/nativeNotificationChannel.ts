@@ -5,7 +5,7 @@
 
 // registered in app.ts
 
-import { Notification, BrowserWindow } from 'electron';
+import { Notification } from 'electron';
 import { IServerChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { Event } from '../../../../base/common/event.js';
 
@@ -16,9 +16,8 @@ export interface INativeNotificationParams {
 
 export class NativeNotificationChannel implements IServerChannel {
 
-	constructor(
-		private readonly getWindow: () => BrowserWindow | undefined
-	) { }
+	/** Electron drops the click handler of a notification that gets garbage collected. */
+	private readonly shown = new Set<Notification>();
 
 	listen(_: unknown, event: string): Event<any> {
 		throw new Error(`Event not found: ${event}`);
@@ -33,28 +32,19 @@ export class NativeNotificationChannel implements IServerChannel {
 		}
 	}
 
-	private async _showNotification(params: INativeNotificationParams): Promise<void> {
-		const { title, body } = params;
-
-		const notification = new Notification({
-			title,
-			body,
-			silent: false, // Play system sound
-			urgency: 'normal' as any, // Linux only
-			timeoutType: 'default' as any
+	/** Resolves once the notification is gone: true when the user clicked it. */
+	private _showNotification({ title, body }: INativeNotificationParams): Promise<boolean> {
+		return new Promise(resolve => {
+			const notification = new Notification({ title, body, urgency: 'normal' });
+			const done = (clicked: boolean) => {
+				this.shown.delete(notification);
+				resolve(clicked);
+			};
+			notification.on('click', () => done(true));
+			notification.on('close', () => done(false));
+			notification.on('failed', () => done(false));
+			this.shown.add(notification);
+			notification.show();
 		});
-
-		// Handle notification click - focus the window
-		notification.on('click', () => {
-			const window = this.getWindow();
-			if (window) {
-				if (window.isMinimized()) {
-					window.restore();
-				}
-				window.focus();
-			}
-		});
-
-		notification.show();
 	}
 }

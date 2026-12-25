@@ -94,16 +94,19 @@ class Harness {
 			{ state: { globalSettings: this.globalSettings, overridesOfModel: this.contextWindow ? { vLLM: { m: { contextWindow: this.contextWindow } } } : {}, modelSelectionOfFeature: { Chat: { providerName: 'vLLM', modelName: 'm' } }, optionsOfModelSelection: { Chat: {} } } },
 			{}, { capture() { } },
 			{
-				getVoidFileSnapshot: (u: URI) => ({ snapshottedDiffAreaOfId: {}, entireFileCode: this.files.get(u.fsPath) ?? '' }),
-				restoreVoidFileSnapshot: (u: URI, s: any) => { this.files.set(u.fsPath, s.entireFileCode); this.restored.push({ fsPath: u.fsPath, code: s.entireFileCode }); },
+				capture: async (u: URI) => this.files.has(u.fsPath) ? { snapshottedDiffAreaOfId: {}, entireFileCode: this.files.get(u.fsPath)! } : { snapshottedDiffAreaOfId: {}, entireFileCode: '', existed: false },
+				current: (u: URI) => this.files.has(u.fsPath) ? { snapshottedDiffAreaOfId: {}, entireFileCode: this.files.get(u.fsPath)! } : undefined,
+				restore: async (u: URI, s: any) => {
+					if (s.existed === false) { if (this.files.delete(u.fsPath)) { this.deletedFiles.push(u.fsPath); } return; }
+					this.files.set(u.fsPath, s.entireFileCode); this.restored.push({ fsPath: u.fsPath, code: s.entireFileCode });
+				},
 			},
-			{ notify() { }, info() { }, warn() { } },
+			{ notify() { }, info() { }, warn() { }, error() { } },
 			{ prepareLLMChatMessages: (o: any) => { this.preparedChats.push(o.chatMessages); return this.prepare(); } },
 			{ getWorkspace: () => ({ folders: [{ uri: URI.file('/p') }] }), isInsideWorkspace: () => true },
 			{},
 			{ exists: async (u: URI) => this.files.has(u.fsPath), del: async (u: URI) => { this.files.delete(u.fsPath); this.deletedFiles.push(u.fsPath); }, stat: same, resolve: async () => ({ children: [] }) },
 			{ getMCPTools: () => undefined, stringifyResult: String },
-			{ showNotification: same },
 			{ onSubAgentConversationUpdate: Event.None, onProgress: Event.None, onBackgroundComplete: this.backgroundComplete.event, cancelForegroundRunsForThread: () => 0, cancelBackgroundRunsForThread: () => 0 },
 			{ shellBelongsToThread: (shellId: string, threadId: string) => shellId === `shell-of-${threadId}`, killShellsForThread: same },
 			{ getState: () => ({ workspaces: {} }) },
@@ -346,7 +349,7 @@ suite('Chat thread service: runs', () => {
 		const owner = h.id;
 		const r = await h.send();
 		h.service.openNewThread();
-		h.shellNotify.fire({ shellId: `shell-of-${owner}`, matchedText: 'ready', reason: 'server up' });
+		h.shellNotify.fire({ threadId: owner, shellId: `shell-of-${owner}`, matchedText: 'ready', reason: 'server up' });
 		assert.strictEqual(h.llm.length, 1, 'the run is not disturbed');
 		h.reply(r, 'done');
 		await h.nextRequest(1);

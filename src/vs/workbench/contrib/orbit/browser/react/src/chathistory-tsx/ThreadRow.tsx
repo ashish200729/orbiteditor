@@ -10,6 +10,7 @@ import { ChatSearchSnippet, splitAtMatch } from '../../../../common/chatSearch.j
 import { IsRunningType, ThreadType } from '../../../chatThreadService.js';
 import { RunnerThreadCloudIcon } from '../sidebar-tsx/components/runner/RunnerThreadCloudIcon.js';
 import { ThreadStatusIcon } from '../util/ThreadStatusIcon.js';
+import { FailedThreadIcon, ThreadUnreadDot } from '../agent-window-tsx/AgentThreadIndicator.js';
 import { RenameInput, ThreadActions } from './useThreadActions.js';
 
 /** A user message that never got a reply. */
@@ -31,7 +32,7 @@ export const formatAge = (iso: string, now = Date.now()): string => {
 const Highlighted = ({ parts }: { parts: ChatSearchSnippet }) => <>{parts.before}<mark className="@@orbit-chat-match">{parts.match}</mark>{parts.after}</>;
 
 /** One chat in a list. Arrow keys move between rows, F2 renames, Delete deletes; the menu has the rest. */
-export const ThreadRow = memo(({ thread, isRunning, isActive, actions, onOpen, query = '', snippet, badge }: {
+export const ThreadRow = memo(({ thread, isRunning, isActive, actions, onOpen, query = '', snippet, badge, isUnread = false, worktreeIcon }: {
 	thread: ThreadType;
 	isRunning: IsRunningType | undefined;
 	isActive: boolean;
@@ -40,6 +41,8 @@ export const ThreadRow = memo(({ thread, isRunning, isActive, actions, onOpen, q
 	query?: string;
 	snippet?: ChatSearchSnippet;
 	badge?: string;
+	isUnread?: boolean;
+	worktreeIcon?: React.ReactNode;
 }) => {
 	const title = getThreadTitle(thread);
 	const isDraft = isDraftThread(thread);
@@ -84,7 +87,7 @@ export const ThreadRow = memo(({ thread, isRunning, isActive, actions, onOpen, q
 			onContextMenu={e => actions.showMenu(thread, e)}
 		>
 			<span className="@@orbit-chat-row-status">
-				{isRunning === 'awaiting_user' ? <span className="@@orbit-chat-dot @@orbit-chat-dot-attention" /> : <ThreadStatusIcon isRunning={isRunning} isDraft={isDraft} idleDisplay="none" size="xs" />}
+				{isRunning === 'awaiting_user' ? <span className="@@orbit-chat-dot @@orbit-chat-dot-attention" /> : <FailedThreadIcon threadId={thread.id} isRunning={!!isRunning}><ThreadStatusIcon isRunning={isRunning} isDraft={isDraft} idleDisplay="none" size="xs" /></FailedThreadIcon>}
 			</span>
 			{isRenaming
 				? <RenameInput thread={thread} onDone={name => actions.finishRename(thread.id, name)} />
@@ -93,6 +96,8 @@ export const ThreadRow = memo(({ thread, isRunning, isActive, actions, onOpen, q
 						<span className="@@orbit-chat-row-title" title={title}>
 							{thread.runnerProfile?.hasRemoteTurns && <RunnerThreadCloudIcon size={12} title={thread.runnerProfile.lastRunnerName ? `Self-hosted Runner · ${thread.runnerProfile.lastRunnerName}` : 'Self-hosted Runner'} />}
 							<span className="@@orbit-chat-ellipsis">{titleMatch ? <Highlighted parts={titleMatch} /> : title}</span>
+							{worktreeIcon}
+							{isUnread && <ThreadUnreadDot />}
 							{badge && <span className="@@orbit-chat-badge">{badge}</span>}
 						</span>
 						{snippet && <span className="@@orbit-chat-row-snippet @@orbit-chat-ellipsis"><Highlighted parts={snippet} /></span>}
