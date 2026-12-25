@@ -6,6 +6,7 @@
 
 import { defaultModelsOfProvider, defaultProviderSettings, ModelOverrides } from './modelCapabilities.js';
 import { ToolApprovalType } from './toolsServiceTypes.js';
+import { WebSearchProvider } from './webTools.js';
 import { VoidSettingsState } from './orbitSettingsService.js'
 import { SemanticEmbeddingProvider } from './semanticRetrievalTypes.js';
 import type { ExecutionTargetId } from './runner/runnerTypes.js';
@@ -508,6 +509,11 @@ export type GlobalSettings = {
 	semanticEmbeddingEndpoint: string;
 	semanticEmbeddingModel: string;
 	semanticEmbeddingApiKey: string;
+	/** Hosts whose pages the WebFetch tool may read without asking. */
+	webFetchAllowedHosts: string[];
+	/** WebSearch is offered to the agent only when the user supplies a key for one of these providers. */
+	webSearchProvider: WebSearchProvider;
+	webSearchApiKey: string;
 	/**
 	 * Where agent tasks execute.
 	 * - `local` (default) — in-process ChatThreadService (unchanged)
@@ -544,6 +550,9 @@ export const defaultGlobalSettings: GlobalSettings = {
 	semanticEmbeddingEndpoint: 'http://localhost:11434',
 	semanticEmbeddingModel: 'nomic-embed-text',
 	semanticEmbeddingApiKey: '',
+	webFetchAllowedHosts: [],
+	webSearchProvider: 'brave',
+	webSearchApiKey: '',
 	executionTarget: 'local',
 	runnerBranchByRepository: {},
 }

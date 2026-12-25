@@ -44,15 +44,15 @@ export async function assertNoWorkspaceSymlinkTraversal(
 				throw new Error(`Agent access refused: workspace path traverses a symbolic link (${current.fsPath}).`);
 			}
 		} catch (error) {
-			if (allowMissingLeaf && index === segments.length - 1 && isMissingFileError(error)) {
-				return;
+			if (allowMissingLeaf && isMissingFileError(error)) {
+				return; // nothing below a missing folder can be a link
 			}
 			throw error;
 		}
 	}
 }
 
-function isMissingFileError(error: unknown): boolean {
+export function isMissingFileError(error: unknown): boolean {
 	return error instanceof FileOperationError
 		? error.fileOperationResult === FileOperationResult.FILE_NOT_FOUND
 		: error instanceof Error && toFileOperationResult(error) === FileOperationResult.FILE_NOT_FOUND;

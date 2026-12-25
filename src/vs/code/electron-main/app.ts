@@ -146,6 +146,10 @@ import { IVoidSCMService } from '../../workbench/contrib/orbit/common/orbitSCMTy
 import { MCPChannel } from '../../workbench/contrib/orbit/electron-main/mcpChannel.js';
 import { NativeNotificationChannel } from '../../workbench/contrib/orbit/electron-main/nativeNotificationChannel.js';
 import { SemanticEmbeddingChannel } from '../../workbench/contrib/orbit/electron-main/semanticEmbeddingChannel.js';
+import { ProcessTreeChannel } from '../../workbench/contrib/orbit/electron-main/processTreeChannel.js';
+import { PROCESS_TREE_CHANNEL } from '../../workbench/contrib/orbit/common/shellToolHelpers.js';
+import { WebToolsChannel } from '../../workbench/contrib/orbit/electron-main/webToolsChannel.js';
+import { WEB_TOOLS_CHANNEL } from '../../workbench/contrib/orbit/common/webTools.js';
 import { SEMANTIC_EMBEDDING_CHANNEL } from '../../workbench/contrib/orbit/common/semanticEmbeddingProtocol.js';
 import { IRequestService } from '../../platform/request/common/request.js';
 import { OrbitBuiltinMcpRegistry } from '../../workbench/contrib/orbit/electron-main/builtinMcp/orbitBuiltinMcpRegistry.js';
@@ -1361,6 +1365,9 @@ export class CodeApplication extends Disposable {
 		const semanticEmbeddingChannel = new SemanticEmbeddingChannel(accessor.get(IRequestService));
 		mainProcessElectronServer.registerChannel(SEMANTIC_EMBEDDING_CHANNEL, semanticEmbeddingChannel);
 
+		mainProcessElectronServer.registerChannel(PROCESS_TREE_CHANNEL, new ProcessTreeChannel());
+		mainProcessElectronServer.registerChannel(WEB_TOOLS_CHANNEL, new WebToolsChannel(accessor.get(IRequestService)));
+
 		// Void added this
 		const voidSCMChannel = new OrbitSCMChannel(
 			accessor.get(IVoidSCMService),
@@ -1375,7 +1382,7 @@ export class CodeApplication extends Disposable {
 		// over the integrated native browser. Its enabled state is controlled by the
 		// Browser Automation setting (Phase 3); until then it defaults to enabled.
 		const builtinMcpRegistry = disposables.add(new OrbitBuiltinMcpRegistry());
-		const mcpChannelForProvider = new MCPChannel(builtinMcpRegistry);
+		const mcpChannelForProvider = new MCPChannel(builtinMcpRegistry, async () => ({ ...process.env, ...await this.resolveShellEnvironment(this.environmentMainService.args, process.env, false) }));
 		const orbitIdeBrowserMcpServer = disposables.add(new OrbitIdeBrowserMcpServer(
 			browserAutomationService,
 			browserViewService,
@@ -1404,6 +1411,8 @@ export class CodeApplication extends Disposable {
 		// Void added this
 		const mcpChannel = mcpChannelForProvider;
 		mainProcessElectronServer.registerChannel('void-channel-mcp', mcpChannel);
+		disposables.add(mainProcessElectronServer.onDidRemoveConnection(connection => mcpChannel.windowGone(connection.ctx)));
+		disposables.add(this.lifecycleMainService.onWillShutdown(e => e.join('orbitMcpServers', mcpChannel.stopAll())));
 		// Emit built-in servers once the renderer's IMCPService connects. The
 		// renderer calls `emitBuiltinServers` during its init (see mcpService.ts).
 		this.builtinMcpRegistry = builtinMcpRegistry;

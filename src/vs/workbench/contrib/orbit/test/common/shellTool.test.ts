@@ -204,7 +204,7 @@ suite('ShellTool', () => {
 				{ shellId: null, blockUntilMs: 5000, pattern: null },
 				{ kind: 'timeout', result: '', runningForMs: 5000, matchedPattern: false },
 			);
-			assert.ok(msg.includes('still running'));
+			assert.strictEqual(msg, 'Waited 5000ms.');
 		});
 
 		test('matchedPattern', () => {

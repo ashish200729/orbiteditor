@@ -20,7 +20,7 @@ const TERMINAL_TOOLS: BuiltinToolName[] = [
 ];
 
 const WRITE_TOOLS: BuiltinToolName[] = [
-	'StrReplace', 'Write',
+	'StrReplace', 'Write', 'Delete',
 ];
 
 const STATE_WRITE_TOOLS: BuiltinToolName[] = [

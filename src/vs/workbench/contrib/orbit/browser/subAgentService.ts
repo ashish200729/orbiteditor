@@ -22,6 +22,7 @@ import { IVoidNativeNotificationService } from './nativeNotificationService.js';
 import { withTimeout } from '../common/asyncUtils.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { getPathAccessApprovalReason } from '../common/agentToolSecurity.js';
+import { isWebFetchHostAllowed } from '../common/webTools.js';
 import { IChatThreadService } from './chatThreadService.js';
 
 export interface ISubAgentService {
@@ -462,7 +463,13 @@ export class SubAgentService extends Disposable implements ISubAgentService {
 				try {
 					if (builtinName) {
 						const toolsService = this._getToolsService();
-						const params = toolsService.validateParams[builtinName](toolCall.rawParams as any);
+						toolsService.currentToolThreadId = threadId; // relative paths belong to the parent thread's workspace
+						let params: any;
+						try {
+							params = toolsService.validateParams[builtinName](toolCall.rawParams as any);
+						} finally {
+							toolsService.currentToolThreadId = null;
+						}
 						const pathReason = getPathAccessApprovalReason(
 							builtinName,
 							params,
@@ -480,11 +487,15 @@ export class SubAgentService extends Disposable implements ISubAgentService {
 						const approvalType = approvalTypeOfBuiltinToolName[builtinName];
 						const forceApproval = builtinName === 'Shell'
 							&& (params as any).requestSmartModeApproval === true;
-						if (approvalType && (!this._settingsService.state.globalSettings.autoApprove[approvalType] || forceApproval)) {
+						if (approvalType && (!(this._settingsService.state.globalSettings.autoApprove[approvalType] || (builtinName === 'WebFetch' && isWebFetchHostAllowed(params.url, this._settingsService.state.globalSettings.webFetchAllowedHosts))) || forceApproval)) {
 							resultStr = `Tool '${toolName}' requires ${approvalType} approval and cannot run inside a sub-agent. Enable auto-approval for ${approvalType} or run the operation in the parent agent.`;
 							this._onProgress.fire({ toolId, activity: `Blocked: ${toolName}` });
 							appendChatMessage({ role: 'tool', type: 'tool_error', name: builtinName, params: params as any, result: resultStr, content: resultStr, id: callId, rawParams: toolCall.rawParams, mcpServerName: undefined });
 							continue;
+						}
+
+						if (builtinName === 'StrReplace' || builtinName === 'Write' || builtinName === 'Delete') {
+							await this._getChatThreadService().snapshotFileBeforeEdit(threadId, params.path);
 						}
 
 						// Scope Glob/Grep/Shell/CodebaseSearch to THIS parent thread —

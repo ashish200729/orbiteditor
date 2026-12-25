@@ -6,6 +6,7 @@
 import React, { useCallback } from 'react';
 import { ToolName, approvalTypeOfBuiltinToolName, ToolApprovalType } from '../../../../../../common/toolsServiceTypes.js';
 import { isABuiltinToolName } from '../../../../../../common/prompt/prompts.js';
+import { webHostOf } from '../../../../../../common/webTools.js';
 import { useAccessor, useChatThreadsStreamState } from '../../../util/services.js';
 import { useIsReadOnlyChat } from '../../contexts/ReadOnlyChatContext.js';
 import { toolApprovalTheme } from './toolApprovalTheme.js';
@@ -69,6 +70,10 @@ export const ToolApprovalActions = ({
 	const isDifferentPending = !!(pendingToolRequestId && pendingToolRequestId !== toolId);
 	const isDisabled = !isAwaiting || isDifferentPending;
 
+	// Reading a page is approved per site: "always allow" must not open every other site too.
+	const webUrl = toolName === 'WebFetch' ? chatThreadsService.state.allThreads[threadId]?.messages.findLast(m => m.role === 'tool' && m.id === toolId) : undefined;
+	const webHost = webUrl?.role === 'tool' && typeof webUrl.rawParams?.url === 'string' ? webHostOf(webUrl.rawParams.url) : undefined;
+
 	const onAccept = useCallback(() => {
 		try {
 			chatThreadsService.approveLatestToolRequest(threadId, toolId);
@@ -97,17 +102,22 @@ export const ToolApprovalActions = ({
 			: 'MCP tools';
 		if (!type) return;
 		try {
-			voidSettingsService.setGlobalSetting('autoApprove', {
-				...voidSettingsService.state.globalSettings.autoApprove,
-				[type]: true,
-			});
+			if (webHost) {
+				const { webFetchAllowedHosts } = voidSettingsService.state.globalSettings;
+				voidSettingsService.setGlobalSetting('webFetchAllowedHosts', [...new Set([...webFetchAllowedHosts ?? [], webHost])]);
+			} else {
+				voidSettingsService.setGlobalSetting('autoApprove', {
+					...voidSettingsService.state.globalSettings.autoApprove,
+					[type]: true,
+				});
+			}
 			metricsService.capture('Tool Auto-Accept Toggle', { enabled: true });
 		} catch (e) { console.error('Error while enabling auto-approve:', e); }
 		try {
 			chatThreadsService.approveLatestToolRequest(threadId, toolId);
 			metricsService.capture('Tool Request Accepted', {});
 		} catch (e) { console.error('Error while approving message in chat:', e); }
-	}, [isDisabled, toolName, voidSettingsService, metricsService, chatThreadsService, threadId, toolId]);
+	}, [isDisabled, toolName, webHost, voidSettingsService, metricsService, chatThreadsService, threadId, toolId]);
 
 	if (isReadOnlyChat) return null;
 
@@ -124,7 +134,7 @@ export const ToolApprovalActions = ({
 	const runAria = approveAriaOverride ?? getApproveAriaLabel(approvalType);
 	const skipLabel = getSkipLabel();
 	const skipAria = getSkipAriaLabel(approvalType);
-	const alwaysRunLabel = getAlwaysRunLabel(approvalType);
+	const alwaysRunLabel = webHost ? `Always allow ${webHost}` : getAlwaysRunLabel(approvalType);
 	const alwaysRunAria = getAlwaysRunAriaLabel(approvalType);
 
 	return (
@@ -155,7 +165,7 @@ export const ToolApprovalActions = ({
 				disabled={isDisabled}
 				ariaLabel={alwaysRunAria}
 				onClick={onAlwaysRun}
-				title={`Approve this run and enable auto-approve for ${approvalType ?? 'this tool category'}`}
+				title={webHost ? `Read this page, and other pages on ${webHost} without asking` : `Approve this run and enable auto-approve for ${approvalType ?? 'this tool category'}`}
 			>
 				{alwaysRunLabel}
 			</ApprovalPillButton>

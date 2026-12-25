@@ -18,6 +18,7 @@ export const getApprovalTypeLabel = (type: ToolApprovalType): string => {
 	switch (type) {
 		case 'edits': return 'Code edits';
 		case 'terminal': return 'Terminal commands';
+		case 'web': return 'Web access';
 		case 'MCP tools': return 'MCP tools';
 		default: return type;
 	}
@@ -31,6 +32,7 @@ export const getAutoApproveLabel = (type: ToolApprovalType): string => {
 	switch (type) {
 		case 'edits': return 'Always allow code edits';
 		case 'terminal': return 'Always allow terminal commands';
+		case 'web': return 'Always allow web pages and searches';
 		case 'MCP tools': return 'Always allow MCP tools';
 		default: return `Always allow ${type}`;
 	}

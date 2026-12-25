@@ -18,6 +18,7 @@ import { URI } from '../../../../base/common/uri.js';
 import { relativePath } from '../../../../base/common/resources.js';
 import { EndOfLinePreference } from '../../../../editor/common/model.js';
 import { ToolName } from '../common/toolsServiceTypes.js';
+import { withConfiguredToolsOnly } from '../common/webTools.js';
 import { IMCPService } from '../common/mcpService.js';
 
 export const EMPTY_MESSAGE = '(empty message)'
@@ -1017,7 +1018,7 @@ class ConvertToLLMMessageService extends Disposable implements IConvertToLLMMess
 		const shellIds = isAgentThread
 			? (threadId ? this.terminalToolService.listShellIdsForThread(threadId) : [])
 			: this.terminalToolService.listShellIds()
-		const systemMessage = chat_systemMessage({ workspaceFolders, openedURIs, directoryStr, activeURI, shellIds, chatMode, mcpTools, includeXMLToolDefinitions, modelInfo, toolPolicy })
+		const systemMessage = chat_systemMessage({ workspaceFolders, openedURIs, directoryStr, activeURI, shellIds, chatMode, mcpTools, includeXMLToolDefinitions, modelInfo, toolPolicy: withConfiguredToolsOnly(toolPolicy, this.voidSettingsService.state.globalSettings) })
 
 		return systemMessage
 	}

@@ -1,41 +1,50 @@
-import { CancellationToken, CancellationTokenSource } from '../../../../base/common/cancellation.js'
+import { raceTimeout, SequencerByKey } from '../../../../base/common/async.js'
+import { CancellationTokenSource } from '../../../../base/common/cancellation.js'
 import { URI } from '../../../../base/common/uri.js'
-import { basename, dirname } from '../../../../base/common/resources.js'
+import { basename, dirname, isEqual, isEqualOrParent } from '../../../../base/common/resources.js'
 import { IFileService } from '../../../../platform/files/common/files.js'
+import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js'
+import { ICommandService } from '../../../../platform/commands/common/commands.js'
+import { ILanguageService } from '../../../../editor/common/languages/language.js'
+import { IExtensionService } from '../../../services/extensions/common/extensions.js'
+import { EndOfLinePreference } from '../../../../editor/common/model.js'
+import { EncodingMode, ITextFileService } from '../../../services/textfile/common/textfiles.js'
 
 import { registerSingleton, InstantiationType } from '../../../../platform/instantiation/common/extensions.js'
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js'
 import { ILogService } from '../../../../platform/log/common/log.js'
 import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js'
 import { QueryBuilder } from '../../../services/search/common/queryBuilder.js'
-import { IFileMatch, ISearchService, ITextSearchMatch, resultIsMatch } from '../../../services/search/common/search.js'
+import { ISearchService } from '../../../services/search/common/search.js'
 import { IEditCodeService } from './editCodeServiceInterface.js'
 import { ITerminalToolService } from './terminalToolService.js'
-import { LintErrorItem, BuiltinToolCallParams, IToolsService, ValidateBuiltinParams, CallBuiltinTool, BuiltinToolResultToString, GrepContentLine, GrepFileResult } from '../common/toolsServiceTypes.js'
+import { LintErrorItem, LintResult, BuiltinToolCallParams, IToolsService, ValidateBuiltinParams, CallBuiltinTool, BuiltinToolResultToString } from '../common/toolsServiceTypes.js'
 import { TodoWriteItem } from '../common/chatThreadServiceTypes.js'
 import { IVoidModelService } from '../common/orbitModelService.js'
 import { IVoidCommandBarService } from './orbitCommandBarService.js'
 
 import { IMarkerService, MarkerSeverity } from '../../../../platform/markers/common/markers.js'
 import { RawToolParamsObj } from '../common/sendLLMMessageTypes.js'
-import { MAX_FILE_CHARS_PAGE, MIN_NOTIFY_DEBOUNCE_MS } from '../common/prompt/prompts.js'
+import { MIN_NOTIFY_DEBOUNCE_MS } from '../common/prompt/prompts.js'
 import { extractPdfText } from '../common/pdfTextExtract.js'
 import {
 	assertNoParentTraversal,
+	decodeFileText,
+	detectTextEncoding,
 	fileExtensionFromUri,
+	FileLineWindow,
 	formatNumberedFileLines,
 	imageMimeFromExtension,
-	looksLikeBinary,
-	READ_FILE_MAX_BYTES,
+	READ_FILE_STREAM_BYTES,
 	READ_IMAGE_MAX_BYTES,
 	READ_PDF_MAX_BYTES,
 	READ_IMAGE_EXTENSIONS,
 	sliceFileLines,
+	SliceFileLinesResult,
 	validateReadToolParams,
 } from '../common/readFileToolHelpers.js'
 import { updatePlanSection, addTodoToChecklist, markTodoComplete, isValidSectionName, PlanSection, injectOverviewIntoPlan, validateTodos, TodoItem as PlanTodoItem } from '../common/planTemplate.js'
 import {
-	applyStringReplaceToContent,
 	buildPlanContentFromDraft,
 	buildCreatePlanResult,
 	createPlanDraftFromParams,
@@ -59,7 +68,6 @@ import {
 	resolveShellWorkingDirectory,
 } from '../common/shellToolHelpers.js'
 import { Emitter } from '../../../../base/common/event.js'
-import { IDisposable } from '../../../../base/common/lifecycle.js'
 import { IMetricsService } from '../common/metricsService.js'
 import { ISubAgentService } from './subAgentService.js'
 import { getSubAgent, listSubAgents } from '../common/subAgentRegistry.js'
@@ -70,17 +78,27 @@ import {
 	normalizeGlobPattern,
 } from '../common/globToolHelpers.js'
 import {
+	escapeGlob,
 	formatGrepOutput,
 	getEffectiveGrepHeadLimit,
 	grepTypeGlobMap,
 	GREP_MAX_SEARCH_RESULTS,
-	normalizeGrepGlob,
+	GREP_TIMEOUT_MS,
+	parseGrepGlobs,
+	toRecursiveGlob,
+	selectGrepResults,
 	uriMatchesAnyGrepGlob,
 	validateGrepToolParams,
 } from '../common/grepToolHelpers.js'
 import { validateTodoWriteItems } from '../common/todoToolHelpers.js'
-import { assertNoWorkspaceSymlinkTraversal } from '../common/agentPathSecurity.js'
+import { assertNoWorkspaceSymlinkTraversal, isMissingFileError } from '../common/agentPathSecurity.js'
 import { ISemanticRetrievalService } from './semanticRetrievalService.js'
+import { resolveToolPath, ToolPathRoot } from '../common/toolPathHelpers.js'
+import { planStrReplace } from '../common/strReplaceHelpers.js'
+import { loadAgentIgnore } from '../common/agentIgnore.js'
+import { parseWebFetchUrl, stringOfWebFetchResult, stringOfWebSearchResult, WEB_TOOLS_CHANNEL, WebFetchResult, WebSearchRequest, WebSearchResult } from '../common/webTools.js'
+import { IFileCheckpointService } from './fileCheckpointService.js'
+import { DiagnosticsWaiter } from '../common/diagnosticsWaiter.js'
 import {
 	ASK_QUESTION_MAX_TITLE_LENGTH,
 	formatAnswersForLLM,
@@ -98,44 +116,7 @@ const validateStr = (argName: string, value: unknown) => {
 }
 
 
-// We are NOT checking to make sure in workspace
-const pathToURI = (pathUnknown: unknown) => {
-	const uriStr = pathUnknown
-	if (uriStr === null) throw new Error(`Invalid LLM output: uri was null.`)
-	if (typeof uriStr !== 'string') throw new Error(`Invalid LLM output format: Provided uri must be a string, but it's a(n) ${typeof uriStr}. Full value: ${JSON.stringify(uriStr)}.`)
-
-	// Check if it's already a full URI with scheme (e.g., vscode-remote://, file://, etc.)
-	// Look for :// pattern which indicates a scheme is present
-	// Examples of supported URIs:
-	// - vscode-remote://wsl+Ubuntu/home/user/file.txt (WSL)
-	// - vscode-remote://ssh-remote+myserver/home/user/file.txt (SSH)
-	// - file:///home/user/file.txt (local file with scheme)
-	// - /home/user/file.txt (local file path, will be converted to file://)
-	// - C:\Users\file.txt (Windows local path, will be converted to file://)
-	if (uriStr.includes('://')) {
-		try {
-			const uri = URI.parse(uriStr)
-			return uri
-		} catch (e) {
-			// If parsing fails, it's a malformed URI
-			throw new Error(`Invalid URI format: ${uriStr}. Error: ${e}`)
-		}
-	} else {
-		// No scheme present, treat as file path
-		// This handles regular file paths like /home/user/file.txt or C:\Users\file.txt
-		const uri = URI.file(uriStr)
-		return uri
-	}
-}
-
-const validateURI = pathToURI
-
-const assertPathIsFile = async (path: URI, toolName: string, fileService: IFileService) => {
-	const stat = await fileService.stat(path)
-	if (stat.isDirectory) {
-		throw new Error(`${toolName}: path is a directory, not a file: ${path.fsPath}`)
-	}
-}
+const MAX_LINT_CHARS = 20_000
 
 const validateOptionalStr = (argName: string, str: unknown) => {
 	if (isFalsy(str)) return null
@@ -157,12 +138,6 @@ const validateNumber = (numStr: unknown, opts: { default: number | null }) => {
 	return opts.default
 }
 
-const countGrepMatches = (fileMatch: IFileMatch) => {
-	return fileMatch.results?.filter(resultIsMatch).length ?? 0
-}
-
-// removed legacy validateProposedTerminalId
-
 const validateBoolean = (b: unknown, opts: { default: boolean }) => {
 	if (typeof b === 'string') {
 		if (b === 'true') return true
@@ -182,7 +157,7 @@ export class ToolsService implements IToolsService {
 	public callTool: CallBuiltinTool;
 	public stringOfResult: BuiltinToolResultToString;
 
-	private readonly _onShellNotify = new Emitter<{ shellId: string; matchedText: string; reason: string }>();
+	private readonly _onShellNotify = new Emitter<{ shellId: string; threadId: string; matchedText: string; reason: string }>();
 	public readonly onShellNotify = this._onShellNotify.event;
 
 	/** Set by chatThreadService before Shell callTool so shells can be tied to a thread. */
@@ -197,9 +172,9 @@ export class ToolsService implements IToolsService {
 	 */
 	public currentToolThreadId: string | null = null;
 
-	// Mutex to serialize mutating/terminal tool calls
-	private _mutatingToolInProgress: boolean = false;
-	private _currentMutatingTool: string | null = null;
+	/** Edits to one file run one after another; edits to different files, and shell commands, do not wait for each other. */
+	private readonly _fileEdits = new SequencerByKey<string>();
+	private readonly _diagnostics: DiagnosticsWaiter;
 
 	// Lazily resolved to avoid a circular DI dependency:
 	// ChatThreadService → ToolsService → ChatThreadService
@@ -293,7 +268,15 @@ export class ToolsService implements IToolsService {
 		@ILogService private readonly logService: ILogService,
 		@ISemanticRetrievalService private readonly semanticRetrievalService: ISemanticRetrievalService,
 		@IAgentProjectWorkspaceService private readonly _agentProjectWorkspaceService: IAgentProjectWorkspaceService,
+		@ITextFileService private readonly _textFileService: ITextFileService,
+		@ILanguageService private readonly _languageService: ILanguageService,
+		@IExtensionService private readonly _extensionService: IExtensionService,
+		@ICommandService private readonly _commandService: ICommandService,
+		@IFileCheckpointService private readonly _fileCheckpointService: IFileCheckpointService,
+		@IMainProcessService mainProcessService: IMainProcessService,
 	) {
+		this._diagnostics = new DiagnosticsWaiter(this.markerService);
+		const webTools = mainProcessService.getChannel(WEB_TOOLS_CHANNEL);
 		const queryBuilder = this._instantiationService.createInstance(QueryBuilder);
 
 		const getEffectiveWorkspaceFolders = (): URI[] => {
@@ -306,12 +289,92 @@ export class ToolsService implements IToolsService {
 			}
 			return workspaceContextService.getWorkspace().folders.map(f => f.uri);
 		};
-		const assertAgentPathSafe = (uri: URI, allowMissingLeaf = false) =>
-			assertNoWorkspaceSymlinkTraversal(uri, getEffectiveWorkspaceFolders(), candidate => fileService.stat(candidate), allowMissingLeaf);
+		const pathRoots = (): ToolPathRoot[] => {
+			const nameOf = new Map(workspaceContextService.getWorkspace().folders.map(folder => [folder.uri.toString(), folder.name]));
+			return getEffectiveWorkspaceFolders().map(uri => ({ uri, name: nameOf.get(uri.toString()) ?? basename(uri) }));
+		};
+		const pathToURI = (raw: unknown, argName: string) => resolveToolPath(raw, argName, pathRoots());
+
+		/**
+		 * Must be called synchronously at the start of a tool: `currentToolThreadId` belongs to this call
+		 * only until the first await.
+		 */
+		const guardPaths = () => {
+			const folders = getEffectiveWorkspaceFolders();
+			return {
+				folders,
+				assertSafe: async (uri: URI, opts?: { allowMissingLeaf?: boolean; isDirectory?: boolean }) => {
+					await assertNoWorkspaceSymlinkTraversal(uri, folders, candidate => fileService.stat(candidate), opts?.allowMissingLeaf);
+					const hiddenBy = (await loadAgentIgnore(fileService, folders))(uri, opts?.isDirectory);
+					if (hiddenBy) throw new Error(`${uri.fsPath} is hidden from the agent by ${hiddenBy}. Do not try to read or change it another way.`);
+				},
+			};
+		};
+		const notFoundMessage = (toolName: string, uri: URI, folders: readonly URI[]) =>
+			`${toolName}: file not found: ${uri.fsPath}.${folders.length ? ` The workspace is ${folders.map(folder => folder.fsPath).join(', ')}.` : ''} Use Glob to find the right path.`;
+
+		/** The text the user sees: unsaved editor content when there is some, otherwise the file on disk. */
+		const readText = async (uri: URI): Promise<string> => {
+			const openModel = this._textFileService.isDirty(uri) ? this._textFileService.files.get(uri)?.textEditorModel : undefined;
+			if (openModel) return openModel.getValue(EndOfLinePreference.LF);
+			const text = decodeFileText((await fileService.readFile(uri)).value.buffer);
+			if (text === undefined) {
+				throw new Error(`Read: file appears to be binary (contains NUL bytes): ${uri.fsPath}. Reading it as text would produce garbage; use shell tools if you need its raw contents.`);
+			}
+			return text;
+		};
+
+		/** Loads a file for editing, with changes that other programs made on disk and in its real encoding. */
+		const loadForEdit = async (uri: URI, toolName: string) => {
+			await voidModelService.initializeModel(uri);
+			const fileModel = this._textFileService.files.get(uri);
+			if (fileModel && !fileModel.isDirty()) {
+				await fileModel.resolve();
+				if (fileModel.textEditorModel?.getValue().includes('\uFFFD') && detectTextEncoding((await fileService.readFile(uri)).value.buffer) === 'windows-1252') {
+					// Saving text that was decoded as UTF-8 would destroy every accented character.
+					await fileModel.setEncoding('windows1252', EncodingMode.Decode);
+				}
+			}
+			const { model } = await voidModelService.getModelSafe(uri);
+			if (!model) throw new Error(`${toolName}: could not open ${uri.fsPath} as text.`);
+			if (this.commandBarService.getStreamState(uri) === 'streaming') {
+				throw new Error(`Another LLM is currently making changes to this file. Please stop streaming for now and ask the user to resume later.`);
+			}
+			return model;
+		};
+		const assertSaved = (uri: URI, toolName: string) => {
+			if (this._textFileService.isDirty(uri)) {
+				throw new Error(`${toolName}: the change was made in the editor but ${uri.fsPath} could not be saved. The file may be read-only, or another program changed it. Ask the user to resolve this.`);
+			}
+		};
+
+		/** Plan mode only lets the agent change the plan. Returns true when the edit was applied to the plan draft. */
+		const applyInPlanMode = (threadId: string | null, path: URI, mutate: (content: string) => string): boolean => {
+			if (!this._isPlanMode()) return false;
+			const draft = threadId ? this.chatThreadService.getThreadPlanDraft(threadId) : undefined;
+			const linkedPath = threadId ? (this.chatThreadService.state.allThreads[threadId]?.linkedPlanPath ?? null) : null;
+			const decision = resolvePlanModeEditDecision(path.fsPath, !!(draft && !draft.savedPlanPath), linkedPath);
+			if (decision === 'blocked') {
+				throw new Error('Plan mode only allows editing the plan. Switch to Agent mode to edit code.');
+			}
+			if (decision !== 'draft') return false;
+			this._applyPlanDraftEdit(threadId!, mutate);
+			return true;
+		};
+		const noLintErrors = async (): Promise<LintResult> => ({ lintErrors: null });
+		const finishEdit = async (path: URI, threadId: string | null) => {
+			const lint = this.voidSettingsService.state.globalSettings.includeToolLintErrors
+				? await this._readFreshLintErrors(path)
+				: this._getLintErrors(path);
+			if (threadId && this._isPlanMode() && isPlanFilePath(path.fsPath, this.chatThreadService.state.allThreads[threadId]?.linkedPlanPath)) {
+				await this._syncSavedPlanFileToThread(threadId, path);
+			}
+			return lint;
+		};
 
 		this.validateParams = {
 			Read: (params: RawToolParamsObj) => {
-				return validateReadToolParams(params)
+				return validateReadToolParams(params, pathRoots())
 			},
 			Glob: (params: RawToolParamsObj) => {
 				const {
@@ -320,38 +383,34 @@ export class ToolsService implements IToolsService {
 				} = params
 
 				const globPattern = validateStr('glob_pattern', globUnknown)
-				const targetDirectory = (dirUnknown === undefined || dirUnknown === null)
+				const targetDirectory = isFalsy(dirUnknown)
 					? null
-					: validateURI(dirUnknown)
+					: pathToURI(dirUnknown, 'target_directory')
 
 				return { globPattern, targetDirectory }
 			},
-			Grep: validateGrepToolParams,
+			Grep: (params: RawToolParamsObj) => validateGrepToolParams(params, pathRoots()),
 			CodebaseSearch: (params: RawToolParamsObj) => {
 				const query = validateStr('query', params.query).trim()
 				if (!query) throw new Error('CodebaseSearch query must not be empty.')
-				const path = params.path === undefined || params.path === null ? null : pathToURI(params.path)
+				const path = isFalsy(params.path) ? null : pathToURI(params.path, 'path')
 				const parsedTopK = params.top_k === undefined ? 8 : Number(params.top_k)
 				if (!Number.isInteger(parsedTopK) || parsedTopK < 1 || parsedTopK > 20) throw new Error('CodebaseSearch top_k must be an integer from 1 to 20.')
 				return { query, path, topK: parsedTopK }
 			},
 
 			read_lint_errors: (params: RawToolParamsObj) => {
-				const {
-					uri: uriUnknown,
-				} = params
-				const uri = validateURI(uriUnknown)
-				return { uri }
+				return { uri: pathToURI(params.uri ?? params.path, 'uri') }
 			},
 
 			// ---
 
 			StrReplace: (params: RawToolParamsObj) => {
 				const { path: pathUnknown, old_string: oldStringUnknown, new_string: newStringUnknown, replace_all: replaceAllUnknown } = params
-				const path = pathToURI(pathUnknown)
 				// Mirror the Read tool's traversal guard so a `..` segment can't
 				// steer a write outside the workspace under auto-accept.
-				assertNoParentTraversal(path)
+				assertNoParentTraversal(pathUnknown)
+				const path = pathToURI(pathUnknown, 'path')
 				const oldString = validateStr('old_string', oldStringUnknown)
 				const newString = validateStr('new_string', newStringUnknown)
 				if (oldString.length === 0) {
@@ -366,17 +425,32 @@ export class ToolsService implements IToolsService {
 
 			Write: (params: RawToolParamsObj) => {
 				const { path: pathUnknown, contents: contentsUnknown } = params
-				const path = pathToURI(pathUnknown)
-				// Mirror the Read tool's traversal guard so a `..` segment can't
-				// steer a write outside the workspace under auto-accept.
-				assertNoParentTraversal(path)
+				assertNoParentTraversal(pathUnknown)
+				const path = pathToURI(pathUnknown, 'path')
 				const contents = validateStr('contents', contentsUnknown)
 				return { path, contents }
 			},
 
+			Delete: (params: RawToolParamsObj) => {
+				assertNoParentTraversal(params.path)
+				return { path: pathToURI(params.path, 'path') }
+			},
+
 			// ---
 
-			Shell: (params: RawToolParamsObj) => validateShellParams(params),
+			WebFetch: (params: RawToolParamsObj) => ({ url: parseWebFetchUrl(params.url) }),
+			WebSearch: (params: RawToolParamsObj) => {
+				const query = validateStr('query', params.query).trim()
+				if (!query) throw new Error('WebSearch: query must not be empty.')
+				return { query }
+			},
+
+			// ---
+
+			Shell: (params: RawToolParamsObj) => {
+				const shell = validateShellParams(params)
+				return { ...shell, workingDirectory: shell.workingDirectory && resolveShellWorkingDirectory(shell.workingDirectory, getEffectiveWorkspaceFolders()[0]?.fsPath) }
+			},
 			AwaitShell: (params: RawToolParamsObj) => validateAwaitShellParams(params),
 
 			AskQuestion: (params: RawToolParamsObj): BuiltinToolCallParams['AskQuestion'] => {
@@ -525,7 +599,12 @@ export class ToolsService implements IToolsService {
 
 		this.callTool = {
 			Read: async ({ uri, offset, limit }) => {
-				await assertAgentPathSafe(uri)
+				const { folders, assertSafe } = guardPaths()
+				try {
+					await assertSafe(uri)
+				} catch (error) {
+					throw isMissingFileError(error) ? new Error(notFoundMessage('Read', uri, folders)) : error
+				}
 				const ext = fileExtensionFromUri(uri)
 
 				if (READ_IMAGE_EXTENSIONS.has(ext)) {
@@ -558,20 +637,28 @@ export class ToolsService implements IToolsService {
 					return { result: { kind: 'pdf', textContent, totalPages } }
 				}
 
-				const stat = await fileService.stat(uri)
-				if (typeof stat.size === 'number' && stat.size > READ_FILE_MAX_BYTES) {
-					throw new Error(`Read: file is too large (${stat.size} bytes, max ${READ_FILE_MAX_BYTES}). Pass 'offset' and 'limit' to read a slice, or use shell tools (e.g. sed -n, head) for very large files.`)
+				let stat
+				try {
+					stat = await fileService.stat(uri)
+				} catch (error) {
+					throw isMissingFileError(error) ? new Error(notFoundMessage('Read', uri, folders)) : error
 				}
-				const data = await fileService.readFile(uri)
-				if (looksLikeBinary(data.value.buffer)) {
-					throw new Error(`Read: file appears to be binary (contains NUL bytes): ${uri.fsPath}. Reading it as text would produce garbage; use shell tools if you need its raw contents.`)
+				if (stat.isDirectory) {
+					throw new Error(`Read: ${uri.fsPath} is a folder. Use Glob with target_directory to list it.`)
 				}
-				const raw = data.value.toString()
+				if (typeof stat.size === 'number' && stat.size > READ_FILE_STREAM_BYTES) {
+					const { contentLines, startLineIndex, totalNumLines } = await this._readLargeFile(fileService, uri, offset, limit)
+					return { result: { kind: 'text', fileContents: contentLines.join('\n'), totalNumLines, firstLineNumber: startLineIndex + 1 } }
+				}
+				const raw = await readText(uri)
 				if (raw.length === 0) {
 					return { result: { kind: 'text', fileContents: '', totalNumLines: 0, firstLineNumber: 1 } }
 				}
 
 				const { contentLines, startLineIndex, totalNumLines } = sliceFileLines(raw, offset, limit)
+				if (contentLines.length === 0) {
+					throw new Error(`Read: offset ${offset} is past the end of ${uri.fsPath}, which has ${totalNumLines} lines.`)
+				}
 				return {
 					result: {
 						kind: 'text',
@@ -583,204 +670,103 @@ export class ToolsService implements IToolsService {
 			},
 
 			Glob: async ({ globPattern, targetDirectory }) => {
-				const workspaceFolders = getEffectiveWorkspaceFolders()
-				const searchFolders = targetDirectory ? [targetDirectory] : workspaceFolders
-
+				const { folders, assertSafe } = guardPaths()
+				const searchFolders = targetDirectory ? [targetDirectory] : folders
 				if (searchFolders.length === 0) {
 					throw new Error('Glob requires either a workspace folder or an explicit target_directory. Select a workspace in the Agents window, or open a folder in the IDE.')
 				}
-				for (const folder of searchFolders) await assertAgentPathSafe(folder)
-
-				const normalizedPattern = normalizeGlobPattern(globPattern)
-
-				// Push the glob to ripgrep via includePattern so matching happens at the engine level (fast).
-				const query = queryBuilder.file(searchFolders, {
-					includePattern: normalizedPattern,
-					ignoreSymlinks: true,
-				})
-				const data = await searchService.fileSearch(query, CancellationToken.None)
-
-				const rawUris = data.results.map(({ resource }) => resource)
-				const { uris, totalMatches, hasNextPage, mtimeSortTruncated } = await finalizeGlobSearchResults(fileService, rawUris)
-
-				return { result: { uris, hasNextPage, totalMatches, mtimeSortTruncated } }
+				const tokenSource = new CancellationTokenSource()
+				const search = async () => {
+					for (const folder of searchFolders) await assertSafe(folder, { isDirectory: true })
+					// Push the glob to ripgrep via includePattern so matching happens at the engine level (fast).
+					const query = queryBuilder.file(searchFolders, {
+						includePattern: normalizeGlobPattern(globPattern),
+						ignoreSymlinks: true,
+					})
+					const [data, isIgnored] = await Promise.all([
+						searchService.fileSearch(query, tokenSource.token),
+						loadAgentIgnore(fileService, folders),
+					])
+					const rawUris = data.results.map(({ resource }) => resource).filter(uri => !isIgnored(uri))
+					return finalizeGlobSearchResults(fileService, rawUris)
+				}
+				return { result: search().finally(() => tokenSource.dispose()), interruptTool: () => tokenSource.cancel() }
 			},
 
 			Grep: async ({ pattern, path, glob: globPattern, outputMode, beforeContext, afterContext, caseInsensitive, type, headLimit, offset, multiline }) => {
+				const { folders, assertSafe } = guardPaths()
 				const tokenSource = new CancellationTokenSource()
-				const resultPromise = (async () => {
-					const workspaceFolders = getEffectiveWorkspaceFolders()
-					let searchFolders = workspaceFolders
-					let exactFilePath: string | null = null
-
+				const search = async () => {
+					let searchFolders = folders
+					let exactFile: URI | null = null
 					if (path) {
-						await assertAgentPathSafe(path)
+						await assertSafe(path)
 						try {
 							const stat = await fileService.stat(path)
-							if (stat.isDirectory) {
-								searchFolders = [path]
-							} else {
-								exactFilePath = path.fsPath
-								searchFolders = [dirname(path)]
-							}
+							exactFile = stat.isDirectory ? null : path
+							searchFolders = [stat.isDirectory ? path : dirname(path)]
 						} catch (statError) {
 							throw new Error(`Grep: cannot stat path "${path.fsPath}": ${statError instanceof Error ? statError.message : String(statError)}`)
 						}
 					}
-
 					if (searchFolders.length === 0) {
 						throw new Error('Grep requires either a workspace folder or an explicit path. Select a workspace in the Agents window, or open a folder in the IDE.')
 					}
 
-					const typeGlobs = type ? grepTypeGlobMap[type] : null
-					const explicitGlobs = globPattern ? [globPattern] : null
-					const includePatterns = exactFilePath ? [basename(path!)]
-						: explicitGlobs ? explicitGlobs
-							: typeGlobs
-
+					const typeGlobs = type ? grepTypeGlobMap[type] : []
+					const { include, exclude } = parseGrepGlobs(globPattern ?? '')
+					const includeGlobs = exactFile ? [] : include.length ? include : typeGlobs
 					const effectiveHeadLimit = getEffectiveGrepHeadLimit(headLimit, outputMode)
-					const requestedSearchResults = outputMode === 'content'
-						? offset + effectiveHeadLimit + 1
-						: GREP_MAX_SEARCH_RESULTS
-					const searchMaxResults = Math.max(1, Math.min(requestedSearchResults, GREP_MAX_SEARCH_RESULTS))
-					// (?s:...) enables dotall (. matches newline); isMultiline sets ripgrep multiline ^/$ behavior.
-					const effectivePattern = multiline ? `(?s:${pattern})` : pattern
-
 					const query = queryBuilder.text({
-						pattern: effectivePattern,
+						// (?s:...) enables dotall (. matches newline); isMultiline sets ripgrep multiline ^/$ behavior.
+						pattern: multiline ? `(?s:${pattern})` : pattern,
 						isRegExp: true,
 						isCaseSensitive: !caseInsensitive,
 						isMultiline: multiline,
 					}, searchFolders, {
-						includePattern: includePatterns?.length ? includePatterns.map(normalizeGrepGlob).filter(Boolean) : undefined,
-						maxResults: searchMaxResults,
+						includePattern: exactFile ? [escapeGlob(basename(exactFile))] : includeGlobs.length ? includeGlobs.map(toRecursiveGlob) : undefined,
+						excludePattern: exclude.length ? [{ pattern: exclude.map(toRecursiveGlob) }] : undefined,
+						maxResults: outputMode === 'content' ? Math.min(offset + effectiveHeadLimit + 1, GREP_MAX_SEARCH_RESULTS) : GREP_MAX_SEARCH_RESULTS,
+						surroundingContext: outputMode === 'content' ? Math.max(beforeContext, afterContext) || undefined : undefined,
 						ignoreSymlinks: true,
 					})
 
-					const data = await searchService.textSearch(query, tokenSource.token)
-
-					const allFileMatches = data.results
-						.filter(fileMatch => {
-							if (exactFilePath && fileMatch.resource.fsPath !== exactFilePath) return false
-							if (explicitGlobs && !uriMatchesAnyGrepGlob(fileMatch.resource, searchFolders, explicitGlobs)) return false
-							if (typeGlobs && !uriMatchesAnyGrepGlob(fileMatch.resource, searchFolders, typeGlobs)) return false
-							return countGrepMatches(fileMatch) > 0
+					const [data, isIgnored] = await Promise.all([
+						searchService.textSearch(query, tokenSource.token),
+						loadAgentIgnore(fileService, folders),
+					])
+					const files = data.results
+						.filter(({ resource }) => {
+							if (isIgnored(resource)) return false
+							if (exactFile) return resource.fsPath === exactFile.fsPath
+							return uriMatchesAnyGrepGlob(resource, searchFolders, include) && uriMatchesAnyGrepGlob(resource, searchFolders, typeGlobs)
 						})
-						.map(fileMatch => ({
-							uri: fileMatch.resource,
-							matches: fileMatch.results?.filter(resultIsMatch) ?? [],
-						}))
-
-					const totalMatchCount = allFileMatches.reduce((total, fileMatch) => total + fileMatch.matches.length, 0)
-					const totalFileCount = allFileMatches.length
-
-					let shownMatchCount = 0
-					let selectedResults: GrepFileResult[] = []
-
-					if (outputMode === 'content') {
-						let matchesToSkip = offset
-						let matchesRemaining = effectiveHeadLimit
-						const fileMatchJobs: { uri: URI; matchCount: number; selectedMatches: ITextSearchMatch[] }[] = []
-
-						for (const fileMatch of allFileMatches) {
-							if (matchesRemaining <= 0) break
-							const selectedMatches: ITextSearchMatch[] = []
-							for (const match of fileMatch.matches) {
-								if (matchesToSkip > 0) {
-									matchesToSkip--
-									continue
-								}
-								if (matchesRemaining <= 0) break
-								selectedMatches.push(match)
-								matchesRemaining--
-							}
-							if (selectedMatches.length === 0) continue
-							fileMatchJobs.push({ uri: fileMatch.uri, matchCount: fileMatch.matches.length, selectedMatches })
-						}
-
-						const contentResults = await Promise.all(fileMatchJobs.map(async ({ uri, matchCount, selectedMatches }) => {
-							try {
-								await voidModelService.initializeModel(uri)
-							} catch (modelInitErr) {
-								this.logService.warn(`[Grep] Failed to initialize model for ${uri.fsPath}: ${modelInitErr instanceof Error ? modelInitErr.message : String(modelInitErr)}`)
-								return null
-							}
-							const { model } = await voidModelService.getModelSafe(uri)
-							if (!model) {
-								this.logService.warn(`[Grep] Model unavailable for ${uri.fsPath}`)
-								return null
-							}
-
-							const linesByNumber = new Map<number, GrepContentLine>()
-							for (const match of selectedMatches) {
-								const ranges = match.rangeLocations.map(rl => rl.source).filter(Boolean)
-								if (ranges.length === 0) continue
-								const matchStartLine = Math.min(...ranges.map(r => r.startLineNumber))
-								const matchEndLine = Math.max(...ranges.map(r => r.endLineNumber))
-								const startLine = Math.max(1, matchStartLine - beforeContext)
-								const endLine = Math.min(model.getLineCount(), matchEndLine + afterContext)
-								for (let lineNumber = startLine; lineNumber <= endLine; lineNumber++) {
-									const existing = linesByNumber.get(lineNumber)
-									const isMatch = lineNumber >= matchStartLine && lineNumber <= matchEndLine
-									if (existing) {
-										existing.isMatch = existing.isMatch || isMatch
-										continue
-									}
-									linesByNumber.set(lineNumber, {
-										lineNumber,
-										text: model.getLineContent(lineNumber),
-										isMatch,
-									})
-								}
-							}
-
-							const lines = [...linesByNumber.values()].sort((a, b) => a.lineNumber - b.lineNumber)
-							return { uri, matchCount, lines, selectedMatchCount: selectedMatches.length }
-						}))
-
-						for (const fileResult of contentResults) {
-							if (!fileResult) continue
-							shownMatchCount += fileResult.selectedMatchCount
-							selectedResults.push({ uri: fileResult.uri, matchCount: fileResult.matchCount, lines: fileResult.lines })
-						}
-					} else {
-						const selectedFileMatches = allFileMatches.slice(offset, offset + effectiveHeadLimit)
-						shownMatchCount = selectedFileMatches.reduce((total, fileMatch) => total + fileMatch.matches.length, 0)
-						selectedResults = selectedFileMatches.map(fileMatch => ({
-							uri: fileMatch.uri,
-							matchCount: fileMatch.matches.length,
-						}))
-					}
-
-					const truncatedBySearch = !!data.limitHit
-					const truncatedByWindow = outputMode === 'content'
-						? totalMatchCount > offset + shownMatchCount
-						: allFileMatches.length > offset + selectedResults.length
-					const truncated = truncatedBySearch || truncatedByWindow
-					const output = formatGrepOutput(selectedResults, outputMode, truncated)
-
+						.map(({ resource, results }) => ({ uri: resource, results: results ?? [] }))
+					const { results, hasMore, ...counts } = selectGrepResults(files, { outputMode, headLimit: effectiveHeadLimit, offset, beforeContext, afterContext })
+					const truncated = !!data.limitHit || hasMore
 					return {
-						output,
-						results: selectedResults,
-						totalMatchCount,
-						shownMatchCount,
-						totalFileCount,
-						shownFileCount: selectedResults.length,
+						output: formatGrepOutput(results, outputMode, truncated),
+						results,
+						...counts,
+						shownFileCount: results.length,
 						truncated,
 						outputMode,
 					}
-				})()
-
-				return {
-					result: resultPromise,
-					interruptTool: () => tokenSource.cancel(),
 				}
+				// ripgrep itself cannot backtrack, but a broad pattern on a slow disk can still run for minutes.
+				let timedOut = false
+				const timer = setTimeout(() => { timedOut = true; tokenSource.cancel() }, GREP_TIMEOUT_MS)
+				const result = search().then(value => {
+					if (timedOut) throw new Error(`Grep: stopped after ${GREP_TIMEOUT_MS / 1000} seconds. Narrow the search with path, glob or type.`)
+					return value
+				}).finally(() => { clearTimeout(timer); tokenSource.dispose() })
+				return { result, interruptTool: () => tokenSource.cancel() }
 			},
 
 			CodebaseSearch: async ({ query, path, topK }) => {
 				const controller = new AbortController()
-				const folderRoots = getEffectiveWorkspaceFolders()
-				if (path) await assertAgentPathSafe(path)
+				const { folders: folderRoots, assertSafe } = guardPaths()
+				if (path) await assertSafe(path)
 				return {
 					result: this.semanticRetrievalService.search(query, {
 						path,
@@ -796,341 +782,160 @@ export class ToolsService implements IToolsService {
 			},
 
 			read_lint_errors: async ({ uri }) => {
-				await assertAgentPathSafe(uri)
-				await this._waitForLintSettle(uri, 1000)
-				const { lintErrors } = this._getLintErrors(uri)
-				return { result: { lintErrors } }
+				const { folders, assertSafe } = guardPaths()
+				await assertSafe(uri, { allowMissingLeaf: true })
+				if (!(await fileService.exists(uri))) throw new Error(notFoundMessage('read_lint_errors', uri, folders))
+				return { result: this._readFreshLintErrors(uri) }
 			},
 
 			// ---
 
-		StrReplace: async ({ path, oldString, newString, replaceAll }) => {
-			const toolThreadId = this._getCurrentThreadId();
-			this._acquireMutatingLock('StrReplace');
-			// Release-once guard: the lock is released as soon as the mutation is
-			// durable/dispatched (not held through lint waits or block windows).
-			// Idempotent so the existing catch/finally releases are safe no-ops.
-			let lockReleased = false;
-			const releaseLockOnce = () => {
-				if (lockReleased) return;
-				lockReleased = true;
-				this._releaseMutatingLock();
-			};
-			try {
-				await assertAgentPathSafe(path)
-				// Plan-mode guard MUST run whenever plan mode is active — gating on
-				// `threadId` left a hole: if no thread was current (e.g. a race or a
-				// sub-agent context), the entire block was skipped and the agent could
-				// edit arbitrary files. Now the guard always fires in plan mode; the
-				// scoping decision is centralized in resolvePlanModeEditDecision.
-				if (this._isPlanMode()) {
-					const threadId = toolThreadId;
-					const draft = threadId ? this.chatThreadService.getThreadPlanDraft(threadId) : undefined;
-					const linkedPath = threadId ? (this.chatThreadService.state.allThreads[threadId]?.linkedPlanPath ?? null) : null;
-					const decision = resolvePlanModeEditDecision(path.fsPath, !!(draft && !draft.savedPlanPath), linkedPath);
-					if (decision === 'draft') {
-						const result = this._applyPlanDraftEdit(threadId!, content =>
-							applyStringReplaceToContent(content, oldString, newString, replaceAll));
-						releaseLockOnce();
-						return { result: Promise.resolve(result) };
-					}
-					if (decision === 'blocked') {
-						throw new Error('Plan mode only allows editing the plan. Switch to Agent mode to edit code.');
-					}
+			StrReplace: async ({ path, oldString, newString, replaceAll }) => {
+				const threadId = this._getCurrentThreadId();
+				const { folders, assertSafe } = guardPaths();
+				this._assertMayChangeThings('StrReplace');
+				if (applyInPlanMode(threadId, path, content => planStrReplace(content, oldString, newString, replaceAll, 'the plan').newContent)) {
+					return { result: noLintErrors() };
 				}
-
-					if (!(await fileService.exists(path))) {
-						throw new Error(`StrReplace: file not found: ${path.fsPath}`)
+				const occurrences = await this._fileEdits.queue(path.toString(), async () => {
+					await assertSafe(path, { allowMissingLeaf: true });
+					if (!(await fileService.exists(path))) throw new Error(notFoundMessage('StrReplace', path, folders));
+					if ((await fileService.stat(path)).isDirectory) throw new Error(`StrReplace: path is a directory, not a file: ${path.fsPath}`);
+					const model = await loadForEdit(path, 'StrReplace');
+					// Find the edit before touching anything, so that a mismatch leaves the file, its undo stack and its diffs alone.
+					const plan = planStrReplace(model.getValue(EndOfLinePreference.LF), oldString, newString, replaceAll, path.fsPath);
+					this._diagnostics.willEdit(path);
+					await editCodeService.callBeforeApplyOrEdit(path);
+					if (plan.occurrences > 20) {
+						await editCodeService.instantlyWriteFile({ uri: path, contents: plan.newContent });
+					} else {
+						await editCodeService.instantlyApplyStrReplace({ uri: path, oldString: plan.oldString, newString: plan.newString, replaceAll });
 					}
-					await assertPathIsFile(path, 'StrReplace', fileService)
-					await voidModelService.initializeModel(path)
-					const { model } = await voidModelService.getModelSafe(path)
-					if (!model) {
-						throw new Error(`Could not open file: ${path.fsPath}`)
-					}
-					if (this.commandBarService.getStreamState(path) === 'streaming') {
-						throw new Error(`Another LLM is currently making changes to this file. Please stop streaming for now and ask the user to resume later.`)
-					}
-					await editCodeService.callBeforeApplyOrEdit(path)
-					// Await so the edit is durably saved to disk (and any save failure surfaces
-					// as a tool error) before we report success. The Read tool reads disk, so
-					// returning early would let the agent re-read stale/unwritten content.
-					await editCodeService.instantlyApplyStrReplace({ uri: path, oldString, newString, replaceAll })
-					// Durable on disk now; release before the lint wait so other mutating
-					// tools aren't blocked for 2s+. The finally below is a no-op fallback.
-					releaseLockOnce();
-
-				const lintErrorsPromise = Promise.resolve().then(async () => {
-					// The mutating lock MUST be released here even if computing lint
-					// errors or syncing the plan throws — otherwise every subsequent
-					// mutating/terminal tool is permanently blocked for the session.
-					try {
-						await this._waitForLintSettle(path, 2000)
-						const { lintErrors } = this._getLintErrors(path)
-						const syncThreadId = toolThreadId;
-						if (syncThreadId && this._isPlanMode() && isPlanFilePath(path.fsPath, this.chatThreadService.state.allThreads[syncThreadId]?.linkedPlanPath)) {
-							await this._syncSavedPlanFileToThread(syncThreadId, path);
-						}
-						return { lintErrors }
-					} finally {
-						releaseLockOnce();
-					}
-				})
-
-					return { result: lintErrorsPromise }
-				} catch (error) {
-					releaseLockOnce();
-					throw error;
-				}
+					assertSaved(path, 'StrReplace');
+					return plan.occurrences;
+				});
+				return { result: finishEdit(path, threadId).then(lint => ({ ...lint, occurrences })) };
 			},
 
-		Write: async ({ path, contents }) => {
-			const toolThreadId = this._getCurrentThreadId();
-			this._acquireMutatingLock('Write');
-			// Release-once guard: the lock is released as soon as the mutation is
-			// durable/dispatched (not held through lint waits or block windows).
-			// Idempotent so the existing catch/finally releases are safe no-ops.
-			let lockReleased = false;
-			const releaseLockOnce = () => {
-				if (lockReleased) return;
-				lockReleased = true;
-				this._releaseMutatingLock();
-			};
-			try {
-				await assertAgentPathSafe(path, true)
-				// Plan-mode guard MUST run whenever plan mode is active — see StrReplace
-				// for the rationale. Gating on `threadId` left a hole where a missing
-				// current thread let arbitrary file writes through.
-				if (this._isPlanMode()) {
-					const threadId = toolThreadId;
-					const draft = threadId ? this.chatThreadService.getThreadPlanDraft(threadId) : undefined;
-					const linkedPath = threadId ? (this.chatThreadService.state.allThreads[threadId]?.linkedPlanPath ?? null) : null;
-					const decision = resolvePlanModeEditDecision(path.fsPath, !!(draft && !draft.savedPlanPath), linkedPath);
-					if (decision === 'draft') {
-						const result = this._applyPlanDraftEdit(threadId!, () => contents);
-						releaseLockOnce();
-						return { result: Promise.resolve(result) };
-					}
-					if (decision === 'blocked') {
-						throw new Error('Plan mode only allows editing the plan. Switch to Agent mode to edit code.');
-					}
+			Write: async ({ path, contents }) => {
+				const threadId = this._getCurrentThreadId();
+				const { assertSafe } = guardPaths();
+				this._assertMayChangeThings('Write');
+				if (applyInPlanMode(threadId, path, () => contents)) {
+					return { result: noLintErrors() };
 				}
-
-					const exists = await fileService.exists(path)
-					let didCreateFile = false
-					if (!exists) {
-						try {
-							await fileService.createFile(path, VSBuffer.fromString(''))
-							didCreateFile = true
-						} catch (e) {
-							const msg = e instanceof Error ? e.message : String(e)
-							if (msg.includes('ENOENT') || msg.toLowerCase().includes('no such file')) {
-								throw new Error(`Write: parent directory does not exist for ${path.fsPath}. Create it first (e.g. Shell with mkdir -p) before using Write.`)
-							}
-							throw e
-						}
-					}
-
+				const didCreateFile = await this._fileEdits.queue(path.toString(), async () => {
+					await assertSafe(path, { allowMissingLeaf: true });
+					const exists = await fileService.exists(path);
+					if (exists && (await fileService.stat(path)).isDirectory) throw new Error(`Write: path is a directory, not a file: ${path.fsPath}`);
+					if (!exists) await fileService.createFile(path, VSBuffer.fromString('')); // also creates missing parent folders
 					try {
-						await assertPathIsFile(path, 'Write', fileService)
-						await voidModelService.initializeModel(path)
-						if (this.commandBarService.getStreamState(path) === 'streaming') {
-							throw new Error(`Another LLM is currently making changes to this file. Please stop streaming for now and ask the user to resume later.`)
-						}
-						await editCodeService.callBeforeApplyOrEdit(path)
-						// Await so the full rewrite is durably saved to disk (and any save failure
-						// surfaces as a tool error) before we report success. The Read tool reads disk.
-						await editCodeService.instantlyWriteFile({ uri: path, contents })
-						// Durable on disk now; release before the lint wait so other mutating
-						// tools aren't blocked for 2s+. The finally below is a no-op fallback.
-						releaseLockOnce();
+						await loadForEdit(path, 'Write');
+						this._diagnostics.willEdit(path);
+						await editCodeService.callBeforeApplyOrEdit(path);
+						await editCodeService.instantlyWriteFile({ uri: path, contents });
+						assertSaved(path, 'Write');
 					} catch (writeError) {
-						// If we created an empty file but never wrote real contents into it,
-						// don't leave a stray 0-byte file behind.
-						if (didCreateFile) {
-							try { await fileService.del(path) } catch { /* best-effort cleanup */ }
-						}
-						throw writeError
+						// Don't leave a stray empty file behind.
+						if (!exists) await fileService.del(path).catch(() => { /* best-effort cleanup */ });
+						throw writeError;
 					}
-
-				const lintErrorsPromise = Promise.resolve().then(async () => {
-					// Always release the mutating lock, even if lint computation or plan
-					// sync throws — otherwise all future mutating tools deadlock.
-					try {
-						await this._waitForLintSettle(path, 2000)
-						const { lintErrors } = this._getLintErrors(path)
-						const syncThreadId = toolThreadId;
-						if (syncThreadId && this._isPlanMode() && isPlanFilePath(path.fsPath, this.chatThreadService.state.allThreads[syncThreadId]?.linkedPlanPath)) {
-							await this._syncSavedPlanFileToThread(syncThreadId, path);
-						}
-						return { lintErrors }
-					} finally {
-						releaseLockOnce();
-					}
-				})
-					return { result: lintErrorsPromise }
-				} catch (error) {
-					releaseLockOnce();
-					throw error;
-				}
+					return !exists;
+				});
+				return { result: finishEdit(path, threadId).then(lint => ({ ...lint, didCreateFile })) };
 			},
+
+			Delete: async ({ path }) => {
+				const { folders, assertSafe } = guardPaths();
+				this._assertMayChangeThings('Delete');
+				if (this._isPlanMode()) throw new Error('Plan mode only allows editing the plan. Switch to Agent mode to delete files.');
+				const isInside = folders.some(folder => isEqualOrParent(path, folder) && !isEqual(path, folder));
+				if (!isInside) throw new Error(`Delete: ${path.fsPath} is outside the workspace. Only files inside the workspace can be deleted.`);
+				return {
+					result: await this._fileEdits.queue(path.toString(), async () => {
+						await assertSafe(path, { allowMissingLeaf: true });
+						if (!(await fileService.exists(path))) throw new Error(notFoundMessage('Delete', path, folders));
+						if ((await fileService.stat(path)).isDirectory) throw new Error(`Delete: ${path.fsPath} is a folder. This tool deletes one file at a time.`);
+						return { movedToTrash: await this._fileCheckpointService.deleteFile(path) };
+					}),
+				};
+			},
+
 			// ---
-		Shell: async (params) => {
-			this._acquireMutatingLock('Shell');
-			// Release-once guard: the lock is released as soon as the mutation is
-			// durable/dispatched (not held through lint waits or block windows).
-			// Idempotent so the existing catch/finally releases are safe no-ops.
-			let lockReleased = false;
-			const releaseLockOnce = () => {
-				if (lockReleased) return;
-				lockReleased = true;
-				this._releaseMutatingLock();
-			};
-			try {
-				// Defense in depth: Shell is excluded from planModeToolNames, but a
-				// runtime guard ensures a stray shell call (e.g. from a sub-agent or
-				// a tool-list race) can never mutate system state in plan mode.
-				if (this._isPlanMode()) {
-					releaseLockOnce();
-					throw new Error('Plan mode does not allow running shell commands. Switch to Agent mode to execute.');
-				}
-				const threadId = this.currentShellThreadId;
-				if (!threadId) {
-					throw new Error('Shell requires an active chat thread.');
-				}
 
-					const thread = this.chatThreadService.state.allThreads[threadId];
-					const folders = getEffectiveWorkspaceFolders();
-					const shellWorkingDirectory = resolveShellWorkingDirectory(params.workingDirectory, folders[0]?.fsPath);
-					if (shellWorkingDirectory) await assertAgentPathSafe(URI.file(shellWorkingDirectory))
-					if (!shellWorkingDirectory) {
-						if (thread && thread.agentWorkspaceId !== undefined) {
-							releaseLockOnce();
-							throw new Error('Select a workspace to run shell commands. Use the workspace picker in the Agents window.');
-						}
-					}
-
-					const { shellId, pid } = await this.terminalToolService.getOrCreateShellForThread({
-						threadId,
-						proposedShellId: params.shellId,
-						workingDirectory: shellWorkingDirectory,
-					});
-
-					const notifyDisposables: IDisposable[] = [];
-					if (params.notifyOnOutput) {
-						const d = this.terminalToolService.addNotifyWatcher(shellId, {
-							pattern: params.notifyOnOutput.pattern,
-							debounceMs: Math.max(MIN_NOTIFY_DEBOUNCE_MS, params.notifyOnOutput.debounceMs),
-							reason: params.notifyOnOutput.reason,
-							onMatch: (matchedText) => {
-								this._onShellNotify.fire({ shellId, matchedText, reason: params.notifyOnOutput!.reason });
-							},
-						});
-						notifyDisposables.push(d);
-					}
-
-					const startedAt = Date.now();
-					const interrupt = () => { this.terminalToolService.interruptShell(shellId); };
-
-					if (params.blockUntilMs === 0) {
-						const resPromise = this.terminalToolService.runShell(shellId, params.command, { blockUntilMs: 0, onDispatched: releaseLockOnce })
-							.then(() => {
-								releaseLockOnce();
-							})
-							.catch((error) => {
-								releaseLockOnce();
-								throw error;
-							});
-						void resPromise;
-						return {
-							result: { kind: 'backgrounded' as const, shellId, pid: pid ?? undefined },
-							interruptTool: interrupt,
-						};
-					}
-
-					const resPromise = this.terminalToolService.runShell(shellId, params.command, { blockUntilMs: params.blockUntilMs, onDispatched: releaseLockOnce })
-						.then((runRes) => {
-							notifyDisposables.forEach(d => d.dispose());
-							const durationMs = Date.now() - startedAt;
-							releaseLockOnce();
-							if (runRes.kind === 'done') {
-								return {
-									kind: 'done' as const,
-									result: runRes.result,
-									exitCode: runRes.exitCode ?? 0,
-									shellId,
-									durationMs,
-								};
-							}
-							if (runRes.kind === 'backgrounded') {
-								return {
-									kind: 'backgrounded' as const,
-									shellId,
-									pid: runRes.pid ?? pid ?? undefined,
-									durationMs,
-								};
-							}
-							return {
-								kind: 'timeout' as const,
-								result: runRes.result ?? '',
-								shellId,
-								durationMs,
-								elapsedMs: params.blockUntilMs,
-							};
-						})
-						.catch((error) => {
-							releaseLockOnce();
-							throw error;
-						});
-
-					return { result: resPromise, interruptTool: interrupt };
-				} catch (error) {
-					releaseLockOnce();
-					throw error;
-				}
+			WebFetch: async ({ url }) => {
+				const tokenSource = new CancellationTokenSource();
+				return {
+					result: webTools.call<WebFetchResult>('fetch', url, tokenSource.token)
+						.catch(error => { throw new Error(`WebFetch: could not read ${url}. ${error instanceof Error ? error.message : String(error)}`); })
+						.finally(() => tokenSource.dispose()),
+					interruptTool: () => tokenSource.cancel(),
+				};
 			},
-		AwaitShell: async (params) => {
-			this._acquireMutatingLock('AwaitShell');
-			// Release-once guard: the lock is released as soon as the mutation is
-			// durable/dispatched (not held through lint waits or block windows).
-			// Idempotent so the existing catch/finally releases are safe no-ops.
-			let lockReleased = false;
-			const releaseLockOnce = () => {
-				if (lockReleased) return;
-				lockReleased = true;
-				this._releaseMutatingLock();
-			};
-			try {
-				// Defense in depth: AwaitShell is excluded from planModeToolNames.
-				if (this._isPlanMode()) {
-					releaseLockOnce();
-					throw new Error('Plan mode does not allow awaiting shell commands. Switch to Agent mode to execute.');
-				}
+
+			WebSearch: async ({ query }) => {
+				const { webSearchProvider: provider, webSearchApiKey: apiKey } = this.voidSettingsService.state.globalSettings;
+				const tokenSource = new CancellationTokenSource();
+				return {
+					result: webTools.call<WebSearchResult>('search', { provider, apiKey, query } satisfies WebSearchRequest, tokenSource.token)
+						.finally(() => tokenSource.dispose()),
+					interruptTool: () => tokenSource.cancel(),
+				};
+			},
+
+			// ---
+
+			Shell: async (params) => {
+				this._assertMayChangeThings('Shell');
+				// Defense in depth: Shell is not offered in plan mode, but a stray call must never change the system.
+				if (this._isPlanMode()) throw new Error('Plan mode does not allow running shell commands. Switch to Agent mode to execute.');
 				const threadId = this.currentShellThreadId;
-				if (params.shellId && (!threadId || !this.terminalToolService.shellBelongsToThread(params.shellId, threadId))) {
-					releaseLockOnce();
-					return { result: { kind: 'notfound' as const, error: `Shell with id "${params.shellId}" does not exist.`, runningForMs: 0 } };
+				if (!threadId) throw new Error('Shell requires an active chat thread.');
+				const { folders, assertSafe } = guardPaths();
+				const defaultDirectory = folders[0]?.fsPath ?? null;
+				if (params.workingDirectory) await assertSafe(URI.file(params.workingDirectory), { isDirectory: true });
+				if (!params.workingDirectory && !defaultDirectory && this.chatThreadService.state.allThreads[threadId]?.agentWorkspaceId !== undefined) {
+					throw new Error('Select a workspace to run shell commands. Use the workspace picker in the Agents window.');
 				}
 
-					// AwaitShell only observes an existing shell; it never mutates. Release
-					// the lock before the wait so file edits aren't blocked meanwhile.
-					releaseLockOnce();
-					const resPromise = this.terminalToolService.awaitShell(params.shellId, threadId, {
-						blockUntilMs: params.blockUntilMs,
-						pattern: params.pattern,
-					}).then((awaitRes) => {
-						releaseLockOnce();
-						return awaitRes;
-					}).catch((error) => {
-						releaseLockOnce();
-						throw error;
-					});
+				const { shellId, pid } = await this.terminalToolService.getOrCreateShellForThread({
+					threadId,
+					proposedShellId: params.shellId,
+					workingDirectory: params.workingDirectory,
+					defaultDirectory,
+				});
+				const { notifyOnOutput } = params;
+				const watcher = notifyOnOutput && this.terminalToolService.addNotifyWatcher(shellId, {
+					pattern: notifyOnOutput.pattern,
+					debounceMs: Math.max(MIN_NOTIFY_DEBOUNCE_MS, notifyOnOutput.debounceMs),
+					reason: notifyOnOutput.reason,
+					onMatch: matchedText => this._onShellNotify.fire({ shellId, threadId, matchedText, reason: notifyOnOutput.reason }),
+				});
+				const interruptTool = () => this.terminalToolService.interruptShell(shellId);
 
-					return { result: resPromise };
-				} catch (error) {
-					releaseLockOnce();
-					throw error;
+				if (params.blockUntilMs === 0) {
+					// Failures of a background command show up in its terminal and through AwaitShell.
+					this.terminalToolService.runShell(shellId, params.command, { blockUntilMs: 0 }).catch(error => this.logService.warn('[Shell] background command failed to start:', error));
+					return { result: { kind: 'backgrounded' as const, shellId, pid: pid ?? undefined }, interruptTool };
 				}
+
+				const run = async () => {
+					const outcome = await this.terminalToolService.runShell(shellId, params.command, { blockUntilMs: params.blockUntilMs });
+					// The model has seen the output of a finished command; a wake-up would only repeat it.
+					if (outcome.kind === 'done') watcher?.dispose();
+					return { ...outcome, pid: outcome.pid ?? pid ?? undefined };
+				};
+				return { result: run(), interruptTool };
+			},
+
+			AwaitShell: async (params) => {
+				this._assertMayChangeThings('AwaitShell');
+				if (this._isPlanMode()) throw new Error('Plan mode does not allow awaiting shell commands. Switch to Agent mode to execute.');
+				const threadId = this._getCurrentThreadId();
+				return {
+					result: this.terminalToolService.awaitShell(params.shellId, threadId, { blockUntilMs: params.blockUntilMs, pattern: params.pattern, kill: params.kill }),
+					interruptTool: () => this.terminalToolService.releaseShellWait(params.shellId),
+				};
 			},
 
 			AskQuestion: async (_params: BuiltinToolCallParams['AskQuestion']) => {
@@ -1406,9 +1211,17 @@ export class ToolsService implements IToolsService {
 
 		const stringifyLintErrors = (lintErrors: LintErrorItem[]) => {
 			return lintErrors
-				.map((e, i) => `Error ${i + 1}:\nLines Affected: ${e.startLineNumber}-${e.endLineNumber}\nError message:${e.message}`)
+				.map((e, i) => `Error ${i + 1}:\nLines Affected: ${e.startLineNumber}-${e.endLineNumber}\nError message: ${e.message}`)
 				.join('\n\n')
-				.substring(0, MAX_FILE_CHARS_PAGE)
+				.substring(0, MAX_LINT_CHARS)
+		}
+
+		const PENDING_NOTE = 'The type checker is still starting. Call read_lint_errors later to check this file.'
+		const lintNote = (uri: URI, { lintErrors, isPending }: LintResult) => {
+			if (!this.voidSettingsService.state.globalSettings.includeToolLintErrors) return ''
+			if (lintErrors) return ` Lint errors found after change:\n${stringifyLintErrors(lintErrors)}\nIf this is related to a change made while calling this tool, you might want to fix the error.`
+			if (isPending) return ` ${PENDING_NOTE}`
+			return this._diagnostics.hasChecker(uri) ? ' No lint errors found.' : '' // nothing checked it, so claim nothing
 		}
 
 		// given to the LLM after the call for successful tool calls
@@ -1459,29 +1272,25 @@ export class ToolsService implements IToolsService {
 				}).join('\n\n')
 			},
 			read_lint_errors: (params, result) => {
-				return result.lintErrors ?
-					stringifyLintErrors(result.lintErrors)
-					: 'No lint errors found.'
+				if (result.lintErrors) return stringifyLintErrors(result.lintErrors)
+				if (result.isPending) return PENDING_NOTE
+				return this._diagnostics.hasChecker(params.uri) ? 'No lint errors found.' : 'No lint errors were reported, but no linter or type checker seems to be active for this type of file.'
 			},
 			// ---
 			StrReplace: (params, result) => {
-				const lintErrsString = (
-					this.voidSettingsService.state.globalSettings.includeToolLintErrors ?
-						(result.lintErrors ? ` Lint errors found after change:\n${stringifyLintErrors(result.lintErrors)}.\nIf this is related to a change made while calling this tool, you might want to fix the error.`
-							: ` No lint errors found.`)
-						: '')
-
-				return `Change successfully made to ${params.path.fsPath}.${lintErrsString}`
+				const count = result.occurrences && result.occurrences > 1 ? ` ${result.occurrences} occurrences were replaced.` : ''
+				return `Change successfully made to ${params.path.fsPath}.${count}${lintNote(params.path, result)}`
 			},
 			Write: (params, result) => {
-				const lintErrsString = (
-					this.voidSettingsService.state.globalSettings.includeToolLintErrors ?
-						(result.lintErrors ? ` Lint errors found after change:\n${stringifyLintErrors(result.lintErrors)}.\nIf this is related to a change made while calling this tool, you might want to fix the error.`
-							: ` No lint errors found.`)
-						: '')
-
-				return `Successfully wrote ${params.path.fsPath}.${lintErrsString}`
+				return `Successfully ${result.didCreateFile ? 'created' : 'wrote'} ${params.path.fsPath}.${lintNote(params.path, result)}`
 			},
+			Delete: (params, result) => {
+				return `Deleted ${params.path.fsPath}.${result.movedToTrash ? ' It is in the trash.' : ''} The user can restore it from the chat.`
+			},
+			// ---
+			WebFetch: (_params, result) => stringOfWebFetchResult(result),
+			WebSearch: (_params, result) => stringOfWebSearchResult(result),
+			// ---
 			Shell: stringOfShellResult,
 			AwaitShell: stringOfAwaitShellResult,
 
@@ -1547,50 +1356,59 @@ export class ToolsService implements IToolsService {
 	}
 
 
-	private _acquireMutatingLock(toolName: string): void {
-		// 'normal' (Chat) mode is read-only. Mutating tools aren't advertised to the model there,
-		// but a hallucinated call would otherwise validate and execute — enforce at run time too
-		// (plan mode has its own bespoke guards that redirect edits into the plan draft).
+	/**
+	 * Chat mode is read-only. These tools are not offered to the model there, but a hallucinated call
+	 * would otherwise validate and run.
+	 */
+	private _assertMayChangeThings(toolName: string): void {
 		if (this.voidSettingsService.state.globalSettings.chatMode === 'normal') {
 			throw new Error(`${toolName} is not available in Chat mode (read-only). Ask the user to switch to Agent mode to make changes.`);
 		}
-		if (this._mutatingToolInProgress) {
-			throw new Error(`Cannot run ${toolName} while another mutating/terminal tool (${this._currentMutatingTool}) is in progress. Mutating and terminal tools must run sequentially and alone. Please wait for the current operation to complete.`);
+	}
+
+	private async _readLargeFile(fileService: IFileService, uri: URI, offset: number, limit: number): Promise<SliceFileLinesResult> {
+		const { value: stream } = await fileService.readFileStream(uri);
+		const window = new FileLineWindow(offset, limit);
+		let decoder: TextDecoder | undefined;
+		return new Promise((resolve, reject) => {
+			stream.on('data', chunk => {
+				if (!decoder) {
+					const encoding = detectTextEncoding(chunk.buffer, true);
+					if (!encoding) {
+						stream.destroy();
+						reject(new Error(`Read: file appears to be binary (contains NUL bytes): ${uri.fsPath}.`));
+						return;
+					}
+					decoder = new TextDecoder(encoding);
+				}
+				window.push(decoder.decode(chunk.buffer, { stream: true }));
+			});
+			stream.on('error', reject);
+			stream.on('end', () => resolve(window.finish()));
+		});
+	}
+
+	/** Diagnostics that reflect the current text. A file that no editor shows is loaded first, so that its language server checks it. */
+	private async _readFreshLintErrors(uri: URI): Promise<LintResult> {
+		const wasLoaded = !!this.voidModelService.getModel(uri).model;
+		await this.voidModelService.initializeModel(uri).catch(() => { /* binary or unreadable: no diagnostics */ });
+		await this._startChecker(uri);
+		const isFresh = await this._diagnostics.waitUntilFresh(uri, { justOpened: !wasLoaded });
+		const { lintErrors } = this._getLintErrors(uri);
+		return { lintErrors, isPending: !isFresh && !lintErrors };
+	}
+
+	/** Language servers start, and TypeScript only reports, for files that a tab shows. Ask for the files that the agent edits too. */
+	private async _startChecker(uri: URI): Promise<void> {
+		const languageId = this.voidModelService.getModel(uri).model?.getLanguageId();
+		if (!languageId) return;
+		this._languageService.requestRichLanguageFeatures(languageId);
+		if (['typescript', 'typescriptreact', 'javascript', 'javascriptreact'].includes(languageId)) {
+			this._diagnostics.willStartChecker(uri);
+			const start = this._extensionService.activateByEvent(`onLanguage:${languageId}`)
+				.then(() => this._commandService.executeCommand('_typescript.validateWithoutTab', uri));
+			await raceTimeout(start.catch(error => this.logService.debug('[tools] TypeScript diagnostics are not available:', error)), 5_000);
 		}
-		this._mutatingToolInProgress = true;
-		this._currentMutatingTool = toolName;
-	}
-
-	private _releaseMutatingLock(): void {
-		this._mutatingToolInProgress = false;
-		this._currentMutatingTool = null;
-	}
-
-	/**
-	 * C3: wait for linter diagnostics to settle after an edit, instead of a fixed sleep. Resolves a short
-	 * `settleMs` after the last marker change for `uri` (so incremental linters finish), and never waits
-	 * longer than `maxMs` (the old fixed ceiling) — so this is always ≤ the previous latency, usually less.
-	 */
-	private _waitForLintSettle(uri: URI, maxMs: number, settleMs = 250): Promise<void> {
-		return new Promise<void>(resolve => {
-			const key = uri.toString()
-			let finished = false
-			let settleTimer: ReturnType<typeof setTimeout> | null = null
-			const finish = () => {
-				if (finished) return
-				finished = true
-				listener.dispose()
-				if (settleTimer) clearTimeout(settleTimer)
-				clearTimeout(hardCap)
-				resolve()
-			}
-			const listener = this.markerService.onMarkerChanged(uris => {
-				if (!uris.some(u => u.toString() === key)) return
-				if (settleTimer) clearTimeout(settleTimer)
-				settleTimer = setTimeout(finish, settleMs)
-			})
-			const hardCap = setTimeout(finish, maxMs)
-		})
 	}
 
 	private _getLintErrors(uri: URI): { lintErrors: LintErrorItem[] | null } {

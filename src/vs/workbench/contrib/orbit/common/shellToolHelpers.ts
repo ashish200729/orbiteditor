@@ -14,6 +14,10 @@ import {
 } from './prompt/prompts.js';
 import type { BuiltinToolCallParams, BuiltinToolResultType } from './toolsServiceTypes.js';
 import { isAbsolute, normalize, resolve } from '../../../../base/common/path.js';
+import { looksLikeInteractivePrompt } from './shellOutput.js';
+
+/** Main process channel that ends the processes of an agent terminal. */
+export const PROCESS_TREE_CHANNEL = 'void-channel-process-tree';
 
 const isFalsy = (u: unknown) => !u || u === 'null' || u === 'undefined';
 
@@ -95,14 +99,13 @@ export type NotifyOnOutput = { pattern: string; debounceMs: number; reason: stri
 
 export const parseNotifyOnOutput = (raw: unknown): NotifyOnOutput | null => {
 	if (isFalsy(raw)) return null;
-	if (typeof raw !== 'string') {
-		throw new Error(`Invalid LLM output format: notify_on_output must be a JSON object string. Full value: ${JSON.stringify(raw)}.`);
-	}
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(raw);
-	} catch {
-		throw new Error(`Invalid notify_on_output: malformed JSON. Full value: ${JSON.stringify(raw)}.`);
+	let parsed: unknown = raw;
+	if (typeof raw === 'string') {
+		try {
+			parsed = JSON.parse(raw);
+		} catch {
+			throw new Error(`Invalid notify_on_output: malformed JSON. Full value: ${JSON.stringify(raw)}.`);
+		}
 	}
 	if (!parsed || typeof parsed !== 'object') {
 		throw new Error(`Invalid notify_on_output: expected object. Full value: ${JSON.stringify(raw)}.`);
@@ -121,6 +124,7 @@ export const parseNotifyOnOutput = (raw: unknown): NotifyOnOutput | null => {
 
 export const validateShellParams = (params: RawToolParamsObj): BuiltinToolCallParams['Shell'] => {
 	const command = validateShellStr('command', params.command);
+	if (!command.trim()) throw new Error('Invalid command: must not be empty.');
 	const workingDirectory = validateShellOptionalStr('working_directory', params.working_directory);
 	const blockUntilMs = parseOptionalIntInRange('block_until_ms', params.block_until_ms, MIN_SHELL_BLOCK_UNTIL_MS, MAX_SHELL_BLOCK_UNTIL_MS, DEFAULT_SHELL_BLOCK_UNTIL_MS);
 	const description = validateShellOptionalStr('description', params.description);
@@ -140,7 +144,8 @@ export const validateAwaitShellParams = (params: RawToolParamsObj): BuiltinToolC
 	if (pattern !== null) {
 		validateShellRegexPattern('pattern', pattern);
 	}
-	return { shellId, blockUntilMs, pattern };
+	const kill = parseOptionalBool(params.kill, false);
+	return { shellId, blockUntilMs, pattern, ...(kill ? { kill } : {}) };
 };
 
 const isShellStructuredResult = (value: unknown): value is BuiltinToolResultType['Shell'] =>
@@ -207,6 +212,8 @@ export const remoteAwaitShellResultFromOutput = (
 	};
 };
 
+const exitCodeText = (exitCode: number | undefined) => exitCode === undefined ? 'finished; the shell did not report an exit code' : `exit code ${exitCode}`;
+
 export const stringOfShellResult = (_params: BuiltinToolCallParams['Shell'], result: Awaited<BuiltinToolResultType['Shell']>): string => {
 	if (!result || typeof result !== 'object' || !('kind' in result)) {
 		return typeof result === 'string' ? result : String(result ?? '(no output)');
@@ -216,11 +223,14 @@ export const stringOfShellResult = (_params: BuiltinToolCallParams['Shell'], res
 	}
 	const output = result.result ?? '';
 	if (result.kind === 'done') {
-		return `${output}\n(exit code ${result.exitCode})`;
+		return `${output || '(no output)'}\n(${exitCodeText(result.exitCode)})`;
 	}
 	const elapsedMs = result.elapsedMs ?? _params.blockUntilMs ?? 0;
 	const shellId = result.shellId || _params.shellId || 'unknown';
-	return `${output}\nCommand did not finish within ${elapsedMs}ms. shell_id="${shellId}" is still alive. Use AwaitShell to keep waiting.`;
+	const hint = looksLikeInteractivePrompt(output)
+		? 'It seems to be waiting for an answer, which nobody can give. Stop it with AwaitShell and kill: true, then run it again with a flag such as --yes.'
+		: 'Use AwaitShell to keep waiting, or AwaitShell with kill: true to stop it.';
+	return `${output}\nCommand is still running after ${elapsedMs}ms. shell_id="${shellId}" is still alive. ${hint}`;
 };
 
 export const stringOfAwaitShellResult = (_params: BuiltinToolCallParams['AwaitShell'], result: Awaited<BuiltinToolResultType['AwaitShell']>): string => {
@@ -228,11 +238,12 @@ export const stringOfAwaitShellResult = (_params: BuiltinToolCallParams['AwaitSh
 	if (result.kind === 'backgrounded') {
 		return `${result.result ?? ''}\nReleased to background after ${result.runningForMs}ms.`;
 	}
-	if (result.matchedPattern) {
-		return `${result.result}\nPattern matched after ${result.runningForMs}ms.`;
+	if (result.matchedPattern && result.kind !== 'done') {
+		return `${result.result}\nPattern matched after ${result.runningForMs}ms. The command is still running.`;
 	}
 	if (result.kind === 'done') {
-		return `${result.result}\n(exit code ${result.exitCode})`;
+		return `${result.result || '(no output)'}\n(${exitCodeText(result.exitCode)})`;
 	}
+	if (!_params.shellId) return `Waited ${result.runningForMs}ms.`;
 	return `${result.result}\nShell still running after ${result.runningForMs}ms.`;
 };

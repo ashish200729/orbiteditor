@@ -9,6 +9,7 @@ import { createDecorator } from '../../../../platform/instantiation/common/insta
 import { registerSingleton, InstantiationType } from '../../../../platform/instantiation/common/extensions.js';
 import { IChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js';
+import { withConfiguredToolsOnly } from './webTools.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
 import { Event } from '../../../../base/common/event.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
@@ -145,6 +146,7 @@ export class LLMMessageService extends Disposable implements ILLMMessageService 
 		// params will be stripped of all its functions over the IPC channel
 		this.channel.call('sendLLMMessage', {
 			...proxyParams,
+			toolPolicy: withConfiguredToolsOnly(proxyParams.toolPolicy, this.voidSettingsService.state.globalSettings),
 			requestId,
 			settingsOfProvider,
 			modelSelection,

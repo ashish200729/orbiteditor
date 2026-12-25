@@ -50,6 +50,9 @@ export const titleOfBuiltinToolName = {
 	'CodebaseSearch': { done: 'Searched codebase', proposed: 'Search codebase', running: loadingTitleWrapper('Searching codebase') },
 	'StrReplace': { done: 'Edited', proposed: 'Edit', running: loadingTitleWrapper('Editing') },
 	'Write': { done: 'Wrote', proposed: 'Write', running: loadingTitleWrapper('Writing') },
+	'Delete': { done: 'Deleted', proposed: 'Delete', running: loadingTitleWrapper('Deleting') },
+	'WebFetch': { done: 'Read page', proposed: 'Read page', running: loadingTitleWrapper('Reading page') },
+	'WebSearch': { done: 'Searched web', proposed: 'Search web', running: loadingTitleWrapper('Searching web') },
 	'Shell': { done: 'Ran', proposed: 'Run', running: loadingTitleWrapper('Running') },
 	'AwaitShell': { done: 'Polled', proposed: 'Await', running: loadingTitleWrapper('Awaiting') },
 

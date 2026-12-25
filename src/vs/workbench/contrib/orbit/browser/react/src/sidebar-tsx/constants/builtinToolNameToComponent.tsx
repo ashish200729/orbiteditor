@@ -10,6 +10,8 @@ import { BuiltinToolName } from '../../../../../common/toolsServiceTypes.js';
 
 import { useAccessor, useChatThreadsStreamState, useToolProgressOverlay } from '../../util/services.js';
 import { getTitle, toolNameToDesc, getToolStatusIconMeta } from './toolHelpers.js';
+import { webPageLabel } from '../../../../../common/webTools.js';
+import { ToolMessage } from '../../../../../common/chatThreadServiceTypes.js';
 import { ToolHeaderWrapper, ToolHeaderParams } from '../components/toolHeaders/ToolHeaderWrapper.js';
 import { loadingTitleWrapper } from './toolTitles.js';
 import { ToolChildrenWrapper } from '../components/toolWrappers/ToolChildrenWrapper.js';
@@ -40,6 +42,23 @@ export const resolveBuiltinToolComponentName = (toolName: string): BuiltinToolNa
 		return LEGACY_TOOL_NAME_MAP[toolName]
 	}
 	return toolName as BuiltinToolName
+}
+
+/** Header props for a tool whose row needs no more than its title, subject and error. */
+const simpleToolRow = (toolMessage: ToolMessage<'Delete' | 'WebFetch' | 'WebSearch'>, accessor: ReturnType<typeof useAccessor>): ToolHeaderParams => {
+	const { desc1, desc1Info } = toolNameToDesc(toolMessage.name, 'params' in toolMessage ? toolMessage.params : undefined, accessor, toolMessage.rawParams)
+	const statusIconMeta = getToolStatusIconMeta(toolMessage)
+	const isError = toolMessage.type === 'tool_error'
+	return {
+		title: getTitle(toolMessage),
+		desc1: isError ? String(toolMessage.result) : desc1,
+		desc1Info,
+		isError,
+		isRejected: toolMessage.type === 'rejected',
+		isRunning: toolMessage.type === 'running_now',
+		icon: statusIconMeta?.icon,
+		iconTooltip: statusIconMeta?.tooltip,
+	}
 }
 
 export const builtinToolNameToComponent: { [T in BuiltinToolName]: { resultWrapper: ResultWrapper<T>, } } = {
@@ -366,6 +385,53 @@ export const builtinToolNameToComponent: { [T in BuiltinToolName]: { resultWrapp
 		resultWrapper: (params) => {
 			return <EditTool {...params} toolMessage={params.toolMessage as any} />
 		}
+	},
+
+	'Delete': {
+		resultWrapper: ({ toolMessage, compact }) => {
+			const accessor = useAccessor()
+			if (toolMessage.type === 'tool_request') return null
+			return <ToolHeaderWrapper {...simpleToolRow(toolMessage, accessor)} compact={compact} />
+		},
+	},
+
+	// ---
+
+	'WebFetch': {
+		resultWrapper: ({ toolMessage, compact }) => {
+			const accessor = useAccessor()
+			if (toolMessage.type === 'tool_request') return null
+			const row = simpleToolRow(toolMessage, accessor)
+			if (toolMessage.type === 'success') {
+				const { result, params } = toolMessage
+				if (result.redirectedTo) { row.info = `Redirects to ${webPageLabel(result.redirectedTo)}` }
+				else if (result.title) { row.info = result.title }
+				row.onClick = () => { accessor.get('ICommandService').executeCommand('vscode.open', URI.parse(params.url)) }
+			}
+			return <ToolHeaderWrapper {...row} compact={compact} />
+		},
+	},
+	'WebSearch': {
+		resultWrapper: ({ toolMessage, compact }) => {
+			const accessor = useAccessor()
+			if (toolMessage.type === 'tool_request') return null
+			const row = simpleToolRow(toolMessage, accessor)
+			if (toolMessage.type === 'success') {
+				const { results } = toolMessage.result
+				row.numResults = results.length
+				if (results.length > 0) {
+					row.desc1 = <ToolHoverPreview
+						label={row.desc1}
+						items={results.map(({ title, url }) => ({
+							name: <>{title} <span className='opacity-60'>{webPageLabel(url)}</span></>,
+							onClick: () => { accessor.get('ICommandService').executeCommand('vscode.open', URI.parse(url)) },
+						}))}
+						totalCount={results.length}
+					/>
+				}
+			}
+			return <ToolHeaderWrapper {...row} compact={compact} />
+		},
 	},
 
 	// ---

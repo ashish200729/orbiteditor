@@ -115,5 +115,7 @@ export type DiffAreaSnapshotEntry<DiffAreaType extends DiffArea = DiffArea> = Pi
 export type VoidFileSnapshot = {
 	snapshottedDiffAreaOfId: Record<string, DiffAreaSnapshotEntry>;
 	entireFileCode: string;
+	/** False when the file did not exist, so restoring the snapshot means deleting it. */
+	existed?: boolean;
 }
 

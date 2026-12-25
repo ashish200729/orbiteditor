@@ -7,6 +7,7 @@ import React from 'react';
 import { CircleAlert, AlertTriangle, X } from 'lucide-react';
 import { URI } from '../../../../../../../../base/common/uri.js';
 import { ChatMessage } from '../../../../../common/chatThreadServiceTypes.js';
+import { webPageLabel } from '../../../../../common/webTools.js';
 import { BuiltinToolName, BuiltinToolCallParams } from '../../../../../common/toolsServiceTypes.js';
 import { builtinToolNames, isLLMHiddenBuiltinToolName, resolveBuiltinToolNameLoose } from '../../../../../common/prompt/prompts.js';
 import { RawToolParamsObj } from '../../../../../common/sendLLMMessageTypes.js';
@@ -256,6 +257,12 @@ export const toolNameToDesc = (toolName: string, _toolParams: BuiltinToolCallPar
 					}
 					return { desc1: '' }
 				},
+				'Delete': () => {
+					const path = typeof rawParams.path === 'string' ? rawParams.path : ''
+					return { desc1: getBasename(path), desc1Info: path }
+				},
+				'WebFetch': () => ({ desc1: typeof rawParams.url === 'string' ? webPageLabel(rawParams.url) : '' }),
+				'WebSearch': () => ({ desc1: typeof rawParams.query === 'string' ? `"${rawParams.query}"` : '' }),
 				'Shell': () => {
 					const command = rawParams.command as string | undefined
 					return { desc1: command ? `"${command}"` : '' }
@@ -412,6 +419,18 @@ export const toolNameToDesc = (toolName: string, _toolParams: BuiltinToolCallPar
 				desc1: getBasename(filePath.fsPath),
 				desc1Info: getRelative(filePath, accessor),
 			}
+		},
+		'Delete': () => {
+			const { path } = _toolParams as BuiltinToolCallParams['Delete']
+			return path ? { desc1: getBasename(path.fsPath), desc1Info: getRelative(path, accessor) } : { desc1: '' }
+		},
+		'WebFetch': () => {
+			const { url } = _toolParams as BuiltinToolCallParams['WebFetch']
+			return { desc1: webPageLabel(url), desc1Info: url }
+		},
+		'WebSearch': () => {
+			const { query } = _toolParams as BuiltinToolCallParams['WebSearch']
+			return { desc1: `"${query}"` }
 		},
 		'Shell': () => {
 			const toolParams = _toolParams as BuiltinToolCallParams['Shell']

@@ -32,7 +32,6 @@ import { IMetricsService } from '../common/metricsService.js';
 import { shorten } from '../../../../base/common/labels.js';
 import { IVoidModelService } from '../common/orbitModelService.js';
 import { findLast, findLastIdx } from '../../../../base/common/arraysFind.js';
-import { IEditCodeService } from './editCodeServiceInterface.js';
 import { VoidFileSnapshot } from '../common/editCodeServiceTypes.js';
 import { INotificationService, Severity } from '../../../../platform/notification/common/notification.js';
 import { truncate } from '../../../../base/common/strings.js';
@@ -60,9 +59,10 @@ import { applyTodoWrite, normalizeTodoList, todoListsEqual } from '../common/tod
 import { getActiveWindow } from '../../../../base/browser/dom.js';
 import { findThreadComposerInWindow, focusInConnectedWindow } from './connectedWindowDom.js';
 import { getPathAccessApprovalReason } from '../common/agentToolSecurity.js';
+import { isWebFetchHostAllowed } from '../common/webTools.js';
+import { IFileCheckpointService } from './fileCheckpointService.js';
 import { cloneQueuedTextQuotes, cloneStagingSelection, queuedUserMessagesEqual, type QueuedUserMessage } from '../common/messageQueueHelpers.js';
 import { appendTextQuotesToPrompt } from '../common/textQuoteAttachments.js';
-import { resolveShellWorkingDirectory } from '../common/shellToolHelpers.js';
 import { assertNoWorkspaceSymlinkTraversal } from '../common/agentPathSecurity.js';
 
 export type { QueuedUserMessage } from '../common/messageQueueHelpers.js';
@@ -456,6 +456,8 @@ export interface IChatThreadService {
 
 	/** Whether `uri` is contained in the thread's effective workspace (agent workspace or IDE). */
 	isUriInsideThreadWorkspace(threadId: string, uri: URI): boolean;
+	/** Record a file on the thread's current checkpoint before a tool changes it. */
+	snapshotFileBeforeEdit(threadId: string, uri: URI): Promise<void>;
 
 	/** True when any thread scoped to this workspace (or No Repo when null) is currently running. */
 	hasRunningThreadInWorkspace(agentWorkspaceId: string | null): boolean;
@@ -696,7 +698,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		@IVoidSettingsService private readonly _settingsService: IVoidSettingsService,
 		@ILanguageFeaturesService private readonly _languageFeaturesService: ILanguageFeaturesService,
 		@IMetricsService private readonly _metricsService: IMetricsService,
-		@IEditCodeService private readonly _editCodeService: IEditCodeService,
+		@IFileCheckpointService private readonly _fileCheckpointService: IFileCheckpointService,
 		@INotificationService private readonly _notificationService: INotificationService,
 		@IConvertToLLMMessageService private readonly _convertToLLMMessagesService: IConvertToLLMMessageService,
 		@IWorkspaceContextService private readonly _workspaceContextService: IWorkspaceContextService,
@@ -817,9 +819,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 			}
 		}));
 
-		this._register(this._toolsService.onShellNotify(({ shellId, matchedText, reason }) => {
-			const threadId = this.state.currentThreadId;
-			if (!threadId) return;
+		this._register(this._toolsService.onShellNotify(({ shellId, threadId, matchedText, reason }) => {
 			if (this.streamState[threadId]?.isRunning) return;
 			if (!this.state.allThreads[threadId]) return;
 
@@ -2065,12 +2065,9 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		const effectiveToolName = builtinToolName ?? toolName
 		const isBuiltInTool = !!builtinToolName
 		const effectiveMcpServerName = isBuiltInTool ? undefined : (mcpServerName ?? mcpTool?.mcpServerName)
-		const attachEditToolSnapshot = () => {
-			if (builtinToolName === 'StrReplace') {
-				this._attachToolSnapshotToLatestCheckpoint({ threadId, uri: (toolParams as BuiltinToolCallParams['StrReplace']).path })
-			}
-			else if (builtinToolName === 'Write') {
-				this._attachToolSnapshotToLatestCheckpoint({ threadId, uri: (toolParams as BuiltinToolCallParams['Write']).path })
+		const attachEditToolSnapshot = async () => {
+			if (builtinToolName === 'StrReplace' || builtinToolName === 'Write' || builtinToolName === 'Delete') {
+				await this.snapshotFileBeforeEdit(threadId, (toolParams as BuiltinToolCallParams['StrReplace' | 'Write' | 'Delete']).path)
 			}
 		}
 
@@ -2084,16 +2081,13 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 			// 1. validate tool params
 			try {
 				if (builtinToolName) {
-					const params = this._toolsService.validateParams[builtinToolName](opts.unvalidatedToolParams)
-					toolParams = builtinToolName === 'Shell'
-						? {
-							...params as BuiltinToolCallParams['Shell'],
-							workingDirectory: resolveShellWorkingDirectory(
-								(params as BuiltinToolCallParams['Shell']).workingDirectory,
-								this._getFolderUrisForThread(threadId)[0]?.fsPath,
-							),
-						}
-						: params
+					// Relative paths are resolved in this thread's workspace.
+					this._toolsService.currentToolThreadId = threadId
+					try {
+						toolParams = this._toolsService.validateParams[builtinToolName](opts.unvalidatedToolParams)
+					} finally {
+						this._toolsService.currentToolThreadId = null
+					}
 				}
 				else {
 					toolParams = opts.unvalidatedToolParams
@@ -2110,7 +2104,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 				return {}
 			}
 			// once validated, record the snapshot for any mutating tool on the current checkpoint
-			attachEditToolSnapshot()
+			await attachEditToolSnapshot()
 
 			// AskQuestion always pauses for user input (no autoApprove)
 			if (builtinToolName === 'AskQuestion') {
@@ -2153,6 +2147,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 				&& !isOrbitBrowserCdp
 			if (approvalType && !isApprovalExemptOrbitBrowserTool) {
 				const autoApprove = this._settingsService.state.globalSettings.autoApprove[approvalType]
+					|| (builtinToolName === 'WebFetch' && isWebFetchHostAllowed((toolParams as BuiltinToolCallParams['WebFetch']).url, this._settingsService.state.globalSettings.webFetchAllowedHosts))
 				const forceApproval = ((builtinToolName === 'Shell'
 					&& (toolParams as BuiltinToolCallParams['Shell']).requestSmartModeApproval === true)
 					|| isOrbitBrowserCdp)
@@ -2171,7 +2166,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 			toolParams = opts.validatedParams
 
 			// preapproved path still needs to record the pre-edit snapshot
-			attachEditToolSnapshot()
+			await attachEditToolSnapshot()
 
 			if (builtinToolName === 'AskQuestion') {
 				throw new Error('AskQuestion cannot run on the preapproved path — use submitAskQuestionAnswer or skipAskQuestion')
@@ -2912,7 +2907,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 			const { voidFileSnapshot: oldVoidFileSnapshot } = res
 
 			// if there was any change to the str or diffAreaSnapshot, update. rough approximation of equality, oldDiffAreasSnapshot === diffAreasSnapshot is not perfect
-			const voidFileSnapshot = this._editCodeService.getVoidFileSnapshot(URI.file(fsPath))
+			const voidFileSnapshot = this._fileCheckpointService.current(URI.file(fsPath))
 			if (oldVoidFileSnapshot === voidFileSnapshot) continue
 			voidFileSnapshotOfURI[fsPath] = voidFileSnapshot
 		}
@@ -2945,7 +2940,10 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		return idx === undefined ? null : idx
 	}
 
-	private _attachToolSnapshotToLatestCheckpoint({ threadId, uri }: { threadId: string, uri: URI }) {
+	/** Record a file on the current checkpoint before a tool changes it, so that restoring the checkpoint brings it back. */
+	async snapshotFileBeforeEdit(threadId: string, uri: URI): Promise<void> {
+		const snapshot = await this._fileCheckpointService.capture(uri).catch(() => undefined)
+		if (!snapshot) return
 		const thread = this.state.allThreads[threadId]
 		if (!thread) return
 
@@ -2958,7 +2956,6 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		// if we already recorded a snapshot for this file on this checkpoint, keep the earliest one
 		if (checkpoint.voidFileSnapshotOfURI[uri.fsPath] !== undefined) return
 
-		const snapshot = this._editCodeService.getVoidFileSnapshot(uri)
 		const updatedCheckpoint: CheckpointEntry = {
 			...checkpoint,
 			voidFileSnapshotOfURI: {
@@ -3095,7 +3092,7 @@ We only need to do it for files that were edited since `to`, ie files between to
 					if (!res) continue
 					const { voidFileSnapshot } = res
 					if (!voidFileSnapshot) continue
-					this._editCodeService.restoreVoidFileSnapshot(URI.file(fsPath), voidFileSnapshot)
+					void this._fileCheckpointService.restore(URI.file(fsPath), voidFileSnapshot).catch(error => this._notificationService.error(`Could not restore ${fsPath}: ${getErrorMessage(error)}`))
 					break
 				}
 			}
@@ -3129,7 +3126,7 @@ We only need to do it for files that were edited since `from`, ie files between 
 					if (!res) continue
 					const { voidFileSnapshot } = res
 					if (!voidFileSnapshot) continue
-					this._editCodeService.restoreVoidFileSnapshot(URI.file(fsPath), voidFileSnapshot)
+					void this._fileCheckpointService.restore(URI.file(fsPath), voidFileSnapshot).catch(error => this._notificationService.error(`Could not restore ${fsPath}: ${getErrorMessage(error)}`))
 					break
 				}
 			}

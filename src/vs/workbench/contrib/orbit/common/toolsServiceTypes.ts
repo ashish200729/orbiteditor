@@ -5,10 +5,14 @@ import { RawMCPToolCall } from './mcpServiceTypes.js';
 import { builtinTools } from './prompt/prompts.js';
 import { RawToolParamsObj } from './sendLLMMessageTypes.js';
 import { SemanticSearchResult } from './semanticRetrievalTypes.js';
+import { WebFetchResult, WebSearchResult } from './webTools.js';
 
 
 
 export type LintErrorItem = { code: string, message: string, startLineNumber: number, endLineNumber: number }
+
+/** `isPending`: the checker was still starting, so an empty list is not a clean bill of health. */
+export type LintResult = { lintErrors: LintErrorItem[] | null, isPending?: boolean }
 
 export type GrepOutputMode = 'content' | 'files_with_matches' | 'count'
 
@@ -24,11 +28,14 @@ export type GrepFileResult = {
 	lines?: GrepContentLine[];
 }
 
-export const approvalTypeOfBuiltinToolName: Partial<{ [T in BuiltinToolName]?: 'edits' | 'terminal' | 'MCP tools' }> = {
+export const approvalTypeOfBuiltinToolName: Partial<{ [T in BuiltinToolName]?: 'edits' | 'terminal' | 'web' | 'MCP tools' }> = {
 	'StrReplace': 'edits',
 	'Write': 'edits',
+	'Delete': 'edits',
 	'Shell': 'terminal',
 	'AwaitShell': 'terminal',
+	'WebFetch': 'web',
+	'WebSearch': 'web',
 }
 
 
@@ -61,6 +68,10 @@ export type BuiltinToolCallParams = {
 	// ---
 	'StrReplace': { path: URI, oldString: string, newString: string, replaceAll: boolean },
 	'Write': { path: URI, contents: string },
+	'Delete': { path: URI },
+	// ---
+	'WebFetch': { url: string },
+	'WebSearch': { query: string },
 	// ---
 	'Shell': {
 		command: string;
@@ -75,6 +86,8 @@ export type BuiltinToolCallParams = {
 		shellId: string | null;
 		blockUntilMs: number;
 		pattern: string | null;
+		/** Stop the command instead of waiting for it. */
+		kill?: boolean;
 	},
 	// ---
 	'TodoWrite': { todos: TodoWriteItem[], merge: boolean },
@@ -102,10 +115,14 @@ export type BuiltinToolResultType = {
 	'Glob': { uris: URI[], hasNextPage: boolean, totalMatches: number, mtimeSortTruncated: boolean },
 	'Grep': { output: string, results: GrepFileResult[], totalMatchCount: number, shownMatchCount: number, totalFileCount: number, shownFileCount: number, truncated: boolean, outputMode: GrepOutputMode },
 	'CodebaseSearch': SemanticSearchResult,
-	'read_lint_errors': { lintErrors: LintErrorItem[] | null },
+	'read_lint_errors': LintResult,
 	// ---
-	'StrReplace': Promise<{ lintErrors: LintErrorItem[] | null }>,
-	'Write': Promise<{ lintErrors: LintErrorItem[] | null }>,
+	'StrReplace': Promise<LintResult & { occurrences?: number }>,
+	'Write': Promise<LintResult & { didCreateFile?: boolean }>,
+	'Delete': { movedToTrash: boolean },
+	// ---
+	'WebFetch': WebFetchResult,
+	'WebSearch': WebSearchResult,
 	// ---
 	'Shell': {
 		kind: 'done' | 'timeout' | 'backgrounded';
@@ -165,7 +182,7 @@ export interface IToolsService {
 	validateParams: ValidateBuiltinParams;
 	callTool: CallBuiltinTool;
 	stringOfResult: BuiltinToolResultToString;
-	readonly onShellNotify: Event<{ shellId: string; matchedText: string; reason: string }>;
+	readonly onShellNotify: Event<{ shellId: string; threadId: string; matchedText: string; reason: string }>;
 	currentShellThreadId: string | null;
 	/**
 	 * The id of the thread whose tool call is currently executing. Used by
