@@ -69,6 +69,11 @@ export class MCPChannel implements IServerChannel<string> {
 		switch (command) {
 			case 'setServers': return this.setServers(ctx, params) as T;
 			case 'callTool': return await this.callTool(params, token) as T;
+			case 'restartServer': {
+				const server = this.servers.get(params.serverName);
+				if (server?.isOn) { void server.connection.start(); }
+				return undefined as T;
+			}
 			case 'authenticateMCPServer': return await this.authenticate(params.serverName) as T;
 			case 'forgetSignIn':
 				if (URL.canParse(params.url)) { clearStoredMcpTokens(params.serverName, new URL(params.url)); }

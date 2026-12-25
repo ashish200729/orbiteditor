@@ -66,6 +66,8 @@ type Live = { client: Client; originalNameOf: Map<string, string>; since: number
 export class McpServerConnection {
 	private state: MCPServer;
 	private live: Live | undefined;
+	/** Still offered to the model while the server restarts: a call waits for it. */
+	private lastTools: MCPTool[] = [];
 	/** Every start and stop takes a new number. Work that belongs to an older one is discarded. */
 	private generation = 0;
 	private failedAttempts = 0;
@@ -99,13 +101,14 @@ export class McpServerConnection {
 
 	// ---- lifecycle -----------------------------------------------------------------------
 
+	/** Connect, or connect again. */
 	async start(): Promise<void> {
 		const generation = ++this.generation;
 		clearTimeout(this.reconnectTimer);
 		await this.closeClient();
 		if (generation !== this.generation) { return; }
 		if (this.settled.isSettled) { this.settled = new DeferredPromise(); }
-		this.setState({ status: 'loading', tools: [], command: this.commandText() });
+		this.setState({ status: 'loading', tools: this.lastTools, command: this.commandText() });
 		const stderr = { text: '' };
 		try {
 			const { client, tools } = await this.connect(stderr, generation);
@@ -124,6 +127,7 @@ export class McpServerConnection {
 	async stop(): Promise<void> {
 		this.generation++;
 		clearTimeout(this.reconnectTimer);
+		this.lastTools = [];
 		await this.closeClient();
 		this.setState({ status: 'offline', tools: [], command: this.commandText() });
 	}
@@ -135,6 +139,7 @@ export class McpServerConnection {
 	}
 
 	private onStartFailed(error: unknown, stderr: string): void {
+		this.lastTools = [];
 		if (error instanceof UnauthorizedError) {
 			// Only offer to sign in when no static credentials are configured. With an API key in place, a 401
 			// means that the key is wrong, and that is a real error.
@@ -155,10 +160,12 @@ export class McpServerConnection {
 		const delay = RECONNECT_DELAYS_MS[this.failedAttempts++];
 		const details = stderr.trim() ? `\n${stderr.trim()}` : '';
 		if (delay === undefined) {
-			this.setState({ status: 'error', error: `The server keeps stopping. Turn it off and on to try again.${details}`, command: this.commandText() });
+			this.lastTools = [];
+			this.setState({ status: 'error', error: `The server keeps stopping. Retry it from the MCP settings.${details}`, command: this.commandText() });
 			return;
 		}
-		this.setState({ status: 'error', error: `The server stopped. Restarting it in ${delay / 1000} s.${details}`, command: this.commandText() });
+		if (this.settled.isSettled) { this.settled = new DeferredPromise(); }
+		this.setState({ status: 'loading', tools: this.lastTools, error: `The server stopped. Restarting it in ${delay / 1000} s.${details}`, command: this.commandText() });
 		this.reconnectTimer = setTimeout(() => { void this.start(); }, delay);
 	}
 
@@ -232,7 +239,8 @@ export class McpServerConnection {
 		if (!this.live) { return; }
 		this.live.originalNameOf = assignMcpToolNames(this.name, tools.map(tool => tool.name));
 		const nameOf = new Map([...this.live.originalNameOf].map(([name, original]) => [original, name]));
-		this.setState({ status: 'success', tools: tools.map(tool => ({ ...tool, name: nameOf.get(tool.name)! })), command: this.commandText() });
+		this.lastTools = tools.map(tool => ({ ...tool, name: nameOf.get(tool.name)! }));
+		this.setState({ status: 'success', tools: this.lastTools, command: this.commandText() });
 	}
 
 	// ---- tools ---------------------------------------------------------------------------
@@ -265,7 +273,7 @@ export class McpServerConnection {
 				await this.start();
 				if (this.live) { return run(this.live); }
 			}
-			throw this.live || signal.aborted ? error : new Error(`The server stopped while the tool was running. ${this.unavailableText()}`);
+			throw this.live || signal.aborted ? error : new Error(`The server stopped while the tool was running. ${this.state.error ?? ''}`.trim());
 		}
 	}
 

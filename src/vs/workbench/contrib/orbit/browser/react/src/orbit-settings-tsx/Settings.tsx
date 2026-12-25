@@ -24,6 +24,7 @@ import { getModelCapabilities, modelOverrideKeys, ModelOverrides } from '../../.
 import { TransferEditorType, TransferFilesInfo } from '../../../extensionTransferTypes.js';
 import { MCPServer } from '../../../../common/mcpServiceTypes.js';
 import { useMCPServiceState } from '../util/services.js';
+import { McpToolToggles, WebToolsSettings } from './ToolSettings.js';
 import { OPT_OUT_KEY } from '../../../../common/storageKeys.js';
 import { StorageScope, StorageTarget } from '../../../../../../../platform/storage/common/storage.js';
 import { consumePendingOrbitSettingsTab } from '../../../orbitSettingsNavigation.js';
@@ -952,10 +953,8 @@ const MCPServerComponent = ({ name, server }: { name: string, server: MCPServer 
 	const accessor = useAccessor();
 	const mcpService = accessor.get('IMCPService');
 
-	const voidSettings = useSettingsState()
-	const isOn = voidSettings.mcpUserStateOfName[name]?.isOn
-
-	const removeUniquePrefix = (name: string) => name.split('_').slice(1).join('_')
+	// Built-in servers are not in the map: they have their own switch and are listed only while they run.
+	const isOn = useMCPServiceState().isOnOfName[name] ?? server.status !== 'offline'
 
 	return (
 		<div className={`@@provider-card my-2${server.status === 'success' ? ' @@configured' : ''}`}>
@@ -968,32 +967,13 @@ const MCPServerComponent = ({ name, server }: { name: string, server: MCPServer 
 					<VoidSwitch
 						value={isOn ?? false}
 						size='xs'
-						disabled={server.status === 'error'}
 						onChange={() => mcpService.toggleServerIsOn(name, !isOn)}
 					/>
 				</div>
 
 				{isOn && (
 					<div className="mt-3">
-						<div className="flex flex-wrap gap-2 max-h-32 overflow-y-auto">
-							{(server.tools ?? []).length > 0 ? (
-								(server.tools ?? []).map((tool: { name: string; description?: string }) => (
-									<span
-										key={tool.name}
-										className="px-2 py-0.5 text-void-fg-3 rounded text-xs"
-										style={{ background: 'color-mix(in srgb, var(--void-fg-1) 5%, transparent)' }}
-
-										data-tooltip-id='void-tooltip'
-										data-tooltip-content={tool.description || ''}
-										data-tooltip-class-name='void-max-w-[300px]'
-									>
-										{removeUniquePrefix(tool.name)}
-									</span>
-								))
-							) : (
-								<span className="text-xs text-void-fg-3">No tools available</span>
-							)}
-						</div>
+						<McpToolToggles name={name} server={server} />
 					</div>
 				)}
 
@@ -1022,12 +1002,7 @@ const MCPServersList = () => {
 	const mcpServiceState = useMCPServiceState()
 
 	let content: React.ReactNode
-	if (mcpServiceState.error) {
-		content = <div className="text-void-fg-3 text-sm mt-2">
-			{mcpServiceState.error}
-		</div>
-	}
-	else {
+	{
 		const entries = Object.entries(mcpServiceState.mcpServerOfName)
 		if (entries.length === 0) {
 			content = <div className="text-void-fg-3 text-sm mt-2">
@@ -1041,7 +1016,10 @@ const MCPServersList = () => {
 		}
 	}
 
-	return <div className="my-2">{content}</div>
+	return <div className="my-2">
+		{mcpServiceState.error && <WarningBox className='whitespace-pre-wrap' text={mcpServiceState.error} />}
+		{content}
+	</div>
 };
 
 // Settings Section Component (Cursor-style)
@@ -1562,6 +1540,7 @@ export const Settings = () => {
 														switch(type) {
 															case 'edits': return 'Auto-approve Code Edits';
 															case 'terminal': return 'Auto-approve Terminal Commands';
+															case 'web': return 'Auto-approve Web Access';
 															case 'MCP tools': return 'Auto-approve MCP Tools';
 															default: return `Auto-approve ${type}`;
 														}
@@ -1571,6 +1550,7 @@ export const Settings = () => {
 														switch(type) {
 															case 'edits': return 'Allow the AI to make code changes without confirmation';
 															case 'terminal': return 'Allow the AI to run terminal commands without confirmation';
+															case 'web': return 'Allow the AI to read any public web page and search the web without confirmation';
 															case 'MCP tools': return 'Allow the AI to use MCP tools without confirmation';
 															default: return `Automatically approve ${type} actions`;
 														}
@@ -1633,6 +1613,8 @@ export const Settings = () => {
 							onChange={(newVal) => voidSettingsService.setGlobalSetting('browserAutomationEnabled', newVal)}
 						/>
 					</SettingsCell>
+
+					<WebToolsSettings />
 
 					<SemanticSearchSettings />
 

@@ -25,9 +25,7 @@ import {
 	cosineSimilarity,
 	lexicalBoost,
 	looksLikeBinaryContent,
-	matchesSemanticIgnore,
 	normalizeEmbedding,
-	parseSemanticIgnore,
 	SEMANTIC_INDEX_SCHEMA_VERSION,
 	SEMANTIC_MAX_FILE_BYTES,
 	SEMANTIC_MAX_FILES,
@@ -36,6 +34,7 @@ import {
 	shouldIndexSemanticPath,
 } from '../common/semanticRetrievalHelpers.js';
 import { SemanticChunk, SemanticIndexStatus, SemanticSearchResult } from '../common/semanticRetrievalTypes.js';
+import { AGENT_IGNORE_FILE_NAMES, loadAgentIgnore } from '../common/agentIgnore.js';
 import { SemanticVectorIndex } from '../common/semanticVectorIndex.js';
 import { IAgentProjectWorkspaceService } from './agentProjectWorkspaceService.js';
 import { assertNoWorkspaceSymlinkTraversal } from '../common/agentPathSecurity.js';
@@ -117,7 +116,7 @@ export class SemanticRetrievalService extends Disposable implements ISemanticRet
 		this._register(this.fileService.onDidFilesChange(event => {
 			if (!this.settingsService.state.globalSettings.semanticSearchEnabled || !this.indexRoots().some(folder => event.affects(folder))) return;
 			const resources = [...event.rawAdded, ...event.rawUpdated, ...event.rawDeleted];
-			if (resources.some(resource => resource.path.endsWith('/.orbitignore'))) this.fullRebuildScheduled = true;
+			if (resources.some(resource => AGENT_IGNORE_FILE_NAMES.some(name => resource.path.endsWith(`/${name}`)))) this.fullRebuildScheduled = true;
 			else for (const resource of resources) this.pendingChangedResources.set(resource.toString(), resource);
 			this.changeScheduler.schedule();
 		}));
@@ -374,15 +373,6 @@ export class SemanticRetrievalService extends Disposable implements ISemanticRet
 		return this.indexRoots().find(folder => relativePath(folder, uri) !== undefined);
 	}
 
-	private async isIgnoredByOrbitFile(uri: URI, root: URI): Promise<boolean> {
-		try {
-			const ignoreFile = URI.joinPath(root, '.orbitignore');
-			await assertNoWorkspaceSymlinkTraversal(ignoreFile, [root], candidate => this.fileService.stat(candidate));
-			const patterns = parseSemanticIgnore((await this.fileService.readFile(ignoreFile)).value.toString());
-			return matchesSemanticIgnore(relativePath(root, uri) ?? '', patterns);
-		} catch { return false; }
-	}
-
 	private async updateResources(resources: URI[]): Promise<void> {
 		const generation = ++this.generation;
 		this.abortController?.abort();
@@ -404,7 +394,7 @@ export class SemanticRetrievalService extends Disposable implements ISemanticRet
 				recentFiles.unshift(displayPath);
 				if (recentFiles.length > 4) recentFiles.pop();
 				this.reportProgress({ state: 'indexing', phase: 'embedding', operation: 'incremental', progress: resources.length ? processedFiles / resources.length * 100 : 100, processedFiles, totalFiles: resources.length, currentFile: displayPath, recentFiles: [...recentFiles], indexedFiles: this.indexedFiles, indexedChunks: this.chunks.length + replacement.length, startedAt, lastIndexedAt: this.status.lastIndexedAt }, processedFiles === 0);
-				if (!root || !shouldIndexSemanticPath(uri) || await this.isIgnoredByOrbitFile(uri, root)) {
+				if (!root || !shouldIndexSemanticPath(uri) || (await loadAgentIgnore(this.fileService, [root]))(uri)) {
 					processedFiles++;
 					continue;
 				}
@@ -500,19 +490,12 @@ export class SemanticRetrievalService extends Disposable implements ISemanticRet
 		try {
 			const query = this.queryBuilder.file(workspaceFolders, { includePattern: '**/*', maxResults: SEMANTIC_MAX_FILES, ignoreSymlinks: true });
 			const result = await this.searchService.fileSearch(query, CancellationToken.None);
-			const ignoreByFolder = new Map<string, string[]>();
-			for (const folder of workspaceFolders) {
-				try {
-					const ignoreFile = URI.joinPath(folder, '.orbitignore');
-					await assertNoWorkspaceSymlinkTraversal(ignoreFile, [folder], candidate => this.fileService.stat(candidate));
-					ignoreByFolder.set(folder.toString(), parseSemanticIgnore((await this.fileService.readFile(ignoreFile)).value.toString()));
-				} catch { ignoreByFolder.set(folder.toString(), []); }
-			}
+			const isIgnored = await loadAgentIgnore(this.fileService, workspaceFolders);
 			const uris = result.results.map(item => item.resource).filter(uri => {
 				if (!shouldIndexSemanticPath(uri)) return false;
 				const root = workspaceFolders.find(folder => relativePath(folder, uri) !== undefined);
 				if (!root) return false;
-				return !matchesSemanticIgnore(relativePath(root, uri) ?? '', ignoreByFolder.get(root.toString()) ?? []);
+				return !isIgnored(uri);
 			});
 			this.reportProgress({ state: 'indexing', phase: 'embedding', operation: 'full', progress: 0, processedFiles: 0, totalFiles: uris.length, indexedFiles: 0, indexedChunks: 0, startedAt, lastIndexedAt: previousLastIndexedAt }, true);
 			const existing = new Map(this.chunks.map(chunk => [`${chunk.uri.toString()}:${chunk.contentHash}:${chunk.startLine}`, chunk]));

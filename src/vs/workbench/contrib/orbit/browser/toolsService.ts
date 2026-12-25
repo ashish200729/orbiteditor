@@ -18,7 +18,7 @@ import { QueryBuilder } from '../../../services/search/common/queryBuilder.js'
 import { ISearchService } from '../../../services/search/common/search.js'
 import { IEditCodeService } from './editCodeServiceInterface.js'
 import { ITerminalToolService } from './terminalToolService.js'
-import { LintErrorItem, LintResult, BuiltinToolCallParams, IToolsService, ValidateBuiltinParams, CallBuiltinTool, BuiltinToolResultToString } from '../common/toolsServiceTypes.js'
+import { LintErrorItem, LintResult, BuiltinToolCallParams, IToolsService, ValidateBuiltinParams, CallBuiltinTool, BuiltinToolResultToString, BuiltinToolResultType } from '../common/toolsServiceTypes.js'
 import { TodoWriteItem } from '../common/chatThreadServiceTypes.js'
 import { IVoidModelService } from '../common/orbitModelService.js'
 import { IVoidCommandBarService } from './orbitCommandBarService.js'
@@ -814,7 +814,8 @@ export class ToolsService implements IToolsService {
 					assertSaved(path, 'StrReplace');
 					return plan.occurrences;
 				});
-				return { result: finishEdit(path, threadId).then(lint => ({ ...lint, occurrences })) };
+				const result: BuiltinToolResultType['StrReplace'] = finishEdit(path, threadId).then(lint => ({ ...lint, occurrences }));
+				return { result };
 			},
 
 			Write: async ({ path, contents }) => {
@@ -842,7 +843,8 @@ export class ToolsService implements IToolsService {
 					}
 					return !exists;
 				});
-				return { result: finishEdit(path, threadId).then(lint => ({ ...lint, didCreateFile })) };
+				const result: BuiltinToolResultType['Write'] = finishEdit(path, threadId).then(lint => ({ ...lint, didCreateFile }));
+				return { result };
 			},
 
 			Delete: async ({ path }) => {

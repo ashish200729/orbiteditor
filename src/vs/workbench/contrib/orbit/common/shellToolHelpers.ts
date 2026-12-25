@@ -19,6 +19,23 @@ import { looksLikeInteractivePrompt } from './shellOutput.js';
 /** Main process channel that ends the processes of an agent terminal. */
 export const PROCESS_TREE_CHANNEL = 'void-channel-process-tree';
 
+/** Every process below `pid`, deepest first, so that a parent cannot restart a child that was just ended. */
+export function descendantsOf(pid: number, parents: ReadonlyMap<number, number>): number[] {
+	const childrenOf = new Map<number, number[]>();
+	for (const [child, parent] of parents) {
+		if (child !== parent) { childrenOf.set(parent, [...childrenOf.get(parent) ?? [], child]); }
+	}
+	const result: number[] = [];
+	for (const queue = [pid]; queue.length > 0;) {
+		const current = queue.shift()!;
+		const children = childrenOf.get(current) ?? [];
+		childrenOf.delete(current); // visit each process once
+		result.unshift(...children);
+		queue.push(...children);
+	}
+	return result;
+}
+
 const isFalsy = (u: unknown) => !u || u === 'null' || u === 'undefined';
 
 export const validateShellStr = (argName: string, value: unknown) => {
@@ -33,7 +50,7 @@ export const validateShellOptionalStr = (argName: string, str: unknown) => {
 };
 
 export const parseOptionalIntInRange = (name: string, raw: unknown, min: number, max: number, dflt: number): number => {
-	if (isFalsy(raw)) return dflt;
+	if (raw !== 0 && isFalsy(raw)) return dflt;
 	const parsed = typeof raw === 'number' ? raw : Number.parseInt(String(raw), 10);
 	if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
 		throw new Error(`Invalid LLM output format: ${name} must be an integer. Full value: ${JSON.stringify(raw)}.`);
@@ -240,6 +257,9 @@ export const stringOfAwaitShellResult = (_params: BuiltinToolCallParams['AwaitSh
 	}
 	if (result.matchedPattern && result.kind !== 'done') {
 		return `${result.result}\nPattern matched after ${result.runningForMs}ms. The command is still running.`;
+	}
+	if (result.kind === 'done' && _params.kill && result.exitCode === undefined) {
+		return `${result.result || '(no output)'}\n(stopped)`;
 	}
 	if (result.kind === 'done') {
 		return `${result.result || '(no output)'}\n(${exitCodeText(result.exitCode)})`;

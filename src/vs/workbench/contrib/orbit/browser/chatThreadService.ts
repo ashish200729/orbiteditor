@@ -3021,21 +3021,24 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		const thread = this.state.allThreads[threadId]
 		if (!thread) return
 		if (thread.state.currCheckpointIdx !== null) return
+		if (this._getLatestCheckpointIdx(threadId) === null) return
 
-		const lastCheckpointIdx = this._getLatestCheckpointIdx(threadId)
-		if (lastCheckpointIdx === null) return
+		// Checkpoints are taken before each user message, so the result of the last answer has none yet. Without
+		// one there is nothing to go back from, and restoring the latest message would do nothing.
+		if (thread.messages[thread.messages.length - 1]?.role !== 'checkpoint') this._addUserCheckpoint({ threadId })
 
-		this._setThreadState(threadId, { currCheckpointIdx: lastCheckpointIdx })
+		this._setThreadState(threadId, { currCheckpointIdx: this._getLatestCheckpointIdx(threadId) })
 	}
 
 	jumpToCheckpointBeforeMessageIdx({ threadId, messageIdx, jumpToUserModified }: { threadId: string, messageIdx: number, jumpToUserModified: boolean }) {
+
+		if (this.streamState[threadId]?.isRunning) return
 
 		// if null, add a new temp checkpoint so user can jump forward again
 		this._makeUsStandOnCheckpoint({ threadId })
 
 		const thread = this.state.allThreads[threadId]
 		if (!thread) return
-		if (this.streamState[threadId]?.isRunning) return
 
 		const c = this._getCheckpointBeforeMessage({ threadId, messageIdx })
 		if (c === undefined) return // should never happen

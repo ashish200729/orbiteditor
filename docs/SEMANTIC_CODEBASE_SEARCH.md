@@ -27,7 +27,9 @@ you accept.
 ## Excluding files
 
 Orbit honors the editor's search exclusions and ignore-file behavior. Add a `.orbitignore`
-file at a workspace root for semantic-index-only exclusions:
+file at a workspace root to keep files out of the semantic index. The agent's file tools (Read,
+Grep, Glob, StrReplace, Write and Delete) refuse these files too, and also the files that a
+`.cursorignore` lists. Shell commands are not restricted.
 
 ```gitignore
 private/

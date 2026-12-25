@@ -59,6 +59,7 @@ export interface IMCPService {
 	readonly _serviceBrand: undefined;
 	/** Opens the mcp.json for the given scope (defaults to user) in the editor. */
 	revealMCPConfigFile(scope?: MCPScope, projectFolderUri?: string): Promise<void>;
+	/** Turning on a server that is on but has failed starts it again. */
 	toggleServerIsOn(serverName: string, isOn: boolean): Promise<void>;
 	/** Offer or withhold one tool. `toolName` may be the prefixed or the plain name. */
 	setToolEnabled(serverName: string, toolName: string, enabled: boolean): void;
@@ -71,8 +72,8 @@ export interface IMCPService {
 
 	/** Add a server to the given scope's mcp.json (creating the file if needed). */
 	addMCPServer(name: string, entry: MCPConfigFileEntryJSON, scope: MCPScope, projectFolderUri?: string): Promise<void>;
-	/** Remove a server from the given scope's mcp.json. */
-	removeMCPServer(name: string, scope: MCPScope, projectFolderUri?: string): Promise<void>;
+	/** Remove a server from the given scope's mcp.json. Returns the removed entry, so that the removal can be undone. */
+	removeMCPServer(name: string, scope: MCPScope, projectFolderUri?: string): Promise<MCPConfigFileEntryJSON | undefined>;
 	/** Update an existing server's entry in the given scope's mcp.json. */
 	updateMCPServer(name: string, entry: MCPConfigFileEntryJSON, scope: MCPScope, projectFolderUri?: string): Promise<void>;
 	/** True when a server with this name already exists in the given scope. */
@@ -720,7 +721,9 @@ class MCPService extends Disposable implements IMCPService {
 		} else {
 			await this.voidSettingsService.setMCPServerState(serverName, { isOn });
 		}
+		const hadFailed = this.state.mcpServerOfName[serverName]?.status === 'error';
 		await this._refreshMCPServers();
+		if (isOn && hadFailed) await this.channel.call('restartServer', { serverName: this._runtimeNameOf(serverName) });
 	}
 
 	// ---- config file mutation (marketplace + Add dialog) ------------------------------
@@ -763,10 +766,11 @@ class MCPService extends Disposable implements IMCPService {
 		await this._writeConfig(uri, json);
 	}
 
-	public async removeMCPServer(name: string, scope: MCPScope, projectFolderUri?: string): Promise<void> {
+	public async removeMCPServer(name: string, scope: MCPScope, projectFolderUri?: string): Promise<MCPConfigFileEntryJSON | undefined> {
 		const uri = await this._configFileOf(name, scope, projectFolderUri);
 		const json = await this._readConfigForEdit(uri);
-		if (!(name in json.mcpServers)) return;
+		const removed = json.mcpServers[name];
+		if (!removed) return undefined;
 		delete json.mcpServers[name];
 		// Remove the exact folder/name approval so a later re-add always starts
 		// disabled, even if it happens to recreate the old configuration.
@@ -776,6 +780,7 @@ class MCPService extends Disposable implements IMCPService {
 			this._writeProjectApprovalMap(map);
 		}
 		await this._writeConfig(uri, json);
+		return removed;
 	}
 
 
