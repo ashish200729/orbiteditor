@@ -13,7 +13,7 @@ const adviceFor = (error: string): string => {
 	if (/context length|context window|too many tokens|input length/i.test(error)) return 'Choose an embedding model with a larger context window.'
 	if (/401|403|authentication|API key|permission/i.test(error)) return 'Check the API key and whether it may use this model.'
 	if (/404|not found/i.test(error)) return 'Check the endpoint and the model name.'
-	if (/ECONNREFUSED|Failed to fetch|timed? out|network|socket/i.test(error)) return 'Check that the provider is running and reachable from this computer.'
+	if (/ECONNREFUSED|CONNECTION_REFUSED|Failed to fetch|timed? out|network|socket/i.test(error)) return 'Check that the provider is running and reachable from this computer.'
 	return 'Check the provider settings below. The last complete index is kept.'
 }
 
@@ -68,7 +68,7 @@ const IndexStatus = () => {
 				<progress max={100} value={progress} aria-label={label} />
 				<span title={status.currentFile}>{status.currentFile}</span>
 			</div> : null}
-			{status.error ? <div className='@@orbit-set-row-extra'><Callout tone='error'>{status.error} {adviceFor(status.error)}</Callout></div> : null}
+			{status.error ? <div className='@@orbit-set-row-extra'><Callout tone='error'>{status.error.replace(/\.?\s*$/, '.')} {adviceFor(status.error)}</Callout></div> : null}
 		</Row>
 	</>
 }

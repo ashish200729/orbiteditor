@@ -3,7 +3,7 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import '../styles.css'
 import { Check } from 'lucide-react'
 import ErrorBoundary from '../sidebar-tsx/ErrorBoundary.js'
@@ -68,6 +68,9 @@ const Steps = () => {
 	const settingsService = accessor.get('IVoidSettingsService')
 	const metricsService = accessor.get('IMetricsService')
 	const [step, setStep] = useState(0)
+	// Keys work right after a step change, also on steps without a focused control.
+	const stepRef = useRef<HTMLDivElement>(null)
+	useEffect(() => { if (!stepRef.current?.contains(document.activeElement)) stepRef.current?.focus() }, [step])
 	const back = step > 0 ? () => setStep(step - 1) : undefined
 	const next = () => setStep(step + 1)
 	const finish = () => {
@@ -77,7 +80,7 @@ const Steps = () => {
 
 	return (
 		<div className='@@orbit-onb-steps' onKeyDown={e => { if (e.key === 'Escape' && back) { e.stopPropagation(); back() } }}>
-			<div key={step} className='@@orbit-onb-step'>
+			<div key={step} ref={stepRef} tabIndex={-1} className='@@orbit-onb-step'>
 				{step === 0 ? <WelcomeStep onNext={next} />
 					: step === 1 ? <LookStep onNext={next} onBack={back} />
 						: step === 2 ? <ModelStep onNext={next} onBack={back} />

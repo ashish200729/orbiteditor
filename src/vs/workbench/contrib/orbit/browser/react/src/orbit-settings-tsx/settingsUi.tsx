@@ -215,17 +215,20 @@ const useDraft = (saved: string, onSave: (value: string) => void) => {
 	const pause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 	const tick = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
-	// A change from elsewhere replaces the text unless the user is in the middle of an edit.
-	const previousSaved = useRef(saved)
+	// A new saved value replaces the text unless the user is in the middle of an edit. What was submitted may come back
+	// in another form, such as "128k" as "128000".
+	const previousSaved = useRef(saved), submitted = useRef<string>(undefined)
 	useEffect(() => {
-		if (latest.current.draft === previousSaved.current) setDraft(saved)
+		const { draft } = latest.current
+		if (draft === previousSaved.current || draft === submitted.current) setDraft(saved)
 		previousSaved.current = saved
 	}, [saved])
 
 	const flush = useCallback(() => {
 		clearTimeout(pause.current)
 		const { draft, saved, onSave } = latest.current
-		if (draft === saved) return
+		if (draft === saved || draft === submitted.current) return
+		submitted.current = draft
 		onSave(draft)
 		setJustSaved(true)
 		clearTimeout(tick.current)
@@ -235,7 +238,7 @@ const useDraft = (saved: string, onSave: (value: string) => void) => {
 
 	return {
 		draft, justSaved, flush,
-		change: (value: string) => { setDraft(value); setJustSaved(false); clearTimeout(pause.current); pause.current = setTimeout(flush, 800) },
+		change: (value: string) => { submitted.current = undefined; setDraft(value); setJustSaved(false); clearTimeout(pause.current); pause.current = setTimeout(flush, 800) },
 		revert: () => { clearTimeout(pause.current); setDraft(latest.current.saved) },
 	}
 }

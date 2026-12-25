@@ -81,7 +81,7 @@ export const useProviderStatus = (providerName: ProviderName): { tone: StatusTon
 		return detected ? { tone: 'ok', label: `${detected} model${detected === 1 ? '' : 's'}`, isConnected: true } : { tone: 'idle', label: 'Not detected', isConnected: false }
 	}
 	if (result?.ok) return { tone: 'ok', label: 'Connected', isConnected: true }
-	if (settings._didFillInProviderSettings) return { tone: 'ok', label: 'Key added', isConnected: true }
+	if (settings._didFillInProviderSettings) return { tone: 'ok', label: settings.apiKey ? 'Key added' : 'Set up', isConnected: true }
 	return { tone: 'idle', label: 'apiKey' in settings && settings.apiKey === '' ? 'Missing key' : 'Not set up', isConnected: false }
 }
 

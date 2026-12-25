@@ -200,7 +200,7 @@ const ModelList = ({ onOpenProviders }: { onOpenProviders: () => void }) => {
 		</div> : null}
 		{isAdding ? <AddModelForm providers={usable} onClose={() => setIsAdding(false)} /> : null}
 		{found.length === 0 && !isSearching ? <EmptyState title={`No model matches “${filter.trim()}”`} description='If your provider has it, add it by name.'><Button icon={Plus} onClick={() => setIsAdding(true)}>Add model</Button></EmptyState> : null}
-		{enabled.length ? <div className='@@orbit-set-card'>
+		{enabled.length && !isFiltering ? <div className='@@orbit-set-card'>
 			<div className='@@orbit-set-group-label'>In your model pickers <span className='@@orbit-set-count'>{enabled.length}</span></div>
 			{enabled.map(m => <ModelRow key={m.providerName + m.modelName} model={m} showProvider />)}
 		</div> : null}

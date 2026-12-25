@@ -3,12 +3,12 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import '../styles.css'
-import { ArrowLeft, Store } from 'lucide-react'
+import { ArrowLeft } from 'lucide-react'
 import { useAccessor, useIsDark } from '../util/services.js'
 import ErrorBoundary from '../sidebar-tsx/ErrorBoundary.js'
-import { consumePendingOrbitCustomize, type OrbitCustomizeScope, type OrbitCustomizeTab, type OrbitCustomizeView } from '../../../orbitCustomizeNavigation.js'
+import { consumePendingOrbitCustomize, onDidRequestOrbitCustomize, type OrbitCustomizeScope, type OrbitCustomizeTab, type OrbitCustomizeView } from '../../../orbitCustomizeNavigation.js'
 import { Button, Page, SearchField, Segmented, SettingsSearch } from '../orbit-settings-tsx/settingsUi.js'
 import { McpList, ProjectRules, SkillList, SubagentList, UserRules } from './customizeLists.js'
 import { Marketplace } from './Marketplace.js'
@@ -28,6 +28,17 @@ const Customize = () => {
 	const [view, setView] = useState<OrbitCustomizeView>(pending?.view ?? 'manage')
 	const [query, setQuery] = useState('')
 
+	useEffect(() => {
+		const listener = onDidRequestOrbitCustomize(() => {
+			const request = consumePendingOrbitCustomize()
+			if (request?.tab) setTab(request.tab)
+			if (request?.scope && folder) setScope(request.scope)
+			if (request?.view) setView(request.view)
+			setQuery('')
+		})
+		return () => listener.dispose()
+	}, [folder])
+
 	const scopeSwitch = <Segmented label='Applies to' value={scope} onChange={setScope} options={[
 		{ value: 'user', label: 'All projects' },
 		{ value: 'workspace', label: folder?.name ?? 'This project', disabled: !folder, tooltip: folder ? undefined : 'Open a folder first' },
@@ -41,7 +52,7 @@ const Customize = () => {
 	const browse = () => setView('marketplace')
 	const search = tabs.find(t => t.value === tab)?.search
 	return (
-		<Page title='Customize' description='What the agent knows and can use.' actions={<>{scopeSwitch}<Button icon={Store} onClick={browse}>Marketplace</Button></>}>
+		<Page title='Customize' description='What the agent knows and can use.' actions={scopeSwitch}>
 			<div className='@@orbit-set-toolbar'>
 				<Segmented label='Show' value={tab} options={tabs} onChange={t => { setTab(t); setQuery('') }} />
 				{search ? <SearchField value={query} onChange={setQuery} placeholder={search} /> : null}
