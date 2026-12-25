@@ -2,6 +2,38 @@
 
 All notable changes to Orbit Editor are documented here.
 
+## Unreleased
+
+### Fixed
+
+- Models Orbit does not recognize now work: they get tools, the full system prompt and a realistic context window, and their replies are no longer repeated on screen.
+- Images reach every provider whose model supports them. Before, they were removed for all OpenAI-compatible providers.
+- Stop always ends a run, and it pauses queued messages instead of deleting them.
+- Restoring a checkpoint also reverts the latest answer, and files that the agent created or deleted.
+- Rejecting a change restores the exact original text, including line endings.
+- Settings are saved on Linux without a keyring, and one damaged chat no longer affects the others.
+- Building a plan from its card works, and progress is written back to the plan file.
+- "Add an API key" during onboarding no longer opens behind the onboarding screen.
+- Grep reported the wrong line, and patterns such as `*.ts` searched only the top folder.
+
+### Added
+
+- Chat tabs, and rename, pin, archive, duplicate, search, fork and Copy as Markdown for chats.
+- An `@` menu with files, symbols, Git, terminal output, problems, past chats and links.
+- A model picker with search and reasoning controls, a context usage ring, and message queue editing.
+- Debug mode. The Chat mode is now called Ask.
+- Worktree agents in the Agents window, with Apply to local and Discard.
+- Delete, WebFetch and WebSearch tools. WebSearch needs your own Brave, Tavily or Exa key.
+- Cursor rules (`.cursor/rules`), nested `AGENTS.md` and `CLAUDE.md`, and slash commands from `.cursor/commands` and `.orbit/commands`.
+- Questions without edits in Cmd+K, and Cmd+K in the terminal.
+
+### Changed
+
+- New settings pages with search, a shorter onboarding with key entry and local model detection, and one chat column by default.
+- Chat, tool cards, the review bar and the Agents window are redesigned.
+- OpenAI and xAI models use the Responses API.
+- The React UI is built for production and shares its code between panels, which shortens startup.
+
 ## 0.5.4
 
 ### Fully local
