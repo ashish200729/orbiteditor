@@ -31,6 +31,7 @@ import './autocomplete/index.js'
 
 // settings pane
 import './orbitSettingsPane.js'
+import './orbitSecretStorageNotice.js'
 import './orbitCustomizePane.js'
 
 // marketplace catalog (Customize > Marketplace)

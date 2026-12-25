@@ -24,65 +24,6 @@
 }
 
 
-/* Renamed from void-watermark-button to void-openfolder-button */
-.void-openfolder-button {
-	padding: 8px 20px;
-	background-color: var(--vscode-button-background);
-	color: var(--vscode-button-foreground);
-	border: none;
-	border-radius: 6px;
-	outline: none !important;
-	box-shadow: none !important;
-	cursor: pointer;
-	transition: background-color 0.15s ease;
-}
-.void-openfolder-button:hover {
-	background-color: var(--vscode-button-hoverBackground);
-}
-.void-openfolder-button:active {
-	background-color: var(--vscode-button-hoverBackground);
-}
-
-.void-openssh-button {
-	padding: 8px 20px;
-	background-color: var(--vscode-button-secondaryBackground);
-	color: var(--vscode-button-secondaryForeground);
-	border: 1px solid var(--vscode-widget-border, transparent);
-	border-radius: 6px;
-	outline: none !important;
-	box-shadow: none !important;
-	cursor: pointer;
-	transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-.void-openssh-button:hover {
-	background-color: var(--vscode-button-secondaryHoverBackground);
-}
-.void-openssh-button:active {
-	background-color: var(--vscode-button-secondaryHoverBackground);
-}
-
-
-.void-settings-watermark-button {
-	margin: 8px 0;
-	padding: 8px 20px;
-	background-color: var(--vscode-input-background);
-	color: var(--vscode-input-foreground);
-	border: none;
-	border-radius: 4px;
-	outline: none !important;
-	box-shadow: none !important;
-	cursor: pointer;
-	transition: all 0.2s ease;
-}
-
-.void-settings-watermark-button:hover {
-	filter: brightness(1.1);
-}
-
-.void-settings-watermark-button:active {
-	filter: brightness(1.1);
-}
-
 .void-link {
 	color: var(--vscode-textLink-foreground);
 	cursor: pointer;
@@ -91,6 +32,44 @@
 
 .void-link:hover {
 	opacity: 0.85;
+}
+
+/* Empty editor: actions and their keys in two aligned columns */
+.void-watermark-list {
+	display: grid;
+	grid-template-columns: auto auto;
+	column-gap: 24px;
+	row-gap: 4px;
+}
+
+.void-watermark-row {
+	display: grid;
+	grid-column: 1 / -1;
+	grid-template-columns: subgrid;
+	align-items: center;
+	min-height: 28px;
+	padding: 0 8px;
+	border: none;
+	border-radius: 4px;
+	background: none;
+	color: var(--vscode-editorWatermark-foreground);
+	font: inherit;
+	text-align: left;
+	cursor: default;
+}
+
+button.void-watermark-row {
+	cursor: pointer;
+}
+
+button.void-watermark-row:hover,
+button.void-watermark-row:focus-visible {
+	background-color: var(--vscode-list-hoverBackground);
+	color: var(--vscode-foreground);
+}
+
+.void-watermark-row .monaco-keybinding {
+	justify-content: flex-end;
 }
 
 /* Welcome screen */
@@ -108,15 +87,6 @@
 .monaco-workbench.vs .part.editor > .content .editor-group-container > .editor-group-watermark > .void-welcome-logo {
 	filter: invert(1);
 	opacity: 0.7;
-}
-
-.void-welcome-brand {
-	font-size: 11px;
-	color: var(--vscode-descriptionForeground);
-	opacity: 0.55;
-	margin-top: 20px;
-	text-align: center;
-	letter-spacing: 0.02em;
 }
 
 .void-welcome-panel {
@@ -209,7 +179,7 @@
 }
 
 .void-recent-title {
-	font-size: 10px;
+	font-size: 11px;
 	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: 0.07em;
@@ -218,7 +188,7 @@
 }
 
 .void-recent-viewall {
-	font-size: 10px;
+	font-size: 11px;
 	font-weight: 500;
 	color: var(--vscode-textLink-foreground);
 	background: none;
@@ -295,7 +265,7 @@
 }
 
 .void-recent-path {
-	font-size: 10px;
+	font-size: 11px;
 	color: var(--vscode-descriptionForeground);
 	opacity: 0.7;
 	white-space: nowrap;

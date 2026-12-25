@@ -49,7 +49,7 @@ class VoidCustomizeInput extends EditorInput {
 	}
 
 	override getIcon() {
-		return Codicon.settingsGear
+		return Codicon.extensions
 	}
 
 }
@@ -84,7 +84,7 @@ class VoidCustomizePane extends EditorPane {
 	layout(dimension: Dimension): void {
 	}
 
-	override get minimumWidth() { return 640 }
+	override get minimumWidth() { return 400 }
 
 }
 
@@ -95,19 +95,11 @@ Registry.as<IEditorPaneRegistry>(EditorExtensions.EditorPane).registerEditorPane
 );
 
 
-// Open (or focus) the Customize editor. Dedupe like Settings: close stale
-// instances first so we always keep a single editor tab.
 const openCustomizeEditor = async (accessor: ServicesAccessor) => {
 	const editorService = accessor.get(IEditorService);
 	const instantiationService = accessor.get(IInstantiationService);
-
-	const openEditors = editorService.findEditors(VoidCustomizeInput.RESOURCE);
-	if (openEditors.length > 0) {
-		await editorService.closeEditors(openEditors);
-	}
-
-	const input = instantiationService.createInstance(VoidCustomizeInput);
-	await editorService.openEditor(input);
+	const [open] = editorService.findEditors(VoidCustomizeInput.RESOURCE);
+	await editorService.openEditor(open?.editor ?? instantiationService.createInstance(VoidCustomizeInput), { pinned: true }, open?.groupId);
 }
 
 

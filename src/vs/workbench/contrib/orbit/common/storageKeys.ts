@@ -8,7 +8,15 @@
 // 'void.settingsServiceStorageI' // 1.0.2
 
 // 1.0.3
+// Legacy: one encrypted blob with settings and API keys. Read once by OrbitSettingsStore, then removed.
 export const VOID_SETTINGS_STORAGE_KEY = 'void.settingsServiceStorageII'
+
+/** Settings without credentials, as plain JSON. */
+export const ORBIT_SETTINGS_STORAGE_KEY = 'orbit.settings'
+/** API keys and other credentials, encrypted by the OS keyring (or readable, if the user agreed to it). */
+export const ORBIT_SECRETS_STORAGE_KEY = 'orbit.settings.secrets'
+/** Which secret-storage problem the user has already been told about. */
+export const ORBIT_SECRETS_NOTICE_STORAGE_KEY = 'orbit.settings.secrets.notice'
 
 
 // past values:

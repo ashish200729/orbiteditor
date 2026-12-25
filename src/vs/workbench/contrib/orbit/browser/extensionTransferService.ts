@@ -20,6 +20,8 @@ export interface IExtensionTransferService {
 	readonly _serviceBrand: undefined;
 	/** Copies settings, keybindings and extensions from another editor. Returns what went wrong, if anything did. */
 	transferExtensions(os: 'mac' | 'windows' | 'linux' | null, fromEditor: TransferEditorType): Promise<string | undefined>;
+	/** Editors on this computer that have settings or extensions to import. */
+	findInstalledEditors(os: 'mac' | 'windows' | 'linux' | null): Promise<TransferEditorType[]>;
 }
 
 export const IExtensionTransferService = createDecorator<IExtensionTransferService>('ExtensionTransferService');
@@ -69,6 +71,16 @@ class ExtensionTransferService implements IExtensionTransferService {
 			this.notificationService.info(`Your previous Orbit settings were kept in ${backups.join(' and ')}.`);
 		}
 		return errors.length > 0 ? errors.join('\n') : undefined;
+	}
+
+	async findInstalledEditors(os: 'mac' | 'windows' | 'linux' | null): Promise<TransferEditorType[]> {
+		const editors = Object.keys(foldersOfEditor) as TransferEditorType[];
+		const found = await Promise.all(editors.map(async editor => {
+			const source = this.locate(os, editor);
+			const paths = source ? [joinPath(source.user, 'settings.json'), joinPath(source.user, 'keybindings.json'), source.extensions] : [];
+			return (await Promise.all(paths.map(p => this.fileService.exists(p).catch(() => false)))).some(Boolean);
+		}));
+		return editors.filter((_, i) => found[i]);
 	}
 
 	private locate(os: 'mac' | 'windows' | 'linux' | null, fromEditor: TransferEditorType): { user: URI; extensions: URI } | undefined {
