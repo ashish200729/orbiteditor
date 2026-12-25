@@ -9,9 +9,9 @@ import { registerColor } from '../../../../../platform/theme/common/colorUtils.j
 
 
 // editCodeService colors
-const sweepBG = new Color(new RGBA(100, 100, 100, .2));
+const sweepBG = new Color(new RGBA(120, 120, 120, .1));
 const highlightBG = new Color(new RGBA(100, 100, 100, .1));
-const sweepIdxBG = new Color(new RGBA(100, 100, 100, .5));
+const sweepIdxBG = new Color(new RGBA(120, 120, 120, .22));
 
 export const rejectBorder = '1px solid rgb(142, 28, 39)'
 

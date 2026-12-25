@@ -72,7 +72,7 @@ registerAction2(class extends Action2 {
 
 			const { modelSelectionOfFeature, optionsOfModelSelection, overridesOfModel } = settingsService.state
 			const modelSelection = modelSelectionOfFeature['Ctrl+K']
-			const cwd = await terminal.getSpeculativeCwd().catch(() => undefined)
+			const cwd = terminal.cwd ?? await terminal.getInitialCwd().catch(() => undefined)
 			const { messages, separateSystemMessage } = convertToLLMMessageService.prepareLLMSimpleMessages({
 				systemMessage: terminalCommand_systemMessage({ os: OS === OperatingSystem.Macintosh ? 'macOS' : OS === OperatingSystem.Windows ? 'Windows' : 'Linux', shell: terminal.shellType ?? 'the default shell' }),
 				simpleMessages: [{ role: 'user', content: terminalCommand_userMessage({ request, cwd, recentOutput: terminal.selection ?? '' }) }],

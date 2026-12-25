@@ -54,7 +54,38 @@
 	outline-offset: -1px;
 }
 
-/* accept and reject on a hunk */
+/* accept and reject on a hunk, and the buttons beside a selection */
+.monaco-editor .orbit-selection-helper {
+	position: absolute;
+	display: flex;
+	z-index: 6;
+	box-sizing: border-box;
+	overflow: hidden;
+	border: 1px solid var(--vscode-editorWidget-border, var(--vscode-widget-border));
+	border-radius: 4px;
+	background-color: var(--vscode-editorWidget-background);
+	color: var(--vscode-editorWidget-foreground);
+	font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+	font-size: 11px;
+	white-space: nowrap;
+}
+.monaco-editor .orbit-selection-helper button {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 0 7px;
+	border: none;
+	font: inherit;
+	color: inherit;
+	background: transparent;
+	cursor: pointer;
+}
+.monaco-editor .orbit-selection-helper button:hover {
+	background-color: var(--vscode-toolbar-hoverBackground);
+}
+.monaco-editor .orbit-selection-helper .orbit-hunk-kbd {
+	opacity: 0.6;
+}
 .monaco-editor .orbit-hunk-actions {
 	position: absolute;
 	display: flex;
@@ -318,6 +349,8 @@
 	user-select: text;
 	-webkit-user-select: text;
 }
+.void-scope .orbit-ctrlk-answer ul { list-style: disc; padding-left: 18px; }
+.void-scope .orbit-ctrlk-answer ol { list-style: decimal; padding-left: 18px; }
 .void-scope .orbit-ctrlk-error {
 	padding: 4px 10px 0;
 	color: var(--vscode-errorForeground);

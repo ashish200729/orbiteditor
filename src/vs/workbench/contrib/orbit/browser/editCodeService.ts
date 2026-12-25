@@ -3,12 +3,12 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import { Disposable, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { registerSingleton, InstantiationType } from '../../../../platform/instantiation/common/extensions.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { ICodeEditor, IOverlayWidget, IViewZone } from '../../../../editor/browser/editorBrowser.js';
 import { ICodeEditorService } from '../../../../editor/browser/services/codeEditorService.js';
-import { RunOnceScheduler } from '../../../../base/common/async.js';
+import { runWhenGlobalIdle, RunOnceScheduler } from '../../../../base/common/async.js';
 import { findDiffs, hunkOfDiff } from './helpers/findDiffs.js';
 import { uriKey } from './helpers/uriKey.js';
 import { EndOfLinePreference, IModelDeltaDecoration, ITextModel, MinimapPosition, OverviewRulerLane, TrackedRangeStickiness } from '../../../../editor/common/model.js';
@@ -25,7 +25,7 @@ import { IVoidCommandBarService } from './orbitCommandBarService.js';
 import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
 import { VOID_ACCEPT_DIFF_ACTION_ID, VOID_REJECT_DIFF_ACTION_ID } from './actionIDs.js';
 
-import { mountCtrlK } from './react/out/quick-edit-tsx/index.js'
+import { mountReactLazily } from './helpers/mountReactLazily.js';
 import { QuickEditPropsType } from './quickEditActions.js';
 import { IModelContentChangedEvent } from '../../../../editor/common/textModelEvents.js';
 import { localize } from '../../../../nls.js';
@@ -45,7 +45,7 @@ import { IConvertToLLMMessageService } from './convertToLLMMessageService.js';
 import { acceptHunk, applyUserChange, editsBetween, joinLines, LineRange, realignRange, rejectHunk, splitLines, streamedText, TextChange, toLF, wholeFileBaseline } from '../common/helpers/lineHunks.js';
 import { applySearchReplaceBlocks, findTextInCode, SearchReplaceError, strReplace } from '../common/helpers/searchReplace.js';
 import { HunkView } from './hunkView.js';
-import { FileSystemProviderCapabilities, IFileService } from '../../../../platform/files/common/files.js';
+import { FileOperation, FileSystemProviderCapabilities, IFileService } from '../../../../platform/files/common/files.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { CTRL_K_HISTORY_STORAGE_KEY } from '../common/storageKeys.js';
@@ -75,7 +75,10 @@ const getLeadingWhitespacePx = (editor: ICodeEditor, startLine: number): number 
 
 const diffsKey = (diffs: Iterable<Diff>) => [...diffs].map(d => `${d.diffid}:${d.startLine}:${d.originalStartLine}:${d.type === 'deletion' ? 0 : d.endLine}`).join()
 
+const loadQuickEdit = async () => (await import('./react/out/quick-edit-tsx/index.js')).mountCtrlK
+
 const MAX_CTRL_K_HISTORY = 50
+const NEW_FILE_MS = 5000
 /** How often a stream is written to the file. */
 const STREAM_WRITE_MS = 50
 /** How soon hunks are drawn again after typing. */
@@ -125,6 +128,8 @@ class EditCodeService extends Disposable implements IEditCodeService {
 
 	/** Files an agent created, so that undoing all of it can delete them again. */
 	private readonly _createdByAgent = new Set<string>()
+	/** When empty files were created. An agent creates a file right before it writes it. */
+	private readonly _createdAt = new Map<string, number>()
 
 	constructor(
 		@ICodeEditorService private readonly _codeEditorService: ICodeEditorService,
@@ -177,6 +182,15 @@ class EditCodeService extends Disposable implements IEditCodeService {
 			this._refreshSchedulerOfURI.delete(key)
 		}));
 		this._register(toDisposable(() => { this._refreshSchedulerOfURI.forEach(s => s.dispose()); this._refreshSchedulerOfURI.clear() }))
+
+		// load the prompt before it is asked for, but not while Orbit starts
+		const preload = this._register(new MutableDisposable())
+		preload.value = this._codeEditorService.onCodeEditorAdd(() => { preload.value = runWhenGlobalIdle(() => { loadQuickEdit().catch(() => { }) }) })
+
+		this._register(this._fileService.onDidRunOperation(e => {
+			if (e.isOperation(FileOperation.CREATE) && e.target?.size === 0) this._createdAt.set(uriKey(e.resource), Date.now())
+			else if (e.isOperation(FileOperation.DELETE)) { this._createdAt.delete(uriKey(e.resource)); this._createdByAgent.delete(uriKey(e.resource)) }
+		}))
 
 		// a prompt lives in one editor, so it goes away with it
 		this._register(this._codeEditorService.onCodeEditorRemove(editor => {
@@ -416,13 +430,6 @@ class EditCodeService extends Disposable implements IEditCodeService {
 
 	public async restoreVoidFileSnapshot(uri: URI, snapshot: VoidFileSnapshot): Promise<void> {
 		try {
-			// undoing everything an agent did to a file it created means that there is no file
-			if (snapshot.entireFileCode === '' && this._createdByAgent.has(uriKey(uri)) && await this._fileService.exists(uri)) {
-				this._addToHistory(uri)
-				this._applySnapshot(uri, snapshot)
-				await this._deleteCreatedFile(uri)
-				return
-			}
 			if (!this._modelOf(uri)) {
 				if (!await this._fileService.exists(uri)) await this._fileService.createFile(uri)
 				await this._voidModelService.initializeModel(uri)
@@ -677,13 +684,25 @@ class EditCodeService extends Disposable implements IEditCodeService {
 			viewZone = newViewZone
 			editor.changeViewZones(accessor => { zoneId = accessor.addZone(newViewZone) })
 
-			const mounted = this._instantiationService.invokeFunction(accessor => mountCtrlK(domNode, accessor, {
+			// what the user types before the text box is there goes into it, and not into the code
+			let typedEarly = ''
+			domNode.tabIndex = -1
+			domNode.onkeydown = e => {
+				if (e.target !== domNode || e.key.length !== 1 || e.ctrlKey || e.metaKey) return
+				typedEarly += e.key
+				e.preventDefault()
+				e.stopPropagation()
+			}
+			if (shouldFocus) domNode.focus({ preventScroll: true })
+
+			const mounted = mountReactLazily(this._instantiationService, domNode, loadQuickEdit, {
 				diffareaid: zone.diffareaid,
 				textAreaRef: r => {
 					textAreaRef.current = r
 					if (!r || !shouldFocus) return
 					shouldFocus = false
 					r.focus({ preventScroll: true })
+					if (typedEarly) r.ownerDocument.execCommand('insertText', false, typedEarly)
 				},
 				onChangeHeight: height => {
 					if (height === 0 || height === lastHeight) return // 0: the editor is hidden
@@ -693,14 +712,14 @@ class EditCodeService extends Disposable implements IEditCodeService {
 				},
 				onChangeText: text => { this._textOfCtrlKZoneId[zone.diffareaid] = text },
 				initText: this._textOfCtrlKZoneId[zone.diffareaid] ?? null,
-			} satisfies QuickEditPropsType))
+			} satisfies QuickEditPropsType)
 
 			return () => {
 				layoutListener.dispose()
 				editor.removeOverlayWidget(overlay)
 				editor.changeViewZones(accessor => { if (zoneId) accessor.removeZone(zoneId) })
 				zoneId = null
-				mounted?.dispose()
+				mounted.dispose()
 			}
 		})
 
@@ -1077,8 +1096,9 @@ class EditCodeService extends Disposable implements IEditCodeService {
 		await this._instantEdit(uri, `StrReplace: file not found: ${uri.fsPath}`, text => strReplace({ text, oldString, newString, replaceAll, fileName: uri.fsPath }))
 	}
 
-	public async instantlyWriteFile({ uri, contents, isNewFile }: { uri: URI, contents: string, isNewFile?: boolean }) {
-		if (isNewFile) this._createdByAgent.add(uriKey(uri))
+	public async instantlyWriteFile({ uri, contents }: { uri: URI, contents: string }) {
+		const key = uriKey(uri)
+		if (Date.now() - (this._createdAt.get(key) ?? 0) < NEW_FILE_MS && this._textOf(uri) === '') this._createdByAgent.add(key)
 		await this.instantlyRewriteFile({ uri, newContent: contents })
 	}
 

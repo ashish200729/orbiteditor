@@ -85,7 +85,9 @@ export class HunkView extends Disposable implements IOverlayWidget {
 
 	private _layoutZone() {
 		const diff = this._delegate.getDiff()
-		if (diff.type === 'insertion' || !this._editor.hasModel()) { this._removeZone(); return }
+		// writing on blank lines only adds something
+		const hasRemovedLines = diff.type === 'deletion' || (diff.type === 'edit' && diff.originalCode.trim() !== '')
+		if (!hasRemovedLines || !this._editor.hasModel()) { this._removeZone(); return }
 
 		const options = RenderOptions.fromEditor(this._editor)
 		const optionsKey = [options.tabSize, options.fontInfo.getId(), options.lineHeight, this._editor.getOption(EditorOption.wrappingInfo).wrappingColumn].join()
@@ -143,7 +145,7 @@ export class HunkView extends Disposable implements IOverlayWidget {
 		const scrollTop = this._editor.getScrollTop()
 		const top = newTop - removedHeight - scrollTop, bottom = newBottom - scrollTop
 
-		const { height, minimap, verticalScrollbarWidth } = this._editor.getLayoutInfo()
+		const { height, contentWidth, minimap, verticalScrollbarWidth } = this._editor.getLayoutInfo()
 		if (bottom <= 0 || top >= height) { this._dom.style.display = 'none'; return }
 
 		this._dom.style.display = 'flex'
@@ -153,8 +155,9 @@ export class HunkView extends Disposable implements IOverlayWidget {
 		this._dom.style.height = `${Math.max(18, lineHeight)}px`
 
 		this._dom.classList.toggle('current', actions.isCurrent)
+		const hasRoomForKeybindings = contentWidth > 420
 		const setKbd = (b: HTMLButtonElement, label: string, kb: string) => {
-			(b.lastElementChild as HTMLElement).textContent = actions.isCurrent ? kb : ''
+			(b.lastElementChild as HTMLElement).textContent = actions.isCurrent && hasRoomForKeybindings ? kb : ''
 			b.title = kb ? `${label} (${kb})` : label
 			b.setAttribute('aria-label', label)
 		}

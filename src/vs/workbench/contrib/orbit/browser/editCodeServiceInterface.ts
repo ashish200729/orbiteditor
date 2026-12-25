@@ -36,8 +36,8 @@ export interface IEditCodeService {
 	startApplying(opts: StartApplyingOpts): [URI, Promise<void>] | null;
 	instantlyRewriteFile(opts: { uri: URI; newContent: string }): Promise<void>;
 	instantlyApplyStrReplace(opts: { uri: URI; oldString: string; newString: string; replaceAll: boolean }): Promise<void>;
-	/** isNewFile: the file was created for this write, so undoing it all deletes the file again. */
-	instantlyWriteFile(opts: { uri: URI; contents: string; isNewFile?: boolean }): Promise<void>;
+	/** If the file was just created for this write, undoing it all deletes the file again. */
+	instantlyWriteFile(opts: { uri: URI; contents: string }): Promise<void>;
 
 	// Cmd+K prompt
 	addCtrlKZone(opts: AddCtrlKOpts): number | undefined;

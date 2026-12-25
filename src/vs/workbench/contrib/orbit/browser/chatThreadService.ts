@@ -2065,12 +2065,13 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 		const effectiveToolName = builtinToolName ?? toolName
 		const isBuiltInTool = !!builtinToolName
 		const effectiveMcpServerName = isBuiltInTool ? undefined : (mcpServerName ?? mcpTool?.mcpServerName)
-		const attachEditToolSnapshot = async () => {
-			if (builtinToolName !== 'StrReplace' && builtinToolName !== 'Write') return
-			const uri = (toolParams as BuiltinToolCallParams['StrReplace' | 'Write']).path
-			// a file that was never opened would be recorded as empty, and restoring the checkpoint would then empty it
-			await this._voidModelService.initializeModel(uri).catch(() => { })
-			this._attachToolSnapshotToLatestCheckpoint({ threadId, uri })
+		const attachEditToolSnapshot = () => {
+			if (builtinToolName === 'StrReplace') {
+				this._attachToolSnapshotToLatestCheckpoint({ threadId, uri: (toolParams as BuiltinToolCallParams['StrReplace']).path })
+			}
+			else if (builtinToolName === 'Write') {
+				this._attachToolSnapshotToLatestCheckpoint({ threadId, uri: (toolParams as BuiltinToolCallParams['Write']).path })
+			}
 		}
 
 		if (builtinToolName && isLLMHiddenBuiltinToolName(builtinToolName)) {
@@ -2109,7 +2110,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 				return {}
 			}
 			// once validated, record the snapshot for any mutating tool on the current checkpoint
-			await attachEditToolSnapshot()
+			attachEditToolSnapshot()
 
 			// AskQuestion always pauses for user input (no autoApprove)
 			if (builtinToolName === 'AskQuestion') {
@@ -2170,7 +2171,7 @@ class ChatThreadService extends Disposable implements IChatThreadService {
 			toolParams = opts.validatedParams
 
 			// preapproved path still needs to record the pre-edit snapshot
-			await attachEditToolSnapshot()
+			attachEditToolSnapshot()
 
 			if (builtinToolName === 'AskQuestion') {
 				throw new Error('AskQuestion cannot run on the preapproved path — use submitAskQuestionAnswer or skipAskQuestion')

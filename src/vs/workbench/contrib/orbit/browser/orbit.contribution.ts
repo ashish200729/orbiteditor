@@ -26,10 +26,6 @@ import './media/agentWindow.css'
 // register Autocomplete
 import './autocomplete/index.js'
 
-// register Context services
-// import './contextGatheringService.js'
-// import './contextUserChangesService.js'
-
 // settings pane
 import './orbitSettingsPane.js'
 import './orbitCustomizePane.js'

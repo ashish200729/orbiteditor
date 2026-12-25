@@ -41,3 +41,9 @@ export const VOID_CLINE_PASS_SIGN_IN_ACTION_ID = 'void.clinePassSignIn'
 
 export const VOID_CLINE_PASS_SIGN_OUT_ACTION_ID = 'void.clinePassSignOut'
 
+
+export const VOID_TAB_MENU_ACTION_ID = 'void.tabMenu'
+
+export const VOID_TAB_TOGGLE_ACTION_ID = 'void.toggleTab'
+
+export const VOID_TAB_SNOOZE_ACTION_ID = 'void.snoozeTab'

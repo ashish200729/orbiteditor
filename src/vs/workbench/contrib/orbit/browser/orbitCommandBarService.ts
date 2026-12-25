@@ -3,7 +3,7 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import { Disposable, DisposableMap, DisposableStore, IDisposable, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, DisposableMap, DisposableStore, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { createDecorator, IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { Schemas } from '../../../../base/common/network.js';
 import { isEqual } from '../../../../base/common/resources.js';
@@ -13,7 +13,7 @@ import { IOverlayWidget, ICodeEditor, IViewZone } from '../../../../editor/brows
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { ICodeEditorService } from '../../../../editor/browser/services/codeEditorService.js';
 import { EditorOption } from '../../../../editor/common/config/editorOptions.js';
-import { mountVoidCommandBar } from './react/out/orbit-editor-widgets-tsx/index.js'
+import { ILazyReactMount, mountReactLazily } from './helpers/mountReactLazily.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { IEditCodeService } from './editCodeServiceInterface.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
@@ -275,8 +275,7 @@ const REVIEW_BAR_HEIGHT_PX = 32
 class ReviewBar extends Disposable implements IOverlayWidget {
 	private readonly _id = `orbit.reviewBar.${generateUuid()}`
 	private readonly _dom = dom.$('.orbit-review-bar')
-	private readonly _mounted = this._register(new MutableDisposable<IDisposable>())
-	private _rerender: ((props: VoidCommandBarProps) => void) | undefined
+	private readonly _mounted = this._register(new MutableDisposable<ILazyReactMount>())
 	private _space: { id: string, zone: IViewZone } | null = null
 
 	constructor(
@@ -304,16 +303,14 @@ class ReviewBar extends Disposable implements IOverlayWidget {
 		this._setSpace(isVisible && !!this._commandBarService.stateOfURI[uriKey(uri)])
 		if (!isVisible) {
 			this._mounted.clear()
-			this._rerender = undefined
+			dom.clearNode(this._dom)
 			return
 		}
 		const props: VoidCommandBarProps = { uri, editor: this._editor }
-		if (this._rerender) this._rerender(props)
+		if (this._mounted.value) this._mounted.value.rerender(props)
 		else {
 			const root = dom.append(this._dom, dom.$('.orbit-review-bar-root'))
-			const res = this._instantiationService.invokeFunction(accessor => mountVoidCommandBar(root, accessor, props))
-			this._rerender = res?.rerender
-			this._mounted.value = toDisposable(() => { res?.dispose(); root.remove() })
+			this._mounted.value = mountReactLazily(this._instantiationService, root, async () => (await import('./react/out/orbit-editor-widgets-tsx/index.js')).mountVoidCommandBar, props)
 		}
 		this._layout()
 	}
