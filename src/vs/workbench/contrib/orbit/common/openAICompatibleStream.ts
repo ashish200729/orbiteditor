@@ -52,7 +52,8 @@ export const appendOpenAICompatibleStreamFrame = (
 	// The first longer prefix match is the reliable signal that this provider is
 	// sending cumulative frames. We deliberately do not drop equal standalone
 	// deltas here: a model may legitimately emit the same token twice.
-	if (state.value && incoming.length > state.value.length && incoming.startsWith(state.value)) {
+	// Very short texts are left alone: "\n" followed by "\n\n" is two ordinary deltas.
+	if (state.value.length >= 4 && incoming.length > state.value.length && incoming.startsWith(state.value)) {
 		state.sawCumulativeFrame = true
 		state.value = incoming
 	} else {

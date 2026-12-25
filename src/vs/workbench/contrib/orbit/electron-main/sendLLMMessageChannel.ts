@@ -12,6 +12,8 @@ import { EventLLMMessageOnTextParams, EventLLMMessageOnErrorParams, EventLLMMess
 import { sendLLMMessage } from './llmMessage/sendLLMMessage.js'
 import { IMetricsService } from '../common/metricsService.js';
 import { sendLLMMessageToProviderImplementation } from './llmMessage/sendLLMMessage.impl.js';
+import { detectModels, testProviderConnection } from './llmMessage/detectModels.js';
+import { normalizeError } from './llmMessage/llmErrors.js';
 
 // NODE IMPLEMENTATION - calls actual sendLLMMessage() and returns listeners to it
 
@@ -25,7 +27,7 @@ export class LLMMessageChannel implements IServerChannel {
 	}
 
 	// aborters for above
-	private readonly _infoOfRunningRequest: Record<string, { waitForSend: Promise<void> | undefined, abortRef: AbortRef }> = {}
+	private readonly _infoOfRunningRequest: Record<string, { abortRef: AbortRef }> = {}
 
 
 	// list
@@ -78,13 +80,19 @@ export class LLMMessageChannel implements IServerChannel {
 				this._callSendLLMMessage(params)
 			}
 			else if (command === 'abort') {
-				await this._callAbort(params)
+				this._callAbort(params)
 			}
 			else if (command === 'ollamaList') {
 				this._callOllamaList(params)
 			}
 			else if (command === 'openAICompatibleList') {
 				this._callOpenAICompatibleList(params)
+			}
+			else if (command === 'testConnection') {
+				return testProviderConnection(params.providerName, params.settingsOfProvider)
+			}
+			else if (command === 'detectModels') {
+				return await detectModels(params.providerName, params.settingsOfProvider).catch(e => { throw new Error(normalizeError(e).message) })
 			}
 			else if (command === 'clinePassProviderList') {
 				this._callClinePassProviderList(params)
@@ -99,7 +107,9 @@ export class LLMMessageChannel implements IServerChannel {
 			// turn loop can settle.
 			if (command === 'sendLLMMessage' && params?.requestId) {
 				this._failRequest(params.requestId, e)
+				return
 			}
+			throw e
 		}
 	}
 
@@ -118,7 +128,7 @@ export class LLMMessageChannel implements IServerChannel {
 		const { requestId } = params;
 
 		if (!(requestId in this._infoOfRunningRequest))
-			this._infoOfRunningRequest[requestId] = { waitForSend: undefined, abortRef: { current: null } }
+			this._infoOfRunningRequest[requestId] = { abortRef: { current: null } }
 
 		const suppressStreamingEvents = !!params.suppressStreamingEvents
 		const mainThreadParams: SendLLMMessageParams = {
@@ -144,15 +154,12 @@ export class LLMMessageChannel implements IServerChannel {
 		Promise.resolve(p).catch(e => {
 			if (requestId in this._infoOfRunningRequest) this._failRequest(requestId, e)
 		})
-		this._infoOfRunningRequest[requestId].waitForSend = p
 	}
 
-	private async _callAbort(params: MainLLMMessageAbortParams) {
+	private _callAbort(params: MainLLMMessageAbortParams) {
 		const { requestId } = params;
-		if (!(requestId in this._infoOfRunningRequest)) return
-		const { waitForSend, abortRef } = this._infoOfRunningRequest[requestId]
-		await waitForSend // wait for the send to finish so we know abortRef was set
-		abortRef?.current?.()
+		// abortRef is set as soon as the send starts. Do not wait for the send: it resolves when the whole answer has arrived.
+		this._infoOfRunningRequest[requestId]?.abortRef.current?.()
 		delete this._infoOfRunningRequest[requestId]
 	}
 
@@ -179,7 +186,8 @@ export class LLMMessageChannel implements IServerChannel {
 			onSuccess: (p) => { emitters.success.fire({ requestId, ...p }); },
 			onError: (p) => { emitters.error.fire({ requestId, ...p }); },
 		}
-		sendLLMMessageToProviderImplementation[providerName].list(mainThreadParams)
+		const list = sendLLMMessageToProviderImplementation[providerName].list as (params: ModelListParams<OpenaiCompatibleModelResponse>) => void
+		list(mainThreadParams)
 	}
 
 	_callClinePassProviderList = (params: MainClinePassProviderListParams<ClinePassModelResponse>) => {

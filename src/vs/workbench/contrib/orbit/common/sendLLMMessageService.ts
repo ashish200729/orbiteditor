@@ -3,7 +3,7 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import { EventLLMMessageOnTextParams, EventLLMMessageOnErrorParams, EventLLMMessageOnFinalMessageParams, ServiceSendLLMMessageParams, MainSendLLMMessageParams, MainLLMMessageAbortParams, ServiceModelListParams, EventModelListOnSuccessParams, EventModelListOnErrorParams, MainModelListParams, MainClinePassProviderListParams, OllamaModelResponse, OpenaiCompatibleModelResponse, ClinePassModelResponse, ClinePassServiceModelListParams, } from './sendLLMMessageTypes.js';
+import { EventLLMMessageOnTextParams, EventLLMMessageOnErrorParams, EventLLMMessageOnFinalMessageParams, ServiceSendLLMMessageParams, MainSendLLMMessageParams, MainLLMMessageAbortParams, ServiceModelListParams, EventModelListOnSuccessParams, EventModelListOnErrorParams, MainModelListParams, MainClinePassProviderListParams, OllamaModelResponse, OpenaiCompatibleModelResponse, ClinePassModelResponse, ClinePassServiceModelListParams, TestConnectionResult, DetectedModelInfo, } from './sendLLMMessageTypes.js';
 
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
 import { registerSingleton, InstantiationType } from '../../../../platform/instantiation/common/extensions.js';
@@ -13,6 +13,11 @@ import { generateUuid } from '../../../../base/common/uuid.js';
 import { Event } from '../../../../base/common/event.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
 import { IVoidSettingsService } from './orbitSettingsService.js';
+import { ProviderName } from './orbitSettingsTypes.js';
+import { setDetectedModels } from './detectedModelInfo.js';
+import { learnCharsPerToken } from './tokenEstimate.js';
+import { availableTools, InternalToolInfo } from './prompt/prompts.js';
+import { getModelCapabilities } from './modelCapabilities.js';
 import { IMCPService } from './mcpService.js';
 import { safeForLog } from './helpers/sanitizeForLog.js';
 
@@ -26,6 +31,10 @@ export interface ILLMMessageService {
 	ollamaList: (params: ServiceModelListParams<OllamaModelResponse>) => void;
 	openAICompatibleList: (params: ServiceModelListParams<OpenaiCompatibleModelResponse>) => void;
 	clinePassProviderList: (params: ClinePassServiceModelListParams<ClinePassModelResponse>) => void;
+	/** Checks the saved settings of a provider with a small real request. Never rejects. */
+	testConnection(providerName: ProviderName): Promise<TestConnectionResult>;
+	/** Asks a provider what its models can do and uses the answer from then on. Returns the models. */
+	detectModels(providerName: ProviderName): Promise<DetectedModelInfo[]>;
 }
 
 
@@ -96,21 +105,27 @@ export class LLMMessageService extends Disposable implements ILLMMessageService 
 		// .list()
 		this._register((this.channel.listen('onSuccess_list_ollama') satisfies Event<EventModelListOnSuccessParams<OllamaModelResponse>>)(e => {
 			this.listHooks.ollama.success[e.requestId]?.(e)
+			this._clearChannelHooks(e.requestId)
 		}))
 		this._register((this.channel.listen('onError_list_ollama') satisfies Event<EventModelListOnErrorParams<OllamaModelResponse>>)(e => {
 			this.listHooks.ollama.error[e.requestId]?.(e)
+			this._clearChannelHooks(e.requestId)
 		}))
 		this._register((this.channel.listen('onSuccess_list_openAICompatible') satisfies Event<EventModelListOnSuccessParams<OpenaiCompatibleModelResponse>>)(e => {
 			this.listHooks.openAICompat.success[e.requestId]?.(e)
+			this._clearChannelHooks(e.requestId)
 		}))
 		this._register((this.channel.listen('onError_list_openAICompatible') satisfies Event<EventModelListOnErrorParams<OpenaiCompatibleModelResponse>>)(e => {
 			this.listHooks.openAICompat.error[e.requestId]?.(e)
+			this._clearChannelHooks(e.requestId)
 		}))
 		this._register((this.channel.listen('onSuccess_list_clinePass') satisfies Event<EventModelListOnSuccessParams<ClinePassModelResponse>>)(e => {
 			this.listHooks.clinePass.success[e.requestId]?.(e)
+			this._clearChannelHooks(e.requestId)
 		}))
 		this._register((this.channel.listen('onError_list_clinePass') satisfies Event<EventModelListOnErrorParams<ClinePassModelResponse>>)(e => {
 			this.listHooks.clinePass.error[e.requestId]?.(e)
+			this._clearChannelHooks(e.requestId)
 		}))
 
 	}
@@ -138,7 +153,11 @@ export class LLMMessageService extends Disposable implements ILLMMessageService 
 		// add state for request id
 		const requestId = generateUuid();
 		this.llmMessageHooks.onText[requestId] = onText
-		this.llmMessageHooks.onFinalMessage[requestId] = onFinalMessage
+		this.llmMessageHooks.onFinalMessage[requestId] = (final) => {
+			const promptChars = this._promptChars(params, mcpTools)
+			if (promptChars !== undefined) learnCharsPerToken(modelSelection, promptChars, final.usage?.promptTokens)
+			onFinalMessage(final)
+		}
 		this.llmMessageHooks.onError[requestId] = onError
 		this.llmMessageHooks.onAbort[requestId] = onAbort // used internally only
 
@@ -152,6 +171,29 @@ export class LLMMessageService extends Disposable implements ILLMMessageService 
 		} satisfies MainSendLLMMessageParams);
 
 		return requestId
+	}
+
+	/** The size of what was sent, to compare with the tokens the provider counted. Undefined when images make that meaningless. */
+	private _promptChars(params: ServiceSendLLMMessageParams, mcpTools: InternalToolInfo[] | undefined): number | undefined {
+		if (params.messagesType !== 'chatMessages' || !params.modelSelection) return undefined
+		const messages = JSON.stringify(params.messages)
+		if (/"(image_url|image|inlineData)":|"type":"image"/.test(messages)) return undefined
+		const { providerName, modelName } = params.modelSelection
+		const { specialToolFormat } = getModelCapabilities(providerName, modelName, params.overridesOfModel)
+		const tools = specialToolFormat ? availableTools(params.chatMode, mcpTools, params.toolPolicy) ?? [] : []
+		return messages.length + (params.separateSystemMessage?.length ?? 0)
+			+ tools.reduce((n, t) => n + t.name.length + t.description.length + JSON.stringify(t.inputSchema ?? t.params).length, 0)
+	}
+
+	async testConnection(providerName: ProviderName): Promise<TestConnectionResult> {
+		try { return await this.channel.call<TestConnectionResult>('testConnection', { providerName, settingsOfProvider: this.voidSettingsService.state.settingsOfProvider }) }
+		catch (e) { return { ok: false, message: e instanceof Error ? e.message : `${e}` } }
+	}
+
+	async detectModels(providerName: ProviderName): Promise<DetectedModelInfo[]> {
+		const models = await this.channel.call<DetectedModelInfo[]>('detectModels', { providerName, settingsOfProvider: this.voidSettingsService.state.settingsOfProvider })
+		if (models.length) setDetectedModels(providerName, models)
+		return models
 	}
 
 	abort(requestId: string) {
