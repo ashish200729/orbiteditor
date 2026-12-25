@@ -26,7 +26,11 @@ const EXPAND_HOLD_MS = 400;
 /** Show the button once this much of the latest message is below the view. */
 const JUMP_BUTTON_THRESHOLD_PX = 80;
 
-const itemsOf = (div: HTMLElement) => div.querySelectorAll<HTMLElement>('[data-item-index]');
+/** Frames in which a reopened thread is put back where it was. */
+const RESTORE_FRAMES = 6;
+
+/** Without the user messages: they stick, so their offset is where they are drawn and not where they belong. */
+const itemsOf = (div: HTMLElement) => div.querySelectorAll<HTMLElement>('[data-item-index]:not([data-role="user"])');
 
 /**
  * The transcript's scroller.
@@ -100,16 +104,20 @@ export const ChatScrollContainer = ({ children, threadId, className, style, scro
 		let raf = 0;
 		if (saved) {
 			followRef.current = false;
+			// Rows off screen have an estimated height until the browser draws them, so the place moves for a few frames.
+			let framesLeft = RESTORE_FRAMES;
 			const restore = () => {
 				const item = div.querySelector<HTMLElement>(`[data-item-index="${saved.itemIndex}"]`);
-				if (item) {
-					div.scrollTop = item.offsetTop + saved.offset;
-					lastScrollTopRef.current = div.scrollTop;
+				if (!item) {
+					return;
+				}
+				div.scrollTop = item.offsetTop + saved.offset;
+				lastScrollTopRef.current = div.scrollTop;
+				if (--framesLeft > 0) {
+					raf = requestAnimationFrame(restore);
 				}
 			};
 			restore();
-			// Rows off screen only have an estimated height until the browser draws them; settle once more after it has.
-			raf = requestAnimationFrame(restore);
 		}
 		layout();
 

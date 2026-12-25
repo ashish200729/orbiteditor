@@ -14,6 +14,7 @@ import { TextShimmer } from '../../../util/TextShimmer.js';
 import { ButtonStop } from '../buttons/ButtonStop.js';
 import { ChatBubble } from '../chatComponents/ChatBubble.js';
 import { ReadOnlyChatProvider } from '../../contexts/ReadOnlyChatContext.js';
+import { useCodeFontVariables } from '../../../markdown/useCodeFontVariables.js';
 import { SubAgentRunningIcon } from './SubAgentRunningIcon.js';
 import {
 	computeSubAgentExplorationStats,
@@ -232,6 +233,7 @@ export const SubAgentPopup = ({
 	const doc = useConnectedDocument();
 	const streamState = useChatThreadsStreamState(threadId);
 	const toolProgressOverlay = useToolProgressOverlay(threadId);
+	const codeFont = useCodeFontVariables();
 	const contentRef = useRef<HTMLDivElement | null>(null);
 	const dialogRef = useRef<HTMLDivElement | null>(null);
 	const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -291,8 +293,7 @@ export const SubAgentPopup = ({
 				className="fixed inset-0"
 				style={{
 					zIndex: 100000,
-					backgroundColor: 'rgba(0, 0, 0, 0.6)',
-					backdropFilter: 'blur(3px)',
+					backgroundColor: 'color-mix(in srgb, var(--vscode-editor-background) 60%, transparent)',
 				}}
 				onClick={onClose}
 				aria-hidden="true"
@@ -303,7 +304,7 @@ export const SubAgentPopup = ({
 				role="dialog"
 				aria-modal="true"
 				aria-label={title}
-				className="fixed flex flex-col rounded-xl overflow-hidden"
+				className="fixed flex flex-col rounded-lg overflow-hidden"
 				style={{
 					zIndex: 100001,
 					left: '50%',
@@ -313,7 +314,7 @@ export const SubAgentPopup = ({
 					maxHeight: `min(${PANEL_MAX_HEIGHT}px, calc(100vh - 64px))`,
 					backgroundColor: vscode.panelBg,
 					border: `1px solid ${vscode.border}`,
-					boxShadow: '0 20px 60px rgba(0, 0, 0, 0.5)',
+					boxShadow: '0 8px 32px var(--vscode-widget-shadow)',
 					color: vscode.fg,
 				}}
 				onClick={(e) => e.stopPropagation()}
@@ -353,8 +354,8 @@ export const SubAgentPopup = ({
 
 				<div
 					ref={contentRef}
-					className="flex-1 min-h-0 overflow-y-auto void-custom-scrollable px-3.5 py-3"
-					style={{ backgroundColor: vscode.panelBg }}
+					className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3"
+					style={{ backgroundColor: vscode.panelBg, ...codeFont }}
 				>
 					<ReadOnlyChatProvider>
 						{messages.length > 0 || fallbackPrompt ? (

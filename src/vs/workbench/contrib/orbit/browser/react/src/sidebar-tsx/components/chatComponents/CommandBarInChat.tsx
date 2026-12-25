@@ -99,7 +99,7 @@ export const CommandBarInChat = () => {
 			<div className='@@ot-review-bar'>
 				<button type='button' className='@@ot-review-title' onClick={() => setIsOpen(v => !v)} aria-expanded={isOpen}>
 					<ChevronRight size={12} className='@@ot-row-caret' aria-hidden />
-					<span className='truncate'>{files.length} file{files.length === 1 ? '' : 's'}<span> changed</span></span>
+					<span className='truncate'>{files.length} file{files.length === 1 ? '' : 's'}<span className='@@ot-review-word'> changed</span></span>
 					<EditToolDiffStats {...total} />
 				</button>
 				{isStreaming
