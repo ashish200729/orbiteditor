@@ -156,9 +156,11 @@ export class RefreshModelService extends Disposable implements IRefreshModelServ
 		// on mount (when get init settings state), and if a relevant feature flag changes, start refreshing models
 		voidSettingsService.waitForInitState.then(() => {
 			initializeAutoPollingAndOnChange()
-			this._register(
-				voidSettingsService.onDidChangeState((type) => { if (typeof type === 'object' && type[1] === 'autoRefreshModels') initializeAutoPollingAndOnChange() })
-			)
+			let wasOn = voidSettingsService.state.globalSettings.autoRefreshModels
+			this._register(voidSettingsService.onDidChangeState(() => {
+				const isOn = voidSettingsService.state.globalSettings.autoRefreshModels
+				if (isOn !== wasOn) { wasOn = isOn; initializeAutoPollingAndOnChange() }
+			}))
 		})
 
 	}
