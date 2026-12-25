@@ -27,7 +27,7 @@ import { getComposerDraftStore } from '../../../../common/composerDrafts.js';
 import { MAX_QUEUED_USER_MESSAGES } from '../../../../common/messageQueueHelpers.js';
 
 import { TextAreaFns, VoidInputBox2 } from '../util/inputs.js';
-import { focusInConnectedWindow, downscaleImageDataUrl } from '../util/helpers.js';
+import { focusInConnectedWindow, getConnectedDocument, downscaleImageDataUrl } from '../util/helpers.js';
 
 // External components (not extracted)
 import ErrorBoundary from './ErrorBoundary.js';
@@ -753,6 +753,9 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 
 		try {
 			await send
+			// The first message moves the box to the bottom of the chat, which drops its focus.
+			const doc = getConnectedDocument(textAreaRef.current)
+			if (!doc.activeElement || doc.activeElement === doc.body) focusInConnectedWindow(textAreaRef.current)
 			if (interrupt) {
 				const queue = chatThreadsService.getQueuedUserMessages(threadId)
 				if (queue.length > queueLength) await chatThreadsService.sendQueuedUserMessageNow(threadId, queue[queue.length - 1].id)
@@ -1070,7 +1073,8 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 				isThreadComposer
 				enableAtToMention
 				enableSlashCommands
-				initValue={initVal}
+				// The box is mounted again when a new chat gets its first message. It must come back with the current text.
+				initValue={draftTextRef.current}
 				className='min-h-[40px] px-0.5 py-0.5'
 				ariaLabel='Message'
 				placeholder={isSideChat ? 'Send a follow-up' : 'Plan, Build, / for skills, @ for context'}
