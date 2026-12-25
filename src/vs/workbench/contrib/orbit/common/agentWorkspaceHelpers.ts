@@ -15,6 +15,7 @@ import {
 	AgentWorkspaceConfig,
 	AgentWorkspaceFolder,
 	AgentWorkspaceState,
+	AgentWorktreeInfo,
 	EMPTY_AGENT_WORKSPACE_STATE,
 } from './agentProjectWorkspaceTypes.js';
 
@@ -71,6 +72,37 @@ export function resolveDisplayPath(uri: URI | string, userHomeFsPath?: string): 
 	return fsPath;
 }
 
+/** The project a workspace belongs to: itself, or for a worktree the project it was created from. */
+export function getProjectId(
+	workspaceId: string | null | undefined,
+	workspaces: Readonly<Record<string, AgentWorkspaceConfig | undefined>>,
+): string | null | undefined {
+	return (workspaceId && workspaces[workspaceId]?.worktree?.parentWorkspaceId) || workspaceId;
+}
+
+/** Folder URIs the Agents window may run Git in: the selected project, or a worktree and its origin. */
+export function getAuthorizedAgentFolders(state: AgentWorkspaceState): string[] {
+	const active = state.activeWorkspaceId ? state.workspaces[state.activeWorkspaceId] : undefined;
+	const parent = active?.worktree ? state.workspaces[active.worktree.parentWorkspaceId] : undefined;
+	return [...active?.folders ?? [], ...parent?.folders ?? []].map(folder => folder.uri);
+}
+
+function parseWorktree(raw: unknown): AgentWorktreeInfo | undefined {
+	const w = raw as Partial<AgentWorktreeInfo> | null | undefined;
+	if (!w || typeof w !== 'object'
+		|| ![w.parentWorkspaceId, w.repoRoot, w.path, w.branch, w.baseCommit].every(v => typeof v === 'string' && v.length > 0)) {
+		return undefined;
+	}
+	return {
+		parentWorkspaceId: w.parentWorkspaceId!,
+		repoRoot: w.repoRoot!,
+		path: w.path!,
+		branch: w.branch!,
+		baseBranch: typeof w.baseBranch === 'string' ? w.baseBranch : null,
+		baseCommit: w.baseCommit!,
+	};
+}
+
 export function parseAgentWorkspaceState(raw: string | undefined): AgentWorkspaceState {
 	if (!raw) {
 		return { ...EMPTY_AGENT_WORKSPACE_STATE, workspaces: {}, recents: [] };
@@ -93,6 +125,10 @@ export function parseAgentWorkspaceState(raw: string | undefined): AgentWorkspac
 					createdAt: typeof ws.createdAt === 'string' ? ws.createdAt : new Date().toISOString(),
 					lastUsedAt: typeof ws.lastUsedAt === 'string' ? ws.lastUsedAt : new Date().toISOString(),
 				};
+				const worktree = parseWorktree(ws.worktree);
+				if (worktree) {
+					workspaces[id].worktree = worktree;
+				}
 			}
 		}
 		const recents = Array.isArray(parsed.recents)
@@ -159,8 +195,47 @@ export function createWorkspaceFromFolders(
 	return { state, workspace };
 }
 
+/** Add a worktree of `worktree.parentWorkspaceId` and select it. It keeps the project's name. */
+export function addWorktreeWorkspace(
+	state: AgentWorkspaceState,
+	worktree: AgentWorktreeInfo,
+	folder: URI,
+): { state: AgentWorkspaceState; workspace: AgentWorkspaceConfig } {
+	const now = new Date().toISOString();
+	const name = state.workspaces[worktree.parentWorkspaceId]?.name ?? folderNameFromUri(folder);
+	const workspace: AgentWorkspaceConfig = {
+		id: generateUuid(),
+		name,
+		folders: [{ uri: folder.toString(), name }],
+		environment: 'local',
+		createdAt: now,
+		lastUsedAt: now,
+		worktree,
+	};
+	return { state: touchRecent(state, workspace), workspace };
+}
+
+/** Forget a workspace. If it was selected, a worktree falls back to its project. */
+export function removeWorkspace(state: AgentWorkspaceState, workspaceId: string): AgentWorkspaceState {
+	const { [workspaceId]: removed, ...workspaces } = state.workspaces;
+	if (!removed) {
+		return state;
+	}
+	const parentId = removed.worktree?.parentWorkspaceId;
+	return {
+		activeWorkspaceId: state.activeWorkspaceId !== workspaceId ? state.activeWorkspaceId
+			: parentId && workspaces[parentId] ? parentId : null,
+		workspaces,
+		recents: state.recents.filter(id => id !== workspaceId),
+	};
+}
+
 export function touchRecent(state: AgentWorkspaceState, workspace: AgentWorkspaceConfig): AgentWorkspaceState {
 	const workspaces = { ...state.workspaces, [workspace.id]: workspace };
+	if (workspace.worktree) {
+		// Worktrees are listed under their project, never as recent projects of their own.
+		return { ...state, activeWorkspaceId: workspace.id, workspaces };
+	}
 	const recents = [workspace.id, ...state.recents.filter(id => id !== workspace.id)].slice(0, AGENT_WORKSPACE_MAX_RECENTS);
 	return {
 		activeWorkspaceId: workspace.id,
@@ -276,6 +351,7 @@ export function filterThreadsByWorkspaceId<T extends { agentWorkspaceId?: string
 	threads: T[],
 	activeWorkspaceId: string | null,
 	mode: 'scoped' | 'all' | 'unassigned',
+	workspaces: Readonly<Record<string, AgentWorkspaceConfig | undefined>> = {},
 ): T[] {
 	if (mode === 'all') {
 		return threads;
@@ -288,7 +364,8 @@ export function filterThreadsByWorkspaceId<T extends { agentWorkspaceId?: string
 	if (activeWorkspaceId === null) {
 		return threads.filter(t => t.agentWorkspaceId === null);
 	}
-	return threads.filter(t => t.agentWorkspaceId === activeWorkspaceId);
+	const projectId = getProjectId(activeWorkspaceId, workspaces);
+	return threads.filter(t => getProjectId(t.agentWorkspaceId, workspaces) === projectId);
 }
 
 export function findNewestThreadIdInExactScope<T extends { id: string; lastModified: string; agentWorkspaceId?: string | null }>(

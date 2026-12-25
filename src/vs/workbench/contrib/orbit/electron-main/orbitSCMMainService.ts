@@ -17,7 +17,8 @@ import { IApplicationStorageMainService } from '../../../../platform/storage/ele
 import { StorageScope } from '../../../../platform/storage/common/storage.js'
 import { URI } from '../../../../base/common/uri.js'
 import { AGENT_PROJECT_WORKSPACES_STORAGE_KEY } from '../common/storageKeys.js'
-import { parseAgentWorkspaceState } from '../common/agentWorkspaceHelpers.js'
+import { getAuthorizedAgentFolders, parseAgentWorkspaceState } from '../common/agentWorkspaceHelpers.js'
+import { applyAgentWorktree, createAgentWorktree, getAgentWorktreeState, removeAgentWorktree } from './agentWorktreeGit.js'
 
 /**
  * Resolve `file` (arriving raw over IPC) against `root` and verify it stays inside `root`.
@@ -280,7 +281,7 @@ export class VoidSCMService implements IVoidSCMService {
 	}
 
 	async getStatus(root: string): Promise<GitRepoStatus> {
-		const r = await runGit(root, ['status', '--porcelain=v2', '--branch'])
+		const r = await runGit(root, ['status', '--porcelain=v2', '--branch', '--untracked-files=all'])
 		if (r.code !== 0) {
 			throw new Error((r.stderr || 'git status failed').trim())
 		}
@@ -303,7 +304,8 @@ export class VoidSCMService implements IVoidSCMService {
 		}
 		const args = ['diff', '--no-color', `--unified=${context}`, ...ws]
 		if (options.staged) { args.push('--staged') }
-		args.push('--', options.file)
+		if (options.origPath) { args.push('-M') }
+		args.push('--', ...(options.origPath ? [options.origPath] : []), options.file)
 		const r = await runGit(root, args)
 		return r.stdout
 	}
@@ -392,7 +394,8 @@ export class VoidSCMService implements IVoidSCMService {
 
 	async unstage(root: string, files: string[]): Promise<GitCommandResult> {
 		if (files.length === 0) { return { ok: true, stdout: '' } }
-		return toResult(await runGit(root, ['reset', '-q', 'HEAD', '--', ...files]))
+		// No explicit HEAD: that form also works before the first commit.
+		return toResult(await runGit(root, ['reset', '-q', '--', ...files]))
 	}
 
 	async stageAll(root: string): Promise<GitCommandResult> {
@@ -400,9 +403,7 @@ export class VoidSCMService implements IVoidSCMService {
 	}
 
 	async unstageAll(root: string): Promise<GitCommandResult> {
-		// `git reset HEAD` clears the whole index staging area. Avoid a trailing
-		// bare `--` which some git builds treat as an empty pathspec error.
-		return toResult(await runGit(root, ['reset', '-q', 'HEAD']))
+		return toResult(await runGit(root, ['reset', '-q']))
 	}
 
 	async discard(root: string, files: string[], untrackedFiles: string[]): Promise<GitCommandResult> {
@@ -600,6 +601,13 @@ export class VoidSCMService implements IVoidSCMService {
 		const first = remotes.find(name => isSafeRemoteName(name))
 		return first ?? null
 	}
+
+	/* ---------------- worktree agents ---------------- */
+
+	createAgentWorktree(root: string) { return createAgentWorktree(root) }
+	getAgentWorktreeState(worktreeRoot: string, baseCommit: string) { return getAgentWorktreeState(worktreeRoot, baseCommit) }
+	applyAgentWorktree(root: string, worktreePath: string, baseCommit: string) { return applyAgentWorktree(root, worktreePath, baseCommit) }
+	removeAgentWorktree(root: string, worktreePath: string, branch: string, force: boolean) { return removeAgentWorktree(root, worktreePath, branch, force) }
 }
 
 const SCM_IPC_COMMANDS = new Set([
@@ -609,6 +617,7 @@ const SCM_IPC_COMMANDS = new Set([
 	'unstageAll', 'discard', 'applyPatch', 'commit', 'createBranch', 'checkoutBranch',
 	'push', 'fetch', 'checkoutRemoteBranch', 'getPullRequestUrl', 'getCompareUrl',
 	'getRemoteHttpsUrl', 'getRemoteUrl',
+	'createAgentWorktree', 'getAgentWorktreeState', 'applyAgentWorktree', 'removeAgentWorktree',
 ])
 
 /**
@@ -669,22 +678,19 @@ export class OrbitSCMChannel implements IServerChannel {
 			const folders = resolvedWorkspace?.folders.filter(folder => folder.uri.scheme === Schemas.file) ?? []
 			result.push(...await Promise.all(folders.map(folder => realpath(folder.uri.fsPath))))
 		}
-		// A window without an opened IDE workspace can be an Agents window. Scope
-		// it only to the currently active user-selected workspace, never every
-		// historical workspace saved in application storage.
-		if (result.length === 0) {
-			await this.applicationStorageMainService.whenReady
-			const saved = parseAgentWorkspaceState(this.applicationStorageMainService.get(
-				AGENT_PROJECT_WORKSPACES_STORAGE_KEY,
-				StorageScope.APPLICATION,
-			))
-			const active = saved.activeWorkspaceId ? saved.workspaces[saved.activeWorkspaceId] : undefined
-			for (const folder of active?.folders ?? []) {
-				try {
-					const uri = URI.parse(folder.uri)
-					if (uri.scheme === Schemas.file) result.push(await realpath(uri.fsPath))
-				} catch { /* stale saved folder */ }
-			}
+		// The Agents window shares the IDE window's connection but has its own project, which is
+		// usually not the folder the IDE has open. Scope it to the project the user selected there
+		// (and the checkout a worktree came from), never every workspace saved in application storage.
+		await this.applicationStorageMainService.whenReady
+		const saved = parseAgentWorkspaceState(this.applicationStorageMainService.get(
+			AGENT_PROJECT_WORKSPACES_STORAGE_KEY,
+			StorageScope.APPLICATION,
+		))
+		for (const folder of getAuthorizedAgentFolders(saved)) {
+			try {
+				const uri = URI.parse(folder)
+				if (uri.scheme === Schemas.file) result.push(await realpath(uri.fsPath))
+			} catch { /* stale saved folder */ }
 		}
 		const unique = [...new Set(result)]
 		if (unique.length === 0) throw new Error('SCM commands require an authorized local workspace folder.')
@@ -709,7 +715,8 @@ export class OrbitSCMChannel implements IServerChannel {
 		if (!candidate || candidate.includes('\0')) { throw new Error('Invalid SCM repository root.') }
 		const actualCandidate = await realpath(candidate)
 		const folders = await this.workspaceFolders(windowId)
-		if (!folders.some(folder => this.isEqualOrInside(folder, actualCandidate))) {
+		// The other direction covers a project that is a subfolder of its repository.
+		if (!folders.some(folder => this.isEqualOrInside(folder, actualCandidate) || this.isEqualOrInside(actualCandidate, folder))) {
 			throw new Error('SCM repository is outside the calling window workspace.')
 		}
 		const discoveredRoot = await this.service.getRepoRoot(actualCandidate)

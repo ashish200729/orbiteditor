@@ -13,6 +13,8 @@ import { ThemeIcon } from '../../../../base/common/themables.js';
 import { IRectangle, hasNativeTitlebar, getTitleBarStyle } from '../../../../platform/window/common/window.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+import { ServiceCollection } from '../../../../platform/instantiation/common/serviceCollection.js';
+import { IEditorProgressService, IProgressRunner } from '../../../../platform/progress/common/progress.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { INativeHostService } from '../../../../platform/native/common/native.js';
@@ -150,6 +152,18 @@ function shouldBlockCommandInAgentWindow(commandId: string | null | undefined): 
 	}
 	return false;
 }
+
+/**
+ * Code editors get IEditorProgressService from the editor group or view pane that hosts them; there is
+ * no global one. This window has neither, so without this every chat code block and diff logs
+ * "CodeActionController depends on UNKNOWN service editorProgressService" and loses its code actions.
+ */
+const NO_PROGRESS: IProgressRunner = { total() { }, worked() { }, done() { } };
+const noEditorProgressService: IEditorProgressService = {
+	_serviceBrand: undefined,
+	show: () => NO_PROGRESS,
+	showWhile: async promise => { await promise; },
+};
 
 const DEFAULT_BOUNDS: Partial<IRectangle> = { width: 1100, height: 760 };
 const SIDEBAR_MIN = 200;
@@ -924,7 +938,10 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 
 		// _registerServices must be called with a ServicesAccessor so the
 		// agent-window-tsx bundle's module-level accessor/state get bound.
-		const mountDisposeFn = this.instantiationService.invokeFunction((accessor: ServicesAccessor) => {
+		const scopedInstantiationService = disposables.add(this.instantiationService.createChild(
+			new ServiceCollection([IEditorProgressService, noEditorProgressService]),
+		));
+		const mountDisposeFn = scopedInstantiationService.invokeFunction((accessor: ServicesAccessor) => {
 			try {
 				const mount = agentWindowMod.mountAgentWindow(
 					{

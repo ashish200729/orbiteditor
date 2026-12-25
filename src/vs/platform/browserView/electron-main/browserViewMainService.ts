@@ -1868,6 +1868,12 @@ button{margin-top:16px;padding:6px 18px;font-size:13px;border:1px solid #ccc;bor
 		return this.views.get(id)?.windowId;
 	}
 
+	/** True for the connection's own window and for auxiliary windows that window opened. */
+	isWindowOfConnection(windowId: number | undefined, connectionWindowId: number): boolean {
+		return windowId !== undefined && (windowId === connectionWindowId
+			|| this.auxiliaryWindowsMainService.getWindows().some(aux => aux.id === windowId && aux.parentId === connectionWindowId));
+	}
+
 	/** Returns the live webContents for a view, or undefined if the view is gone/destroyed. */
 	getWebContentsForAutomation(id: BrowserViewId): Electron.WebContents | undefined {
 		const entry = this.views.get(id);

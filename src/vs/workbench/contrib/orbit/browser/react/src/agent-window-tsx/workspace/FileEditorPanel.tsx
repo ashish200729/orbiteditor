@@ -24,8 +24,6 @@ import { isLinux, isMacintosh } from '../../../../../../../../base/common/platfo
 import { Schemas } from '../../../../../../../../base/common/network.js';
 import { mainWindow } from '../../../../../../../../base/browser/window.js';
 import { relativePath as resourceRelativePath, basename as resourceBasename, joinPath } from '../../../../../../../../base/common/resources.js';
-import { ServiceCollection } from '../../../../../../../../platform/instantiation/common/serviceCollection.js';
-import { IEditorProgressService } from '../../../../../../../../platform/progress/common/progress.js';
 import { IResolvedTextEditorModel } from '../../../../../../../../editor/common/services/resolverService.js';
 import { TextFileOperationError, TextFileOperationResult } from '../../../../../../../services/textfile/common/textfiles.js';
 import { FileOperationError, FileOperationResult } from '../../../../../../../../platform/files/common/files.js';
@@ -42,14 +40,6 @@ const basename = (p: string | undefined | null): string => {
 	const cleaned = p.replace(/[\\/]+$/, '');
 	const idx = Math.max(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\'));
 	return idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
-};
-
-/** No-op progress service for Monaco widgets hosted outside an editor group (Agents window). */
-const NULL_PROGRESS_RUNNER = { done: () => { }, total: () => { }, worked: () => { } };
-const noopEditorProgressService: IEditorProgressService = {
-	_serviceBrand: undefined,
-	show() { return NULL_PROGRESS_RUNNER; },
-	async showWhile(promise) { await promise; },
 };
 
 const parseResource = (resource: string): URI => {
@@ -645,13 +635,9 @@ export const FileEditorPanel = ({
 			};
 			retryTokenSync();
 
-			const scopedInstantiation = instantiationService.createChild(
-				new ServiceCollection([IEditorProgressService, noopEditorProgressService]),
-			);
-			store.add(scopedInstantiation);
 			let editor: CodeEditorWidget;
 			try {
-				editor = scopedInstantiation.createInstance(
+				editor = instantiationService.createInstance(
 					CodeEditorWidget,
 					host,
 					{
@@ -685,8 +671,6 @@ export const FileEditorPanel = ({
 				setError(`Failed to create editor: ${String((e as Error)?.message ?? e)}`);
 				host.remove();
 				monacoHostRef.current = null;
-				// Dispose the store so the scoped child instantiation service (added
-				// above) doesn't leak when widget creation throws.
 				try { store.dispose(); } catch { /* ignore */ }
 				editorStoreRef.current = null;
 				return;

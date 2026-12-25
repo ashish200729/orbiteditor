@@ -56,6 +56,8 @@ export interface GitDiffOptions {
 	contextLines?: number;
 	/** Pass -w to ignore whitespace-only changes. */
 	ignoreWhitespace?: boolean;
+	/** For a rename: the old path, so git reports a rename instead of a new file. */
+	origPath?: string;
 }
 
 export interface GitCommitOptions {
@@ -98,6 +100,35 @@ export interface GitCommandResult {
 	/** Combined stdout; present on success and failure. */
 	stdout: string;
 	/** Error text when ok is false. */
+	error?: string;
+}
+
+export type AgentWorktreeCreateResult =
+	| { ok: true; path: string; branch: string; baseBranch: string | null; baseCommit: string }
+	| { ok: false; error: string };
+
+export interface AgentWorktreeState {
+	uncommittedFiles: number;
+	/** Commits made since the worktree was created. */
+	commits: number;
+}
+
+export interface AgentWorktreeApplyResult {
+	ok: boolean;
+	/** Files changed in the local checkout. Empty with `ok` when it already had everything. */
+	files: string[];
+	/** Files both sides changed in the same place. Nothing was applied. */
+	conflicts: string[];
+	error?: string;
+}
+
+export interface AgentWorktreeRemoveResult {
+	/** False without `error` means the worktree holds work that is not on another branch; retry with `force`. */
+	ok: boolean;
+	uncommittedFiles: number;
+	unmergedCommits: number;
+	/** The local checkout already has all of that work (it was applied). */
+	alreadyInLocal?: boolean;
 	error?: string;
 }
 
@@ -176,6 +207,14 @@ export interface IVoidSCMService {
 	 * SSH remotes are returned as-is so callers can reject them for runner v1.
 	 */
 	getRemoteUrl(root: string, remote?: string): Promise<string | null>
+
+	/* ---- Worktree agents ---- */
+	/** Create a worktree on a new `orbit/` branch at HEAD, below `~/.orbit/worktrees`. */
+	createAgentWorktree(root: string): Promise<AgentWorktreeCreateResult>
+	getAgentWorktreeState(worktreeRoot: string, baseCommit: string): Promise<AgentWorktreeState>
+	/** Merge the worktree's commits and uncommitted work into the local checkout as unstaged changes. */
+	applyAgentWorktree(root: string, worktreePath: string, baseCommit: string): Promise<AgentWorktreeApplyResult>
+	removeAgentWorktree(root: string, worktreePath: string, branch: string, force: boolean): Promise<AgentWorktreeRemoveResult>
 }
 
 export const IVoidSCMService = createDecorator<IVoidSCMService>('voidSCMService')
