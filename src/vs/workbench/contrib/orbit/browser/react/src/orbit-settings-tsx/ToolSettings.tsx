@@ -18,7 +18,7 @@ export const WebToolsSettings = () => {
 	const { webSearchProvider, webSearchApiKey, webFetchAllowedHosts } = useSettingsState().globalSettings;
 	const hosts = webFetchAllowedHosts ?? [];
 	return (
-		<div className='flex flex-col gap-2 py-3'>
+		<div className='flex flex-col gap-2 px-4 py-3'>
 			<div className='text-void-fg-1'>Web search</div>
 			<div className='text-sm text-void-fg-3'>The agent can search the web once you add a key. Queries go to the provider you choose.</div>
 			<div className='flex items-center gap-2 flex-wrap'>
