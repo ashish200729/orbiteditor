@@ -56,7 +56,8 @@ const useCoveredByOverlay = (hostRef: React.RefObject<HTMLElement | null>, enabl
 					&& rect.left < area.right && rect.right > area.left && rect.top < area.bottom && rect.bottom > area.top;
 			}));
 		};
-		const attributes = new win.MutationObserver(check);
+		// From this realm: an observer created in the pop-out's own realm never reports.
+		const attributes = new MutationObserver(check);
 		const watchChildren = () => {
 			attributes.disconnect();
 			for (const el of Array.from(container.children)) {
@@ -66,7 +67,7 @@ const useCoveredByOverlay = (hostRef: React.RefObject<HTMLElement | null>, enabl
 			}
 			check();
 		};
-		const children = new win.MutationObserver(watchChildren);
+		const children = new MutationObserver(watchChildren);
 		children.observe(container, { childList: true });
 		watchChildren();
 		return () => { children.disconnect(); attributes.disconnect(); };

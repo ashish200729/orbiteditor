@@ -3117,6 +3117,8 @@ We only need to do it for files that were edited since `from`, ie files between 
 		const notify = ({ error }: { error: string | null }) => {
 			const thread = this.state.allThreads[threadId]
 			if (!thread) return
+			// Agents window chats report through AgentAttentionService: list, window title, native notification.
+			if (thread.agentWorkspaceId !== undefined) return
 			const userMsg = findLast(thread.messages, m => m.role === 'user')
 			if (!userMsg) return
 			if (userMsg.role !== 'user') return
