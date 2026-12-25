@@ -257,6 +257,24 @@ suite('Orbit settings persistence', () => {
 		assert.deepStrictEqual({ notified, written }, { notified: 0, written: 0 });
 	});
 
+	test('connecting a provider whose models are all off turns on a few of them', async () => {
+		const a = await start(newStorage());
+		assert.ok(a.state.settingsOfProvider.anthropic.models.every(m => m.isHidden));
+		await a.setSettingOfProvider('anthropic', 'apiKey', 'sk-ant');
+		const on = a.state.settingsOfProvider.anthropic.models.filter(m => !m.isHidden);
+		assert.strictEqual(on.length, 3);
+
+		for (const { modelName } of on) { a.toggleModelHidden('anthropic', modelName); }
+		await a.setSettingOfProvider('anthropic', 'apiKey', 'sk-ant-new');
+		assert.ok(a.state.settingsOfProvider.anthropic.models.every(m => m.isHidden), 'a later key change keeps what the user chose');
+	});
+
+	test('a server without a key counts as set up', async () => {
+		const a = await start(newStorage());
+		await a.setSettingOfProvider('openAICompatible', 'endpoint', 'http://localhost:8080/v1');
+		assert.strictEqual(a.state.settingsOfProvider.openAICompatible._didFillInProviderSettings, true);
+	});
+
 	test('a model picked for Apply stays when it does not follow Chat', async () => {
 		const a = await start(newStorage());
 		a.setAutodetectedModels('ollama', ['one', 'two'], {});

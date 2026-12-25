@@ -17,6 +17,8 @@ export interface IExtensionTransferService {
 	readonly _serviceBrand: undefined; // services need this, just leave it undefined
 	transferExtensions(os: 'mac' | 'windows' | 'linux' | null, fromEditor: TransferEditorType): Promise<string | undefined>
 	deleteBlacklistExtensions(os: 'mac' | 'windows' | 'linux' | null): Promise<void>
+	/** Editors on this computer that have settings or extensions to import. */
+	findInstalledEditors(os: 'mac' | 'windows' | 'linux' | null): Promise<TransferEditorType[]>
 
 }
 
@@ -73,6 +75,9 @@ class ExtensionTransferService extends Disposable implements IExtensionTransferS
 						const toParentExists = await fileService.exists(toParent)
 						if (!toParentExists) {
 							await fileService.createFolder(toParent)
+						}
+						if (await fileService.exists(to)) {
+							await fileService.copy(to, to.with({ path: `${to.path}.before-import` }), true)
 						}
 						await fileService.copy(from, to, true)
 					} else {
@@ -137,10 +142,22 @@ class ExtensionTransferService extends Disposable implements IExtensionTransferS
 		return undefined
 	}
 
+	async findInstalledEditors(os: 'mac' | 'windows' | 'linux' | null) {
+		const editors: TransferEditorType[] = ['VS Code', 'Cursor', 'Windsurf']
+		const found = await Promise.all(editors.map(async editor => {
+			try {
+				return (await Promise.all(transferTheseFilesOfOS(os, editor).map(({ from }) => this._fileService.exists(from)))).some(Boolean)
+			} catch {
+				return false
+			}
+		}))
+		return editors.filter((_, i) => found[i])
+	}
+
 	async deleteBlacklistExtensions(os: 'mac' | 'windows' | 'linux' | null) {
 		const fileService = this._fileService
 		const extensionsURI = getExtensionsFolder(os)
-		if (!extensionsURI) return
+		if (!extensionsURI || !await fileService.exists(extensionsURI)) return
 		const eURI = await fileService.resolve(extensionsURI)
 		for (const child of eURI.children ?? []) {
 

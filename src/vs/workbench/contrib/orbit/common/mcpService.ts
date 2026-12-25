@@ -60,8 +60,8 @@ export interface IMCPService {
 
 	/** Add a server to the given scope's mcp.json (creating the file if needed). */
 	addMCPServer(name: string, entry: MCPConfigFileEntryJSON, scope: MCPScope, projectFolderUri?: string): Promise<void>;
-	/** Remove a server from the given scope's mcp.json. */
-	removeMCPServer(name: string, scope: MCPScope, projectFolderUri?: string): Promise<void>;
+	/** Remove a server from the given scope's mcp.json. Returns the removed entry, so that the removal can be undone. */
+	removeMCPServer(name: string, scope: MCPScope, projectFolderUri?: string): Promise<MCPConfigFileEntryJSON | undefined>;
 	/** Update an existing server's entry in the given scope's mcp.json. */
 	updateMCPServer(name: string, entry: MCPConfigFileEntryJSON, scope: MCPScope, projectFolderUri?: string): Promise<void>;
 	/** True when a server with this name already exists in the given scope. */
@@ -735,11 +735,12 @@ class MCPService extends Disposable implements IMCPService {
 		await this._writeConfig(uri, json);
 	}
 
-	public async removeMCPServer(name: string, scope: MCPScope, projectFolderUri?: string): Promise<void> {
+	public async removeMCPServer(name: string, scope: MCPScope, projectFolderUri?: string): Promise<MCPConfigFileEntryJSON | undefined> {
 		const uri = await this._getMCPConfigFilePath(scope, projectFolderUri);
-		if (!uri || !(await this._configFileExists(uri))) return;
+		if (!uri || !(await this._configFileExists(uri))) return undefined;
 		const parsed = await this._parseMCPConfigFileForScope(scope, projectFolderUri);
-		if (!parsed?.mcpServers) return;
+		if (!parsed?.mcpServers) return undefined;
+		const removed = parsed.mcpServers[name];
 		delete parsed.mcpServers[name];
 		// Remove the exact folder/name approval so a later re-add always starts
 		// disabled, even if it happens to recreate the old configuration.
@@ -749,6 +750,7 @@ class MCPService extends Disposable implements IMCPService {
 			this._writeProjectApprovalMap(map);
 		}
 		await this._writeConfig(uri, parsed);
+		return removed;
 	}
 
 

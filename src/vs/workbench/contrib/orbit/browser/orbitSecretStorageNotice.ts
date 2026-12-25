@@ -11,7 +11,6 @@ import { IStorageService, StorageScope, StorageTarget } from '../../../../platfo
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
 import { IVoidSettingsService } from '../common/orbitSettingsService.js';
 import { ORBIT_SECRETS_NOTICE_STORAGE_KEY } from '../common/storageKeys.js';
-import { setPendingOrbitSettingsTab } from './orbitSettingsNavigation.js';
 import { VOID_OPEN_SETTINGS_ACTION_ID } from './orbitSettingsPane.js';
 
 /** Tells the user, once per kind of problem, that API keys cannot be saved or read. The Providers page keeps showing it. */
@@ -52,12 +51,7 @@ class SecretStorageNoticeContribution extends Disposable implements IWorkbenchCo
 				: localize('orbit.keysUnsaved', "No system keyring was found, so your API keys will be forgotten when you quit Orbit. All other settings are saved."),
 			[
 				{ label: localize('orbit.tryAgain', "Try Again"), run: () => this.settingsService.retrySecretStorage() },
-				{
-					label: localize('orbit.keysOptions', "Show Options"), run: () => {
-						setPendingOrbitSettingsTab('providers');
-						return this.commandService.executeCommand(VOID_OPEN_SETTINGS_ACTION_ID);
-					}
-				},
+				{ label: localize('orbit.keysOptions', "Show Options"), run: () => this.commandService.executeCommand(VOID_OPEN_SETTINGS_ACTION_ID, 'providers') },
 			],
 			{ sticky: true },
 		);

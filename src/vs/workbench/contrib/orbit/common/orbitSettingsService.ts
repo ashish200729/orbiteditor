@@ -15,7 +15,7 @@ import { defaultProviderSettings, getModelCapabilities, ModelOverrides } from '.
 import { clearClinePassModelMetadata, setClinePassModelMetadata } from './clinePassModelMetadata.js';
 import { ORBIT_SECRETS_STORAGE_KEY, ORBIT_SETTINGS_STORAGE_KEY } from './storageKeys.js';
 import { OrbitSettingsStore, overlay, SecretStorageStatus, SettingsTree, splitSecrets } from './orbitSettingsStore.js';
-import { defaultSettingsOfProvider, displayInfoOfProviderName, FeatureName, ProviderName, ModelSelectionOfFeature, SettingsOfProvider, SettingName, providerNames, ModelSelection, modelSelectionsEqual, featureNames, VoidStatefulModelInfo, GlobalSettings, GlobalSettingName, defaultGlobalSettings, ModelSelectionOptions, OptionsOfModelSelection, ChatMode, OverridesOfModel, defaultOverridesOfModel, MCPUserStateOfName as MCPUserStateOfName, MCPUserState, authGatedProviderNames, normalizeExecutionTargetSetting } from './orbitSettingsTypes.js';
+import { defaultSettingsOfProvider, displayInfoOfProviderName, FeatureName, ProviderName, ModelSelectionOfFeature, SettingsOfProvider, SettingName, providerNames, ModelSelection, modelSelectionsEqual, featureNames, VoidStatefulModelInfo, GlobalSettings, GlobalSettingName, defaultGlobalSettings, ModelSelectionOptions, OptionsOfModelSelection, ChatMode, OverridesOfModel, defaultOverridesOfModel, MCPUserStateOfName as MCPUserStateOfName, MCPUserState, authGatedProviderNames, isOptionalSettingName, normalizeExecutionTargetSetting } from './orbitSettingsTypes.js';
 import { IClinePassAuthService } from './clinePassAuthService.js';
 import { ClinePassModelResponse } from './sendLLMMessageTypes.js';
 import { BUILTIN_SUBAGENTS } from './subAgentRegistry.js';
@@ -178,6 +178,7 @@ const _validatedModelState = (state: Omit<VoidSettingsState, '_modelOptions'>): 
 		if (!settingsAtProvider) continue
 
 		const didFillInProviderSettings = Object.keys(defaultProviderSettings[providerName]).every(key => {
+			if (isOptionalSettingName(providerName, key)) return true
 			const val = settingsAtProvider[key as keyof typeof settingsAtProvider]
 			// Treat whitespace-only strings as empty: a pasted key that is only spaces/newlines
 			// must not count as "configured" (it would fail silently at request time otherwise).
@@ -218,11 +219,14 @@ const _validatedModelState = (state: Omit<VoidSettingsState, '_modelOptions'>): 
 		const modelSelectionAtFeature = newModelSelectionOfFeature[featureName]
 		const selnIdx = modelSelectionAtFeature === null ? -1 : modelOptionsForThisFeature.findIndex(m => modelSelectionsEqual(m.selection, modelSelectionAtFeature))
 
-		if (selnIdx !== -1) continue // no longer in list, so update to 1st in list or null
+		if (selnIdx !== -1) continue
+
+		// no longer in list, so use the Chat model (checked first), or the 1st in the list, or null
+		const chatSelection = newModelSelectionOfFeature['Chat']
 
 		newModelSelectionOfFeature = {
 			...newModelSelectionOfFeature,
-			[featureName]: modelOptionsForThisFeature.length === 0 ? null : modelOptionsForThisFeature[0].selection
+			[featureName]: (modelOptionsForThisFeature.find(o => chatSelection && modelSelectionsEqual(o.selection, chatSelection)) ?? modelOptionsForThisFeature[0])?.selection ?? null
 		}
 	}
 
@@ -328,6 +332,8 @@ export const normalizeSettingsState = (saved: unknown): VoidSettingsState => {
 	}))
 	return state
 }
+
+const MODELS_ENABLED_ON_CONNECT = 3
 
 /** The part of the state that is written to disk. */
 const persistedTree = (state: VoidSettingsState): SettingsTree => {
@@ -454,9 +460,16 @@ export class VoidSettingsService extends Disposable implements IVoidSettingsServ
 	setSettingOfProvider: SetSettingOfProviderFn = async (providerName, settingName, newVal) => {
 		// Local model detection reports the same list every few seconds.
 		if (this._isInitialized && equals(this.state.settingsOfProvider[providerName][settingName], newVal)) return
-		await this._change(({ settingsOfProvider }) => ({
+		const wasConfigured = this.state.settingsOfProvider[providerName]._didFillInProviderSettings
+		const change = this._change(({ settingsOfProvider }) => ({
 			settingsOfProvider: { ...settingsOfProvider, [providerName]: { ...settingsOfProvider[providerName], [settingName]: newVal } }
 		}))
+		const { models, _didFillInProviderSettings } = this.state.settingsOfProvider[providerName]
+		if (!wasConfigured && _didFillInProviderSettings && models.length && models.every(m => m.isHidden)) {
+			// Providers with long lists start with everything off. Someone who just connected one expects to use it.
+			await this.setSettingOfProvider(providerName, 'models', models.map((m, i) => ({ ...m, isHidden: i >= MODELS_ENABLED_ON_CONNECT })))
+		}
+		await change
 	}
 
 	/** Features set to follow the Chat model take over its selection. */

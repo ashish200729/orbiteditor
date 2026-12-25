@@ -37,6 +37,10 @@ export const customSettingNamesOfProvider = (providerName: ProviderName) => {
 }
 
 
+/** Settings that a provider works without. Local OpenAI-compatible servers such as llama.cpp have no key. */
+export const isOptionalSettingName = (providerName: ProviderName, settingName: string) =>
+	providerName === 'openAICompatible' && (settingName === 'apiKey' || settingName === 'headersJSON')
+
 
 export type VoidStatefulModelInfo = { // <-- STATEFUL
 	modelName: string,
@@ -74,10 +78,10 @@ export const displayInfoOfProviderName = (providerName: ProviderName): DisplayIn
 		return { title: 'OpenAI', }
 	}
 	else if (providerName === 'openAICodex') {
-		return { title: 'OpenAI - ChatGPT Plus/Pro', }
+		return { title: 'ChatGPT Plus or Pro', }
 	}
 	else if (providerName === 'xAISuperGrok') {
-		return { title: 'xAI - SuperGrok Subscription', }
+		return { title: 'SuperGrok', }
 	}
 	else if (providerName === 'clinePass') {
 		return { title: 'ClinePass', }
@@ -130,25 +134,25 @@ export const displayInfoOfProviderName = (providerName: ProviderName): DisplayIn
 
 export const subTextMdOfProviderName = (providerName: ProviderName): string => {
 
-	if (providerName === 'anthropic') return 'Get your [API Key here](https://console.anthropic.com/settings/keys).'
-	if (providerName === 'openAI') return 'Get your [API Key here](https://platform.openai.com/api-keys).'
+	if (providerName === 'anthropic') return '[Get an API key](https://console.anthropic.com/settings/keys).'
+	if (providerName === 'openAI') return '[Get an API key](https://platform.openai.com/api-keys).'
 	if (providerName === 'openAICodex') return 'Sign in with your ChatGPT Plus/Pro subscription to use Codex.'
 	if (providerName === 'xAISuperGrok') return 'Sign in with a SuperGrok or eligible X Premium subscription. No xAI API key is required.'
 	if (providerName === 'clinePass') return 'Sign in with your Cline account to use ClinePass models ($9.99/mo). No API key required.'
-	if (providerName === 'deepseek') return 'Get your [API Key here](https://platform.deepseek.com/api_keys).'
-	if (providerName === 'openRouter') return 'Get your [API Key here](https://openrouter.ai/settings/keys). Read about [rate limits here](https://openrouter.ai/docs/api-reference/limits).'
-	if (providerName === 'gemini') return 'Get your [API Key here](https://aistudio.google.com/apikey). Read about [rate limits here](https://ai.google.dev/gemini-api/docs/rate-limits#current-rate-limits).'
-	if (providerName === 'groq') return 'Get your [API Key here](https://console.groq.com/keys).'
-	if (providerName === 'xAI') return 'Get your [API Key here](https://console.x.ai).'
-	if (providerName === 'mistral') return 'Get your [API Key here](https://console.mistral.ai/api-keys).'
-	if (providerName === 'openAICompatible') return `Use any provider that's OpenAI-compatible (use this for llama.cpp and more).`
-	if (providerName === 'googleVertex') return 'You must authenticate before using Vertex with Orbit. Read more about endpoints [here](https://cloud.google.com/vertex-ai/generative-ai/docs/multimodal/call-vertex-using-openai-library), and regions [here](https://cloud.google.com/vertex-ai/docs/general/locations#available-regions).'
-	if (providerName === 'microsoftAzure') return 'Read more about endpoints [here](https://learn.microsoft.com/en-us/rest/api/aifoundry/model-inference/get-chat-completions/get-chat-completions?view=rest-aifoundry-model-inference-2024-05-01-preview&tabs=HTTP), and get your API key [here](https://learn.microsoft.com/en-us/azure/search/search-security-api-keys?tabs=rest-use%2Cportal-find%2Cportal-query#find-existing-keys).'
-	if (providerName === 'awsBedrock') return 'Connect via a LiteLLM proxy or the AWS [Bedrock-Access-Gateway](https://github.com/aws-samples/bedrock-access-gateway). LiteLLM Bedrock setup docs are [here](https://docs.litellm.ai/docs/providers/bedrock).'
-	if (providerName === 'ollama') return 'Read more about custom [Endpoints here](https://github.com/ollama/ollama/blob/main/docs/faq.md#how-can-i-expose-ollama-on-my-network).'
-	if (providerName === 'vLLM') return 'Read more about custom [Endpoints here](https://docs.vllm.ai/en/latest/getting_started/quickstart.html#openai-compatible-server).'
-	if (providerName === 'lmStudio') return 'Read more about custom [Endpoints here](https://lmstudio.ai/docs/app/api/endpoints/openai).'
-	if (providerName === 'liteLLM') return 'Read more about endpoints [here](https://docs.litellm.ai/docs/providers/openai_compatible).'
+	if (providerName === 'deepseek') return '[Get an API key](https://platform.deepseek.com/api_keys).'
+	if (providerName === 'openRouter') return '[Get an API key](https://openrouter.ai/settings/keys). See the [rate limits](https://openrouter.ai/docs/api-reference/limits).'
+	if (providerName === 'gemini') return '[Get an API key](https://aistudio.google.com/apikey). See the [rate limits](https://ai.google.dev/gemini-api/docs/rate-limits#current-rate-limits).'
+	if (providerName === 'groq') return '[Get an API key](https://console.groq.com/keys).'
+	if (providerName === 'xAI') return '[Get an API key](https://console.x.ai).'
+	if (providerName === 'mistral') return '[Get an API key](https://console.mistral.ai/api-keys).'
+	if (providerName === 'openAICompatible') return `Works with every server that speaks the OpenAI protocol. The base URL usually ends in /v1.`
+	if (providerName === 'googleVertex') return 'You must authenticate before using Vertex with Orbit. Read about [endpoints](https://cloud.google.com/vertex-ai/generative-ai/docs/multimodal/call-vertex-using-openai-library) and [regions](https://cloud.google.com/vertex-ai/docs/general/locations#available-regions).'
+	if (providerName === 'microsoftAzure') return 'Read about [endpoints](https://learn.microsoft.com/en-us/rest/api/aifoundry/model-inference/get-chat-completions/get-chat-completions?view=rest-aifoundry-model-inference-2024-05-01-preview&tabs=HTTP) and [finding your API key](https://learn.microsoft.com/en-us/azure/search/search-security-api-keys?tabs=rest-use%2Cportal-find%2Cportal-query#find-existing-keys).'
+	if (providerName === 'awsBedrock') return 'Connect via a LiteLLM proxy or the AWS [Bedrock-Access-Gateway](https://github.com/aws-samples/bedrock-access-gateway). Read the [LiteLLM setup for Bedrock](https://docs.litellm.ai/docs/providers/bedrock).'
+	if (providerName === 'ollama') return 'Default port not working? Read about [custom endpoints](https://github.com/ollama/ollama/blob/main/docs/faq.md#how-can-i-expose-ollama-on-my-network).'
+	if (providerName === 'vLLM') return 'Default port not working? Read about [custom endpoints](https://docs.vllm.ai/en/latest/getting_started/quickstart.html#openai-compatible-server).'
+	if (providerName === 'lmStudio') return 'Default port not working? Read about [custom endpoints](https://lmstudio.ai/docs/app/api/endpoints/openai).'
+	if (providerName === 'liteLLM') return 'Read about [LiteLLM endpoints](https://docs.litellm.ai/docs/providers/openai_compatible).'
 
 	throw new Error(`subTextMdOfProviderName: Unknown provider name: "${providerName}"`)
 }
@@ -161,7 +165,7 @@ type DisplayInfo = {
 export const displayInfoOfSettingName = (providerName: ProviderName, settingName: SettingName): DisplayInfo => {
 	if (settingName === 'apiKey') {
 		return {
-			title: 'API Key',
+			title: 'API key',
 
 			// **Please follow this convention**:
 			// The word "key..." here is a placeholder for the hash. For example, sk-ant-key... means the key will look like sk-ant-abcdefg123...
@@ -187,10 +191,10 @@ export const displayInfoOfSettingName = (providerName: ProviderName, settingName
 			title: providerName === 'ollama' ? 'Endpoint' :
 				providerName === 'vLLM' ? 'Endpoint' :
 					providerName === 'lmStudio' ? 'Endpoint' :
-						providerName === 'openAICompatible' ? 'baseURL' : // (do not include /chat/completions)
-							providerName === 'googleVertex' ? 'baseURL' :
-								providerName === 'microsoftAzure' ? 'baseURL' :
-									providerName === 'liteLLM' ? 'baseURL' :
+						providerName === 'openAICompatible' ? 'Base URL' : // (do not include /chat/completions)
+							providerName === 'googleVertex' ? 'Base URL' :
+								providerName === 'microsoftAzure' ? 'Base URL' :
+									providerName === 'liteLLM' ? 'Base URL' :
 										providerName === 'awsBedrock' ? 'Endpoint' :
 											'(never)',
 
@@ -206,7 +210,7 @@ export const displayInfoOfSettingName = (providerName: ProviderName, settingName
 		}
 	}
 	else if (settingName === 'headersJSON') {
-		return { title: 'Custom Headers', placeholder: '{ "X-Request-Id": "..." }' }
+		return { title: 'Custom headers (JSON)', placeholder: '{ "X-Request-Id": "..." }' }
 	}
 	else if (settingName === 'region') {
 		// vertex only
@@ -221,7 +225,7 @@ export const displayInfoOfSettingName = (providerName: ProviderName, settingName
 	else if (settingName === 'azureApiVersion') {
 		// azure only
 		return {
-			title: 'API Version',
+			title: 'API version',
 			placeholder: providerName === 'microsoftAzure' ? defaultProviderSettings.microsoftAzure.azureApiVersion
 				: ''
 		}
