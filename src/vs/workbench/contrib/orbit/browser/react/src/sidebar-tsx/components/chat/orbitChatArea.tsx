@@ -3,14 +3,15 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------------*/
 
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FeatureName } from '../../../../../../common/orbitSettingsTypes.js';
 import { StagingSelectionItem } from '../../../../../../common/chatThreadServiceTypes.js';
 import { ModelDropdown } from '../../../orbit-settings-tsx/ModelDropdown.js';
-import { IconX } from '../icons/IconX.js';
+import { X } from 'lucide-react';
 import { ButtonStop } from '../buttons/ButtonStop.js';
 import { ButtonSubmit } from '../buttons/ButtonSubmit.js';
 import { ChatModeDropdown } from './ChatModeDropdown.js';
+import { ContextUsageRing } from './ContextUsageRing.js';
 import { SelectedFiles } from '../files/SelectedFiles.js';
 
 interface VoidChatAreaProps {
@@ -29,13 +30,16 @@ interface VoidChatAreaProps {
 	className?: string;
 	showModelDropdown?: boolean;
 	showSelections?: boolean;
-	showProspectiveSelections?: boolean;
 	loadingIcon?: React.ReactNode;
+	/** Shown on hover when Send is off. */
+	disabledReason?: string;
+	/** The chat whose context usage is shown. */
+	threadId?: string;
+	/** Lets an attached paste go back into the message box. */
+	onInsertText?: (text: string) => void;
 
 	selections?: StagingSelectionItem[]
 	setSelections?: (s: StagingSelectionItem[]) => void
-	// selections?: any[];
-	// onSelectionsChange?: (selections: any[]) => void;
 
 	onClickAnywhere?: () => void;
 	// Optional close button
@@ -65,7 +69,6 @@ export const VoidChatArea: React.FC<VoidChatAreaProps> = ({
 	className = '',
 	showModelDropdown = true,
 	showSelections = false,
-	showProspectiveSelections = false,
 	selections,
 	setSelections,
 	featureName,
@@ -76,38 +79,38 @@ export const VoidChatArea: React.FC<VoidChatAreaProps> = ({
 	onDragLeave,
 	onDrop,
 	isDragOver = false,
+	disabledReason,
+	threadId,
+	onInsertText,
 }) => {
+	const toolbarRef = useRef<HTMLDivElement | null>(null)
+	const [isNarrow, setIsNarrow] = useState(false)
+	useEffect(() => {
+		const observer = new ResizeObserver(([entry]) => setIsNarrow(entry.contentRect.width < 300))
+		if (toolbarRef.current) observer.observe(toolbarRef.current)
+		return () => observer.disconnect()
+	}, [])
+
 	return (
 		<div
 			ref={divRef}
-			className={`
-				void-chat-area
-				flex flex-col p-2 relative text-left shrink-0
-				rounded-md
-				bg-[var(--vscode-input-background)]
-				text-[var(--vscode-input-foreground)]
-				transition-all duration-200
-				border ${isDragOver ? 'border-void-border-1 border-2 border-dashed bg-void-bg-2-alt/50 ring-2 ring-void-border-1/30' : 'border-[var(--void-sidebar-surface-border)]'} hover:border-[var(--void-sidebar-surface-border-hover)]
-				max-h-[25vh] overflow-hidden
-				${className}
-			`}
+			className={`@@void-chat-area ${isDragOver ? '@@void-chat-area--drop' : ''} ${className}`}
+			// A click on empty space goes to the text. Buttons and menus keep their own focus.
 			onClick={(e) => {
-				onClickAnywhere?.()
+				if (!(e.target as Element).closest('button, input, textarea, [role="listbox"], [role="dialog"], .orbit-menu')) onClickAnywhere?.()
 			}}
 			onDragEnter={onDragEnter}
 			onDragOver={onDragOver}
 			onDragLeave={onDragLeave}
 			onDrop={onDrop}
 		>
-			{/* Scrollable content */}
-			<div className="flex flex-col gap-2 min-h-0 overflow-y-auto pr-1 grow">
-				{/* Selections section */}
+			<div className='flex flex-col gap-1.5 min-h-0'>
 				{showSelections && selections && setSelections && (
 					<SelectedFiles
 						type='staging'
 						selections={selections}
 						setSelections={setSelections}
-						showProspectiveSelections={showProspectiveSelections}
+						onInsertText={onInsertText}
 					/>
 				)}
 				{/* Input section */}
@@ -117,64 +120,31 @@ export const VoidChatArea: React.FC<VoidChatAreaProps> = ({
 					{onClose && (
 						<button
 							type="button"
-							className='absolute -top-1 -right-1 cursor-pointer z-10 p-0.5 hover:bg-white/10 rounded transition-colors'
+							className='@@void-composer-action @@void-composer-action--close'
 							onClick={onClose}
-							aria-label="Close"
+							aria-label='Close'
 						>
-							<IconX
-								size={12}
-								className="stroke-[2] opacity-80 text-void-fg-3 hover:brightness-95"
-							/>
+							<X size={14} aria-hidden />
 						</button>
 					)}
 				</div>
 			</div>
-			{/* Bottom row - stays fixed while content scrolls */}
-			<div className='flex flex-row justify-between items-end gap-2 shrink-0 pt-2 flex-nowrap'>
-				{showModelDropdown && (
-					<div className="flex items-center gap-x-2 gap-y-1 text-nowrap min-w-0 overflow-hidden">
-						{featureName === 'Chat' && (
-					<ChatModeDropdown
-						className="
-							flex items-center gap-1
-							px-2 py-1
-							rounded-full
-							bg-[var(--void-pill-card-bg)]
-							text-[var(--void-fg-2)]
-							text-xs
-							cursor-pointer select-none
-							hover:bg-[var(--void-pill-card-bg-hover)]
-							transition-colors
-							min-w-0
-							shrink
-							overflow-hidden whitespace-nowrap text-ellipsis
-						"
-					/>
-						)}
-					<ModelDropdown
-						featureName={featureName}
-						className="w-[140px] sm:w-[180px] min-w-[100px] text-xs leading-5 px-2 shrink grow"
-					/>
-					</div>
-				)}
-			<div className="flex items-center gap-1.5 ml-auto">
-				{imageButton}
+			<div ref={toolbarRef} data-narrow={isNarrow || undefined} className='@@orbit-composer-toolbar'>
+				{showModelDropdown && <div className='@@orbit-composer-pickers'>
+					{featureName === 'Chat' && <ChatModeDropdown />}
+					<ModelDropdown featureName={featureName} className='' />
+				</div>}
+				<div className='@@orbit-composer-actions'>
+					{threadId && <ContextUsageRing threadId={threadId} />}
+					{imageButton}
 					{isStreaming && loadingIcon}
-					{isStreaming ? (
-						<>
-							<ButtonStop onClick={onAbort} />
-							{hasMessageToSubmit && <ButtonSubmit
-								onClick={onSubmit}
-								disabled={isDisabled}
-								tooltip='Send message — adds it to the queue'
-							/>}
-						</>
-					) : (
-						<ButtonSubmit
-							onClick={onSubmit}
-							disabled={isDisabled}
-						/>
-					)}
+					{isStreaming && <ButtonStop onClick={onAbort} />}
+					{(!isStreaming || hasMessageToSubmit) && <ButtonSubmit
+						onClick={onSubmit}
+						disabled={isDisabled}
+						disabledReason={disabledReason}
+						tooltip={isStreaming ? 'Add to queue' : 'Send'}
+					/>}
 				</div>
 			</div>
 		</div>

@@ -36,8 +36,8 @@ module.exports = {
 				},
 			}),
 			fontSize: {
-				xs: '10px',
-				sm: '11px',
+				xs: '11px',
+				sm: '12px',
 				root: '13px',
 				lg: '14px',
 				xl: '16px',

@@ -7,17 +7,17 @@ import React, { JSX, useMemo, useState, useEffect, useRef } from 'react'
 import { marked, MarkedToken, Token } from 'marked'
 
 import { convertToVscodeLang, detectLanguage } from '../../../../common/helpers/languageHelpers.js'
-import { BlockCodeApplyWrapper } from './ApplyBlockHoverButtons.js'
 import { useAccessor } from '../util/services.js'
 import { URI } from '../../../../../../../base/common/uri.js'
 import { isAbsolute } from '../../../../../../../base/common/path.js'
 import { separateOutFirstLine } from '../../../../common/helpers/util.js'
-import { BlockCode } from '../util/inputs.js'
 import { CodespanLocationLink } from '../../../../common/chatThreadServiceTypes.js'
-import { getBasename, getRelative, voidOpenFileFn } from '../sidebar-tsx/SidebarChat.js'
-import { Loader, Circle, CheckCircle2, XCircle } from 'lucide-react'
-import { isCompactCodeBlock, isLikelyFilename, splitTextWithFileReferences, FILE_LINK_STYLE_CLASS, FILE_LINK_INLINE_STYLE, INLINE_CODE_STYLE_CLASS } from './markdownStyleHelpers.js'
+import { getBasename, getRelative, pathStringToUri, voidOpenFileFn } from '../sidebar-tsx/utils/fileUtils.js'
+import { Check, Circle, CircleDot, Minus } from 'lucide-react'
+import { isCompactCodeBlock, parseCodeFenceInfo, parseFileReference, splitTextWithFileReferences, FILE_LINK_STYLE_CLASS, FILE_LINK_INLINE_STYLE, INLINE_CODE_STYLE_CLASS } from './markdownStyleHelpers.js'
 import { sanitizeSvgForRender } from './svgSanitizer.js'
+import { CodeBlock } from './CodeBlock.js'
+import { createIncrementalLexer } from './incremental.js'
 
 
 export type ChatMessageLocation = {
@@ -126,7 +126,7 @@ const MermaidRender = ({ code }: { code: string }) => {
 	if (error) {
 		return (
 			<div className="p-3 my-2 bg-void-bg-1 border border-void-border-1 rounded text-void-fg-2 text-sm">
-				<div className="font-semibold mb-1">⚠️ Mermaid Diagram</div>
+				<div className="font-medium mb-1">This diagram could not be drawn</div>
 				<div className="text-xs text-void-fg-3 mb-2">{error}</div>
 				<details className="mt-2">
 					<summary className="cursor-pointer text-xs opacity-70 hover:opacity-100 select-none">Show diagram code</summary>
@@ -174,7 +174,7 @@ const Codespan = ({ text, className, onClick, tooltip, variant = 'code' }: {
 	variant?: 'code' | 'file',
 }) => {
 	const tooltipProps = tooltip ? {
-		'data-tooltip-id': 'orbit-tooltip',
+		'data-tooltip-id': 'void-tooltip',
 		'data-tooltip-content': tooltip,
 		'data-tooltip-place': 'top',
 	} as const : {};
@@ -206,67 +206,68 @@ const Codespan = ({ text, className, onClick, tooltip, variant = 'code' }: {
 	);
 };
 
-const useFileReferenceLink = (text: string, chatMessageLocation: ChatMessageLocation) => {
+/**
+ * Links resolved so far, so a file named twenty times is looked up once. A miss is only kept for the
+ * message it was in: the agent may create the file later in the same chat.
+ */
+const linkCache = new Map<string, Promise<CodespanLocationLink>>();
+
+const useFileReferenceLink = (text: string, { messageIdx, threadId }: ChatMessageLocation) => {
 	const accessor = useAccessor();
 	const chatThreadService = accessor.get('IChatThreadService');
-	const { messageIdx, threadId } = chatMessageLocation;
-	const [, setLinkVersion] = useState(0);
+	const reference = parseFileReference(text);
+	const target = reference?.path;
 
-	let link: CodespanLocationLink | undefined = chatThreadService.getCodespanLink({ codespanStr: text, messageIdx, threadId });
-	let tooltip: string | undefined = undefined;
-	let displayText = text;
+	const stored = chatThreadService.getCodespanLink({ codespanStr: target ?? text, messageIdx, threadId });
+	const [resolved, setResolved] = useState<CodespanLocationLink>(null);
+	const link = stored ?? resolved;
 
-	const needsResolve = link === undefined && isLikelyFilename(text);
 	useEffect(() => {
-		if (!needsResolve) return;
+		if (stored || !target) return;
 		let cancelled = false;
-		chatThreadService.generateCodespanLink({ codespanStr: text, threadId })
-			.then(resolvedLink => {
-				if (cancelled) return;
-				chatThreadService.addCodespanLink({ newLinkText: text, newLinkLocation: resolvedLink, messageIdx, threadId });
-				setLinkVersion(v => v + 1);
-			});
-		return () => { cancelled = true; };
-	}, [needsResolve, text, threadId, messageIdx, chatThreadService]);
-
-	if (link?.displayText) {
-		displayText = link.displayText;
-	}
-
-	if (isValidUri(displayText)) {
-		tooltip = getRelative(URI.file(displayText), accessor);
-		displayText = getBasename(displayText);
-	}
-
-	const onClick = () => {
-		if (!link) return;
-		if (link.selection) {
-			voidOpenFileFn(link.uri, accessor, [link.selection.startLineNumber, link.selection.endLineNumber]);
-		} else {
-			voidOpenFileFn(link.uri, accessor);
+		const hitKey = `${threadId}\n${target}`;
+		const missKey = `${hitKey}\n${messageIdx}`;
+		const request = linkCache.get(hitKey) ?? linkCache.get(missKey) ?? chatThreadService.generateCodespanLink({ codespanStr: target.replace(/^\.\//, ''), threadId });
+		if (!linkCache.has(hitKey)) {
+			linkCache.set(missKey, request);
 		}
-	};
+		request.then(result => {
+			if (result) {
+				linkCache.delete(missKey);
+				linkCache.set(hitKey, request);
+			}
+			if (!cancelled) setResolved(result);
+		}, () => { linkCache.delete(missKey); });
+		return () => { cancelled = true; };
+	}, [stored, target, threadId, messageIdx, chatThreadService]);
 
-	return { displayText, onClick: link ? onClick : undefined, tooltip };
+	if (!link) {
+		return { displayText: text, onClick: undefined, tooltip: undefined };
+	}
+
+	const name = link.displayText || target || text;
+	const lines = reference?.lines ?? (link.selection ? [link.selection.startLineNumber, link.selection.endLineNumber] as [number, number] : undefined);
+	return {
+		displayText: (isValidUri(name) ? getBasename(name) : name) + (reference?.suffix ?? ''),
+		tooltip: getRelative(link.uri, accessor),
+		onClick: () => voidOpenFileFn(link.uri, accessor, lines),
+	};
 };
 
+// A name is only drawn as a link once it resolves. "Node.js" and "Next.js" look like files too.
 const FileReferenceLink = ({ text, chatMessageLocation }: { text: string, chatMessageLocation: ChatMessageLocation }) => {
 	const { displayText, onClick, tooltip } = useFileReferenceLink(text, chatMessageLocation);
-	return <Codespan text={displayText} variant="file" onClick={onClick} tooltip={tooltip} />;
+	return onClick ? <Codespan text={displayText} variant="file" onClick={onClick} tooltip={tooltip} /> : <span>{text}</span>;
 };
 
-const CodespanWithLink = ({ text, rawText, chatMessageLocation }: { text: string, rawText: string, chatMessageLocation: ChatMessageLocation }) => {
+const CodespanWithLink = ({ text, chatMessageLocation }: { text: string, chatMessageLocation: ChatMessageLocation }) => {
 	const { displayText, onClick, tooltip } = useFileReferenceLink(text, chatMessageLocation);
-	const isFileRef = !!onClick || isLikelyFilename(displayText) || isLikelyFilename(text);
+	return <Codespan text={displayText} onClick={onClick} variant={onClick ? 'file' : 'code'} tooltip={tooltip} />;
+};
 
-	return (
-		<Codespan
-			text={displayText}
-			onClick={isFileRef ? onClick : undefined}
-			variant={isFileRef ? 'file' : 'code'}
-			tooltip={tooltip}
-		/>
-	);
+const ProjectLink = ({ href, text, chatMessageLocation }: { href: string, text: string, chatMessageLocation: ChatMessageLocation }) => {
+	const { onClick, tooltip } = useFileReferenceLink(href, chatMessageLocation);
+	return onClick ? <Codespan text={text} variant="file" onClick={onClick} tooltip={tooltip} /> : <span title={href}>{text}</span>;
 };
 
 const TextWithFileReferences = ({ text, chatMessageLocation }: { text: string, chatMessageLocation: ChatMessageLocation }) => {
@@ -280,13 +281,22 @@ const TextWithFileReferences = ({ text, chatMessageLocation }: { text: string, c
 		<span>
 			{segments.map((segment, index) => (
 				segment.type === 'file'
-					? <FileReferenceLink key={`file-${index}`} text={segment.value} chatMessageLocation={chatMessageLocation} />
-					: <span key={`text-${index}`}>{segment.value}</span>
+					? <FileReferenceLink key={index} text={segment.value} chatMessageLocation={chatMessageLocation} />
+					: <span key={index}>{segment.value}</span>
 			))}
 		</span>
 	);
 };
 
+const TODO_ITEM_RE = /^\[(PENDING|IN_PROGRESS|\u2713|CANCELLED)\]\s+(.+?)(?:\s*<!--.*?-->)?$/;
+
+const PlanStatusIcon = ({ status }: { status: string }) => {
+	const [Icon, color] = status === '\u2713' ? [Check, 'var(--vscode-charts-green)'] as const
+		: status === 'IN_PROGRESS' ? [CircleDot, 'var(--vscode-foreground)'] as const
+			: status === 'CANCELLED' ? [Minus, 'var(--vscode-descriptionForeground)'] as const
+				: [Circle, 'var(--vscode-descriptionForeground)'] as const;
+	return <Icon size={14} strokeWidth={1.75} className='flex-shrink-0 mt-0.5' style={{ color }} aria-hidden />;
+};
 
 const paragraphToLatexSegments = (paragraphText: string) => {
 
@@ -401,6 +411,14 @@ const paragraphToLatexSegments = (paragraphText: string) => {
 }
 
 
+const resolveWorkspacePath = (path: string, accessor: ReturnType<typeof useAccessor>, threadId: string | undefined): URI | undefined => {
+	if (path.includes('://') || isAbsolute(path)) {
+		return pathStringToUri(path)
+	}
+	const folder = threadId ? accessor.get('IChatThreadService').getFolderUrisForThread(threadId)[0] : accessor.get('IWorkspaceContextService').getWorkspace().folders[0]?.uri
+	return folder ? URI.joinPath(folder, path) : undefined
+}
+
 export type RenderTokenOptions = { isApplyEnabled?: boolean, isLinkDetectionEnabled?: boolean }
 const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ...options }: { token: Token | string, inPTag?: boolean, codeURI?: URI, chatMessageLocation?: ChatMessageLocation, tokenIdx: string, } & RenderTokenOptions): React.ReactNode => {
 	const accessor = useAccessor()
@@ -429,60 +447,29 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 			return <MermaidRender code={contents} />
 		}
 
-		// Single-line output/commands → compact pill (Cursor-style), not a full editor
+		// Single-line output/commands → compact pill (Cursor-style), not a full block
 		if (isCompactCodeBlock(contents, options)) {
 			return (
-				<code className="orbit-inline-code">
+				<code className="@@orbit-inline-code">
 					{contents.trim()}
 				</code>
 			)
 		}
 
-		// figure out langauge and URI
-		let uri: URI | null
-		let language: string
-		if (codeURI) {
-			uri = codeURI
-		}
-		else if (firstLineIsURI) { // get lang from the uri in the first line of the markdown
-			uri = URI.file(firstLine)
-		}
-		else {
-			uri = null
-		}
+		const fence = parseCodeFenceInfo(t.lang)
+		const uri = codeURI ?? (firstLineIsURI ? URI.file(firstLine) : fence.path ? resolveWorkspacePath(fence.path, accessor, chatMessageLocation?.threadId) : undefined)
+		// markdown names differ from VS Code's (bash is shellscript); without a name, go by the file and its contents
+		const language = fence.lang ? convertToVscodeLang(languageService, fence.lang) : detectLanguage(languageService, { uri: uri ?? null, fileContents: contents })
+		const isClosed = /(^|\n)\s*(`{3,}|~{3,})\s*$/.test(t.raw.trimEnd()) && t.raw.trimEnd().length > (t.lang?.length ?? 0) + 3
 
-		if (t.lang) { // a language was provided. empty string is common so check truthy, not just undefined
-			language = convertToVscodeLang(languageService, t.lang) // convert markdown language to language that vscode recognizes (eg markdown doesn't know bash but it does know shell)
-		}
-		else { // no language provided - fallback - get lang from the uri and contents
-			language = detectLanguage(languageService, { uri, fileContents: contents })
-		}
-
-		if (options.isApplyEnabled && chatMessageLocation) {
-			const isCodeblockClosed = t.raw.trimEnd().endsWith('```') // user should only be able to Apply when the code has been closed (t.raw ends with '```')
-
-			const applyBoxId = getApplyBoxId({
-				threadId: chatMessageLocation.threadId,
-				messageIdx: chatMessageLocation.messageIdx,
-				tokenIdx: tokenIdx,
-			})
-			return <BlockCodeApplyWrapper
-				canApply={isCodeblockClosed}
-				applyBoxId={applyBoxId}
-				codeStr={contents}
-				language={language}
-				uri={uri || 'current'}
-			>
-				<BlockCode
-					initValue={contents.trimEnd()} // \n\n adds a permanent newline which creates a flash
-					language={language}
-				/>
-			</BlockCodeApplyWrapper>
-		}
-
-		return <BlockCode
-			initValue={contents}
+		return <CodeBlock
+			code={contents.trimEnd()}
 			language={language}
+			languageLabel={fence.lang}
+			uri={uri}
+			startLine={fence.startLine}
+			isClosed={isClosed}
+			applyBoxId={options.isApplyEnabled && chatMessageLocation ? getApplyBoxId({ ...chatMessageLocation, tokenIdx }) : undefined}
 		/>
 	}
 
@@ -496,51 +483,15 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 	}
 
 	if (t.type === 'table') {
+		const cell = (text: string) => <ChatMarkdownRender chatMessageLocation={chatMessageLocation} string={text} inPTag={true} codeURI={codeURI} {...options} />
 		return (
-			<div className="my-3 overflow-x-auto">
-				<table className="min-w-full border-collapse">
+			<div className='@@ot-table' tabIndex={0} role='region' aria-label='Table'>
+				<table>
 					<thead>
-						<tr className="border-b-2 border-void-border-1">
-							{t.header.map((h, hIdx: number) => (
-								<th
-									key={hIdx}
-									className="px-3 py-2 text-left font-semibold text-void-fg-1 text-sm bg-void-bg-1/30"
-									style={{ textAlign: (t.align && t.align[hIdx]) || 'left' }}
-								>
-									<ChatMarkdownRender
-										chatMessageLocation={chatMessageLocation}
-										string={h.text}
-										inPTag={true}
-										codeURI={codeURI}
-										{...options}
-									/>
-								</th>
-							))}
-						</tr>
+						<tr>{t.header.map((h, i) => <th key={i} style={{ textAlign: t.align[i] ?? 'left' }}>{cell(h.text)}</th>)}</tr>
 					</thead>
 					<tbody>
-						{t.rows.map((row, rowIdx: number) => (
-							<tr
-								key={rowIdx}
-								className={`border-b border-void-border-3/20 ${rowIdx % 2 === 0 ? 'bg-void-bg-2-alt/20' : ''} hover:bg-void-bg-2-alt/40 transition-colors`}
-							>
-								{row.map((r, rIdx: number) => (
-									<td
-										key={rIdx}
-										className="px-3 py-2 text-sm text-void-fg-1"
-										style={{ textAlign: (t.align && t.align[rIdx]) || 'left' }}
-									>
-										<ChatMarkdownRender
-											chatMessageLocation={chatMessageLocation}
-											string={r.text}
-											inPTag={true}
-											codeURI={codeURI}
-											{...options}
-										/>
-									</td>
-								))}
-							</tr>
-						))}
+						{t.rows.map((row, i) => <tr key={i}>{row.map((r, j) => <td key={j} style={{ textAlign: t.align[j] ?? 'left' }}>{cell(r.text)}</td>)}</tr>)}
 					</tbody>
 				</table>
 			</div>
@@ -566,51 +517,6 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 	}
 
 	if (t.type === 'list_item') {
-		// Check if this is a numbered todo format: [STATUS] Content (strip ID comment if present)
-		const numberedTodoMatch = t.text.match(/^\[(PENDING|IN_PROGRESS|\u2713|CANCELLED)\]\s+(.+?)(?:\s*<!--.*?-->)?$/);
-
-		if (numberedTodoMatch) {
-			// Render numbered todo with animated icon
-			const [, status, content] = numberedTodoMatch;
-
-			let icon: JSX.Element;
-			let iconColor: string;
-			let textStyle: string = '';
-
-			switch (status) {
-				case 'IN_PROGRESS':
-					icon = <Loader size={14} className="animate-spin flex-shrink-0" />;
-					iconColor = 'text-blue-500';
-					break;
-				case '\u2713':
-					icon = <CheckCircle2 size={14} className="flex-shrink-0" />;
-					iconColor = 'text-green-500';
-					textStyle = 'line-through opacity-70';
-					break;
-				case 'CANCELLED':
-					icon = <XCircle size={14} className="flex-shrink-0" />;
-					iconColor = 'text-gray-500';
-					textStyle = 'line-through opacity-50';
-					break;
-				case 'PENDING':
-				default:
-					icon = <Circle size={14} className="flex-shrink-0" />;
-					iconColor = 'text-amber-500';
-					break;
-			}
-
-			return (
-				<li className="flex items-start gap-2 py-0.5">
-					<span className={`mt-0.5 ${iconColor}`}>
-						{icon}
-					</span>
-					<span className={textStyle}>
-						<ChatMarkdownRender chatMessageLocation={chatMessageLocation} string={content} inPTag={true} codeURI={codeURI} {...options} />
-					</span>
-				</li>
-			);
-		}
-
 		// Default checkbox rendering for non-numbered todos
 		return <li>
 			<input type='checkbox' checked={t.checked} readOnly />
@@ -621,81 +527,35 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 	}
 
 	if (t.type === 'list') {
-		// Check if this is a numbered todo list (ordered list with status markers)
-		const isNumberedTodoList = t.ordered && t.items.some((item: any) =>
-			item.text && /^\[(PENDING|IN_PROGRESS|\u2713|CANCELLED)\]\s/.test(item.text)
-		);
-
-		if (isNumberedTodoList) {
-			// Render as icon-based todo list
+		if (t.ordered && t.items.some(item => TODO_ITEM_RE.test(item.text))) {
 			return (
-				<ul className="list-none space-y-2 pl-0 my-3">
-					{t.items.map((item: any, index) => {
-						// Match status and content, stripping out ID comment if present
-						const match = item.text.match(/^\[(PENDING|IN_PROGRESS|\u2713|CANCELLED)\]\s+(.+?)(?:\s*<!--.*?-->)?$/);
-
-						if (!match) {
-							// Fallback for non-matching items
-							return (
-								<li key={index} className="flex items-start gap-2">
-									<span><ChatMarkdownRender chatMessageLocation={chatMessageLocation} string={item.text} inPTag={true} {...options} /></span>
-								</li>
-							);
-						}
-
-						const [, status, content] = match;
-
-						let icon: JSX.Element;
-						let iconColor: string;
-						let textStyle: string = '';
-
-						switch (status) {
-							case 'IN_PROGRESS':
-								icon = <Loader size={14} className="animate-spin flex-shrink-0" />;
-								iconColor = 'text-blue-500';
-								break;
-							case '\u2713':
-								icon = <CheckCircle2 size={14} className="flex-shrink-0" />;
-								iconColor = 'text-green-500';
-								textStyle = 'line-through opacity-70';
-								break;
-							case 'CANCELLED':
-								icon = <XCircle size={14} className="flex-shrink-0" />;
-								iconColor = 'text-gray-500';
-								textStyle = 'line-through opacity-50';
-								break;
-							case 'PENDING':
-							default:
-								icon = <Circle size={14} className="flex-shrink-0" />;
-								iconColor = 'text-amber-500';
-								break;
-						}
-
+				<ul className="list-none @@ot-plan-list">
+					{t.items.map((item, index) => {
+						const [, status, content] = TODO_ITEM_RE.exec(item.text) ?? [undefined, 'PENDING', item.text]
+						const isDone = status === '\u2713' || status === 'CANCELLED'
 						return (
-							<li key={index} className="flex items-start gap-2 py-0.5">
-								<span className={`mt-0.5 ${iconColor}`}>
-									{icon}
-								</span>
-								<span className={`flex-1 ${textStyle}`}>
+							<li key={index} className="flex items-start gap-2">
+								<PlanStatusIcon status={status} />
+								<span className={`flex-1 min-w-0 ${isDone ? 'line-through opacity-60' : ''}`}>
 									<ChatMarkdownRender chatMessageLocation={chatMessageLocation} string={content} inPTag={true} codeURI={codeURI} {...options} />
 								</span>
 							</li>
-						);
+						)
 					})}
 				</ul>
-			);
+			)
 		}
 
 		// Regular list rendering for non-todo lists
 		const ListTag = t.ordered ? 'ol' : 'ul'
 		const listClassName = t.ordered
-			? 'list-decimal list-outside pl-[1.35rem] my-2.5 space-y-2 leading-[1.55]'
-			: 'list-disc list-outside pl-[1.35rem] my-2.5 space-y-2 leading-[1.55]'
+			? 'list-decimal'
+			: 'list-disc'
 
 		return (
 			<ListTag start={t.start ? t.start : undefined} className={listClassName}>
 				{t.items.map((item, index) => (
-					<li key={index} className="pl-0.5 text-void-fg-1">
+					<li key={index}>
 						{item.task && (
 							<input type='checkbox' checked={item.checked} readOnly className="mr-1.5" />
 						)}
@@ -787,6 +647,12 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 	}
 
 	if (t.type === 'link') {
+		// A link to a file in the project, e.g. [math](src/math.ts#L6)
+		const href = t.href.replace(/^file:\/\//, '')
+		if (options.isLinkDetectionEnabled && chatMessageLocation && !/^[a-z][a-z0-9+.-]*:/i.test(href) && parseFileReference(href)) {
+			return <ProjectLink href={decodeURI(href)} text={t.text} chatMessageLocation={chatMessageLocation} />
+		}
+
 		// Links can contain other tokens (like code, strong, em), need to render them
 		const linkContent = ('tokens' in t && t.tokens) ? (
 			t.tokens.map((token, index) => (
@@ -798,6 +664,7 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 					inPTag={true}
 					codeURI={codeURI}
 					{...options}
+					isLinkDetectionEnabled={false} // a file link inside a link would open twice
 				/>
 			))
 		) : t.text
@@ -843,9 +710,7 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 	}
 
 	if (t.type === 'strong') {
-		const isFileRef = isLikelyFilename(t.text);
-
-		if (isFileRef && options.isLinkDetectionEnabled && chatMessageLocation) {
+		if (parseFileReference(t.text) && options.isLinkDetectionEnabled && chatMessageLocation) {
 			return (
 				<strong className='font-semibold'>
 					<FileReferenceLink text={t.text} chatMessageLocation={chatMessageLocation} />
@@ -897,12 +762,11 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 		if (options.isLinkDetectionEnabled && chatMessageLocation) {
 			return <CodespanWithLink
 				text={t.text}
-				rawText={t.raw}
 				chatMessageLocation={chatMessageLocation}
 			/>
 		}
 
-		return <Codespan text={t.text} variant={isLikelyFilename(t.text) ? 'file' : 'code'} />
+		return <Codespan text={t.text} />
 	}
 
 	if (t.type === 'br') {
@@ -929,12 +793,7 @@ const RenderToken = ({ token, inPTag, codeURI, chatMessageLocation, tokenIdx, ..
 		}
 		return <del>{t.text}</del>
 	}
-	// default
-	return (
-		<div className='bg-orange-50 rounded-sm overflow-hidden p-2'>
-			<span className='text-sm text-orange-500'>Unknown token rendered...</span>
-		</div>
-	)
+	return <span>{(t as Token).raw}</span>
 }
 
 
@@ -961,8 +820,8 @@ const MemoRenderToken = React.memo(
 )
 
 export const ChatMarkdownRender = ({ string, inPTag = false, chatMessageLocation, ...options }: { string: string, inPTag?: boolean, codeURI?: URI, chatMessageLocation: ChatMessageLocation | undefined } & RenderTokenOptions) => {
-	const normalizedString = useMemo(() => string.replaceAll('\n•', '\n\n•'), [string])
-	const tokens = useMemo(() => marked.lexer(normalizedString), [normalizedString]); // https://marked.js.org/using_pro#renderer
+	const [lex] = useState(() => createIncrementalLexer<Token>(source => marked.lexer(source))) // https://marked.js.org/using_pro#renderer
+	const tokens = useMemo(() => lex(string.replaceAll('\n•', '\n\n•')), [lex, string])
 	return (
 		<>
 			{tokens.map((token, index) => (

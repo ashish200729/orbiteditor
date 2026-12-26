@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------*/
 
 import { generateUuid } from '../../../../../base/common/uuid.js'
-import { endsWithAnyPrefixOf, SurroundingsRemover } from '../../common/helpers/extractCodeFromResult.js'
+import { endsWithAnyPrefixOf } from '../../common/helpers/extractCodeFromResult.js'
 import { availableTools, InternalToolInfo } from '../../common/prompt/prompts.js'
 import { OnFinalMessage, OnText, RawToolCallObj, RawToolParamsObj, ToolPolicy } from '../../common/sendLLMMessageTypes.js'
 import { ToolName, ToolParamName } from '../../common/toolsServiceTypes.js'
@@ -13,133 +13,39 @@ import { ChatMode } from '../../common/orbitSettingsTypes.js'
 
 // =============== reasoning ===============
 
-// could simplify this - this assumes we can never add a tag without committing it to the user's screen, but that's not true
+/** The text without a trailing piece that may turn out to be the start of `tag`. */
+const withoutPartialTagAtEnd = (text: string, tag: string): string => {
+	const partial = endsWithAnyPrefixOf(text, tag)
+	return partial && partial !== tag ? text.slice(0, -partial.length) : text
+}
+
+/** Splits "<think>...</think>answer". Some chat templates write the opening tag themselves, so the text may only have the closing one. */
+const splitReasoning = (fullText: string, [open, close]: [string, string], isFinal: boolean): { text: string, reasoning: string } => {
+	const start = fullText.length - fullText.trimStart().length
+	const isOpen = fullText.startsWith(open, start)
+	const closeIdx = fullText.indexOf(close, start)
+	if (!isOpen && closeIdx === -1) {
+		const mayStillOpen = !isFinal && open.startsWith(fullText.slice(start))
+		return { text: mayStillOpen ? '' : fullText, reasoning: '' }
+	}
+	const from = isOpen ? start + open.length : start
+	if (closeIdx === -1) return { text: '', reasoning: isFinal ? fullText.slice(from) : withoutPartialTagAtEnd(fullText.slice(from), close) }
+	return { text: fullText.slice(closeIdx + close.length).replace(/^\s*\n/, ''), reasoning: fullText.slice(from, closeIdx) }
+}
+
+/** Moves the thinking that a model wrote inside think tags out of its text. */
 export const extractReasoningWrapper = (
 	onText: OnText, onFinalMessage: OnFinalMessage, thinkTags: [string, string]
 ): { newOnText: OnText, newOnFinalMessage: OnFinalMessage } => {
-	let latestAddIdx = 0 // exclusive index in fullText_
-	let foundTag1 = false
-	let foundTag2 = false
-
-	let fullTextSoFar = ''
-	let fullReasoningSoFar = ''
-
-
 	if (!thinkTags[0] || !thinkTags[1]) throw new Error(`thinkTags must not be empty if provided. Got ${JSON.stringify(thinkTags)}.`)
-
-	let onText_ = onText
-	onText = (params) => {
-		onText_(params)
+	const split = <T extends { fullText: string, fullReasoning: string }>(params: T, isFinal: boolean): T => {
+		const { text, reasoning } = splitReasoning(params.fullText, thinkTags, isFinal)
+		return { ...params, fullText: text, fullReasoning: reasoning || params.fullReasoning }
 	}
-
-	const newOnText: OnText = ({ fullText: fullText_, ...p }) => {
-
-		// until found the first think tag, keep adding to fullText
-		if (!foundTag1) {
-			const endsWithTag1 = endsWithAnyPrefixOf(fullText_, thinkTags[0])
-			if (endsWithTag1) {
-				// console.log('endswith1', { fullTextSoFar, fullReasoningSoFar, fullText_ })
-				// wait until we get the full tag or know more
-				return
-			}
-			// if found the first tag
-			const tag1Index = fullText_.indexOf(thinkTags[0])
-			if (tag1Index !== -1) {
-				// console.log('tag1Index !==1', { tag1Index, fullTextSoFar, fullReasoningSoFar, thinkTags, fullText_ })
-				foundTag1 = true
-				// Add text before the tag to fullTextSoFar
-				fullTextSoFar += fullText_.substring(0, tag1Index)
-				// Update latestAddIdx to after the first tag
-				latestAddIdx = tag1Index + thinkTags[0].length
-				onText({ ...p, fullText: fullTextSoFar, fullReasoning: fullReasoningSoFar || p.fullReasoning || '' })
-				return
-			}
-
-			// console.log('adding to text A', { fullTextSoFar, fullReasoningSoFar })
-			// add the text to fullText
-			fullTextSoFar = fullText_
-			latestAddIdx = fullText_.length
-			onText({ ...p, fullText: fullTextSoFar, fullReasoning: fullReasoningSoFar || p.fullReasoning || '' })
-			return
-		}
-
-		// at this point, we found <tag1>
-
-		// until found the second think tag, keep adding to fullReasoning
-		if (!foundTag2) {
-			const endsWithTag2 = endsWithAnyPrefixOf(fullText_, thinkTags[1])
-			if (endsWithTag2 && endsWithTag2 !== thinkTags[1]) { // if ends with any partial part (full is fine)
-				// console.log('endsWith2', { fullTextSoFar, fullReasoningSoFar })
-				// wait until we get the full tag or know more
-				return
-			}
-
-			// if found the second tag
-			const tag2Index = fullText_.indexOf(thinkTags[1], latestAddIdx)
-			if (tag2Index !== -1) {
-				// console.log('tag2Index !== -1', { fullTextSoFar, fullReasoningSoFar })
-				foundTag2 = true
-				// Add everything between first and second tag to reasoning
-				fullReasoningSoFar += fullText_.substring(latestAddIdx, tag2Index)
-				// Update latestAddIdx to after the second tag
-				latestAddIdx = tag2Index + thinkTags[1].length
-				onText({ ...p, fullText: fullTextSoFar, fullReasoning: fullReasoningSoFar || p.fullReasoning || '' })
-				return
-			}
-
-			// add the text to fullReasoning (content after first tag but before second tag)
-			// console.log('adding to text B', { fullTextSoFar, fullReasoningSoFar })
-
-			// If we have more text than we've processed, add it to reasoning
-			if (fullText_.length > latestAddIdx) {
-				fullReasoningSoFar += fullText_.substring(latestAddIdx)
-				latestAddIdx = fullText_.length
-			}
-
-			onText({ ...p, fullText: fullTextSoFar, fullReasoning: fullReasoningSoFar || p.fullReasoning || '' })
-			return
-		}
-
-		// at this point, we found <tag2> - content after the second tag is normal text
-		// console.log('adding to text C', { fullTextSoFar, fullReasoningSoFar })
-
-		// Add any new text after the closing tag to fullTextSoFar
-		if (fullText_.length > latestAddIdx) {
-			fullTextSoFar += fullText_.substring(latestAddIdx)
-			latestAddIdx = fullText_.length
-		}
-
-		onText({ ...p, fullText: fullTextSoFar, fullReasoning: fullReasoningSoFar || p.fullReasoning || '' })
+	return {
+		newOnText: params => onText(split(params, false)),
+		newOnFinalMessage: params => onFinalMessage(split(params, true)),
 	}
-
-
-	const getOnFinalMessageParams = () => {
-		const fullText_ = fullTextSoFar
-		const tag1Idx = fullText_.indexOf(thinkTags[0])
-		const tag2Idx = fullText_.indexOf(thinkTags[1])
-		if (tag1Idx === -1) return { fullText: fullText_, fullReasoning: '' } // never started reasoning
-		if (tag2Idx === -1) return { fullText: '', fullReasoning: fullText_ } // never stopped reasoning
-
-		const fullReasoning = fullText_.substring(tag1Idx + thinkTags[0].length, tag2Idx)
-		const fullText = fullText_.substring(0, tag1Idx) + fullText_.substring(tag2Idx + thinkTags[1].length, Infinity)
-
-		return { fullText, fullReasoning }
-	}
-
-	const newOnFinalMessage: OnFinalMessage = (params) => {
-
-		// treat like just got text before calling onFinalMessage (or else we sometimes miss the final chunk that's new to finalMessage)
-		newOnText({ ...params })
-
-		// Use incrementally parsed state — tags may already be stripped from fullTextSoFar,
-		// so getOnFinalMessageParams() alone can return empty reasoning on completion.
-		const reparsed = getOnFinalMessageParams()
-		const fullText = fullTextSoFar || reparsed.fullText || params.fullText
-		const fullReasoning = fullReasoningSoFar || params.fullReasoning || reparsed.fullReasoning || ''
-		onFinalMessage({ ...params, fullText, fullReasoning })
-	}
-
-	return { newOnText, newOnFinalMessage }
 }
 
 
@@ -200,70 +106,35 @@ const parseXMLPrefixToToolCall = <T extends ToolName,>(toolName: T, toolId: stri
 	const openToolTag = `<${toolName}>`
 	let i = str.indexOf(openToolTag)
 	if (i === -1) return getAnswer()
-	let j = str.lastIndexOf(`</${toolName}>`)
+	let j = str.indexOf(`</${toolName}>`, i)
 	if (j === -1) j = Infinity
 	else isDone = true
 
 
 	str = str.substring(i + openToolTag.length, j)
+	const tool = toolOfToolName[toolName]
+	const allowedParams = Object.keys({ ...tool?.params, ...tool?.inputSchema?.properties }) as ToolParamName<T>[]
 
-	const pm = new SurroundingsRemover(str)
-
-	const allowedParams = Object.keys(toolOfToolName[toolName]?.params ?? {}) as ToolParamName<T>[]
-	if (allowedParams.length === 0) return getAnswer()
-	let latestMatchedOpenParam: null | ToolParamName<T> = null
-	let n = 0
-	while (true) {
-		n += 1
-		if (n > 10) return getAnswer() // just for good measure as this code is early
-
-		// find the param name opening tag
-		let matchedOpenParam: null | ToolParamName<T> = null
-		for (const paramName of allowedParams) {
-			const removed = pm.removeFromStartUntilFullMatch(`<${paramName}>`, true)
-			if (removed) {
-				matchedOpenParam = paramName
-				break
-			}
+	// Models write the parameters in any order, so take whichever opening tag comes next. A value ends at its own closing tag.
+	for (let pos = 0; pos < str.length;) {
+		let next: { name: ToolParamName<T>, at: number } | undefined
+		for (const name of allowedParams) {
+			const at = str.indexOf(`<${name}>`, pos)
+			if (at !== -1 && (!next || at < next.at)) next = { name, at }
 		}
-		// if did not find a new param, stop
-		if (matchedOpenParam === null) {
-			if (latestMatchedOpenParam !== null) {
-				paramsObj[latestMatchedOpenParam] += pm.value()
-			}
-			return getAnswer()
+		if (!next) break
+		const from = next.at + next.name.length + 2
+		const closeTag = `</${next.name}>`
+		const to = str.indexOf(closeTag, from)
+		if (to === -1) {
+			paramsObj[next.name] = withoutPartialTagAtEnd(str.slice(from), closeTag)
+			break
 		}
-		else {
-			latestMatchedOpenParam = matchedOpenParam
-		}
-
-		paramsObj[latestMatchedOpenParam] = ''
-
-		// find the param name closing tag
-		let matchedCloseParam: boolean = false
-		let paramContents = ''
-		for (const paramName of allowedParams) {
-			const i = pm.i
-			const closeTag = `</${paramName}>`
-			const removed = pm.removeFromStartUntilFullMatch(closeTag, true)
-			if (removed) {
-				const i2 = pm.i
-				paramContents = pm.originalS.substring(i, i2 - closeTag.length)
-				matchedCloseParam = true
-				break
-			}
-		}
-		// if did not find a new close tag, stop
-		if (!matchedCloseParam) {
-			paramsObj[latestMatchedOpenParam] += pm.value()
-			return getAnswer()
-		}
-		else {
-			doneParams.push(latestMatchedOpenParam)
-		}
-
-		paramsObj[latestMatchedOpenParam] += paramContents
+		paramsObj[next.name] = str.slice(from, to)
+		doneParams.push(next.name)
+		pos = to + closeTag.length
 	}
+	return getAnswer()
 }
 
 export const extractXMLToolsWrapper = (
@@ -284,7 +155,6 @@ export const extractXMLToolsWrapper = (
 
 	// detect <availableTools[0]></availableTools[0]>, etc
 	let fullText = '';
-	let trueFullText = ''
 	let latestToolCall: RawToolCallObj | undefined = undefined
 	let latestToolCalls: RawToolCallObj[] | undefined = undefined
 	const toolIdsByOrder: string[] = []
@@ -294,9 +164,9 @@ export const extractXMLToolsWrapper = (
 	let cachedParsedToolCalls: RawToolCallObj[] = []
 	let cachedSearchFrom = 0
 
-	const newOnText: OnText = (params) => {
-		trueFullText = params.fullText
-		const partialToolTag = findPartiallyWrittenToolTagAtEnd(trueFullText, toolOpenTags)
+	const newOnText = (params: Parameters<OnText>[0], isFinal = false) => {
+		const trueFullText = params.fullText
+		const partialToolTag = !isFinal && findPartiallyWrittenToolTagAtEnd(trueFullText, toolOpenTags)
 		const parsingSource = partialToolTag ? trueFullText.slice(0, -partialToolTag[0].length) : trueFullText
 
 		const hasIncompleteCachedTool = cachedParsedToolCalls.some(t => !t.isDone)
@@ -314,6 +184,7 @@ export const extractXMLToolsWrapper = (
 			const nextToolTag = findNextToolTag(parsingSource, toolOpenTags, searchFrom)
 			if (!nextToolTag) {
 				displayText += parsingSource.substring(searchFrom)
+				searchFrom = parsingSource.length // consumed; the next chunk resumes from here
 				break
 			}
 
@@ -371,19 +242,12 @@ export const extractXMLToolsWrapper = (
 
 	const newOnFinalMessage: OnFinalMessage = (params) => {
 		// treat like just got text before calling onFinalMessage (or else we sometimes miss the final chunk that's new to finalMessage)
-		newOnText({ ...params })
-
-		fullText = fullText.trimEnd()
-		const toolCall = latestToolCall
-
-		// console.log('final message!!!', trueFullText)
-		// console.log('----- returning ----\n', fullText)
-		// console.log('----- tools ----\n', JSON.stringify(firstToolCallRef.current, null, 2))
-		// console.log('----- toolCall ----\n', JSON.stringify(toolCall, null, 2))
-
-		onFinalMessage({ ...params, fullText, toolCall: toolCall, toolCalls: latestToolCalls })
+		newOnText(params, true)
+		// A call that was cut off must not run on half a value. A missing closing tag of the tool itself does no harm.
+		const toolCalls = latestToolCalls?.filter(t => t.isDone || (t.doneParams.length > 0 && t.doneParams.length === Object.keys(t.rawParams).length)).map(t => ({ ...t, isDone: true }))
+		onFinalMessage({ ...params, fullText: fullText.trimEnd(), toolCall: toolCalls?.[0], toolCalls: toolCalls?.length ? toolCalls : undefined })
 	}
-	return { newOnText, newOnFinalMessage };
+	return { newOnText: params => newOnText(params), newOnFinalMessage };
 }
 
 

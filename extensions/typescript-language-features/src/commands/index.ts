@@ -17,6 +17,7 @@ import { ReloadJavaScriptProjectsCommand, ReloadTypeScriptProjectsCommand } from
 import { RestartTsServerCommand } from './restartTsServer';
 import { SelectTypeScriptVersionCommand } from './selectTypeScriptVersion';
 import { TSServerRequestCommand } from './tsserverRequests';
+import { ValidateWithoutTabCommand } from './validateWithoutTab';
 
 export function registerBaseCommands(
 	commandManager: CommandManager,
@@ -35,4 +36,5 @@ export function registerBaseCommands(
 	commandManager.register(new LearnMoreAboutRefactoringsCommand());
 	commandManager.register(new TSServerRequestCommand(lazyClientHost));
 	commandManager.register(new OpenJsDocLinkCommand());
+	commandManager.register(new ValidateWithoutTabCommand(lazyClientHost));
 }

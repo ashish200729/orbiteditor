@@ -1,189 +1,191 @@
-/*---------------------------------------------------------------------------------------------
- *  Copyright 2025 Glass Devtools, Inc. All rights reserved.
+/*--------------------------------------------------------------------------------------
+ *  Copyright 2025 Orbit Editor. All rights reserved.
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
- *--------------------------------------------------------------------------------------------*/
+ *--------------------------------------------------------------------------------------*/
 
-import React, { useCallback, useEffect, useRef } from 'react';
-import { ChatScrollPolicy, getMessageOffsetTop, isNearBottom, scrollToBottom } from '../../utils/scrollUtils.js';
-import {
-	computeAdaptiveTurnAnchorSpacerHeight,
-	computeTurnAnchorSpacerHeight,
-} from '../../utils/turnAnchorSpacer.js';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowDown } from 'lucide-react';
+import { ChatScrollPolicy, distanceFromBottom, nextFollow, turnSpacerHeight } from '../../utils/scrollUtils.js';
+import { getConnectedWindow } from '../../contexts/ConnectedWindowContext.js';
 
 type ChatScrollContainerProps = {
 	children: React.ReactNode;
+	threadId: string;
 	className?: string;
 	style?: React.CSSProperties;
 	scrollContainerRef: React.MutableRefObject<HTMLDivElement | null>;
-	scrollGeneration?: number;
 	policy: ChatScrollPolicy;
+	isHidden?: boolean;
 };
 
-// How close to the bottom (px) still counts as "pinned to bottom" (bottom-follow only).
-const PIN_THRESHOLD_PX = 32;
+/** Where the user left each thread, as "this message, this many px above the top". Absent means at the bottom. */
+const savedPositions = new Map<string, { itemIndex: string; offset: number }>();
 
-const getSpacer = (container: HTMLElement): HTMLElement | null =>
-	container.querySelector('[data-turn-anchor-spacer]');
+/** A click that opens or closes a card must not move the card, so following pauses while it animates. */
+const EXPAND_HOLD_MS = 400;
+/** Show the button once this much of the latest message is below the view. */
+const JUMP_BUTTON_THRESHOLD_PX = 80;
 
-const setSpacerHeight = (container: HTMLElement, heightPx: number): void => {
-	const spacer = getSpacer(container);
-	if (spacer) {
-		const next = `${Math.max(0, Math.round(heightPx))}px`;
-		if (spacer.style.minHeight !== next) {
-			spacer.style.minHeight = next;
-		}
-	}
-};
+/** Frames in which a reopened thread is put back where it was. */
+const RESTORE_FRAMES = 6;
+
+/** Without the user messages: they stick, so their offset is where they are drawn and not where they belong. */
+const itemsOf = (div: HTMLElement) => div.querySelectorAll<HTMLElement>('[data-item-index]:not([data-role="user"])');
 
 /**
- * Scroll container implementing the assistant-ui `turnAnchor="top"` model.
+ * The transcript's scroller.
  *
- * On a new turn the user message is pinned to the top exactly ONCE; its content offset is cached at
- * that moment, and thereafter only the invisible bottom spacer is resized (so the answer streams in
- * below the message and a short answer leaves no growing gap). Because scrollTop is set only on the
- * initial pin, the user can scroll freely and is never yanked back.
- *
- * IMPORTANT: message nodes are rendered as DIRECT children of this scroll container (no wrapper, no
- * `position` override) so the `position: sticky` user-message headers (`useStickyUserMessages`) keep
- * working exactly as before — their sticky containing block and scroll ancestor are this element.
- *
- * `bottom-follow` (opening an idle thread) sticks to the bottom while the user is already there.
+ * It follows the stream while the user is at the bottom, and stops as soon as they scroll up. All of
+ * it hangs off one ResizeObserver on the content, which runs after layout and before paint, so text,
+ * images and cards that change size never flash at the wrong position.
  */
-export const ChatScrollContainer = ({
-	children,
-	className,
-	style,
-	scrollContainerRef,
-	scrollGeneration,
-	policy,
-}: ChatScrollContainerProps) => {
-	const divRef = scrollContainerRef;
-	const pinnedToBottomRef = useRef(true);
-	// Cached natural offset of the anchored message (measured at pin time, before it becomes sticky).
-	const anchorOffsetRef = useRef<number | null>(null);
-	// Latest policy, read inside the rAF-coalesced sizing pass.
-	const policyRef = useRef(policy);
-	policyRef.current = policy;
-	const sizingRafRef = useRef<number | null>(null);
+export const ChatScrollContainer = ({ children, threadId, className, style, scrollContainerRef, policy, isHidden }: ChatScrollContainerProps) => {
+	const contentRef = useRef<HTMLDivElement | null>(null);
+	const spacerRef = useRef<HTMLDivElement | null>(null);
+	const followRef = useRef(true);
+	const lastScrollTopRef = useRef(0);
+	const holdUntilRef = useRef(0);
+	const anchorIndexRef = useRef<number | null>(policy.anchorIndex);
+	anchorIndexRef.current = policy.anchorIndex;
+	const [showJump, setShowJump] = useState(false);
 
-	const turnAnchorIndex = policy.mode === 'turn-anchor' ? policy.anchorIndex : -1;
-	const turnAnchorTopOffset = policy.mode === 'turn-anchor' ? policy.topOffset : 0;
-
-	const onScroll = useCallback(() => {
-		const div = divRef.current;
-		if (div) {
-			pinnedToBottomRef.current = isNearBottom(div, PIN_THRESHOLD_PX);
+	const updateJump = useCallback(() => {
+		const div = scrollContainerRef.current;
+		const spacer = spacerRef.current;
+		if (div && spacer) {
+			setShowJump(spacer.offsetTop - (div.scrollTop + div.clientHeight) > JUMP_BUTTON_THRESHOLD_PX);
 		}
-	}, [divRef]);
+	}, [scrollContainerRef]);
 
-	// Do one layout pass: size the turn-anchor spacer, or keep the bottom in view (bottom-follow).
-	const runSizing = useCallback(() => {
-		const div = divRef.current;
-		if (!div) {
+	const layout = useCallback(() => {
+		const div = scrollContainerRef.current;
+		const spacer = spacerRef.current;
+		if (!div || !spacer) {
 			return;
 		}
-		const p = policyRef.current;
-		if (p.mode === 'turn-anchor') {
-			const anchorOffsetTop = anchorOffsetRef.current ?? getMessageOffsetTop(div, p.anchorIndex);
-			if (anchorOffsetTop === null) {
+		const anchor = anchorIndexRef.current === null ? null : div.querySelector<HTMLElement>(`[data-turn-index="${anchorIndexRef.current}"]`);
+		const height = anchor ? turnSpacerHeight(div.clientHeight, spacer.offsetTop - anchor.offsetTop) : 0;
+		if (spacer.offsetHeight !== height) {
+			spacer.style.height = `${height}px`;
+		}
+		if (performance.now() < holdUntilRef.current) {
+			followRef.current = distanceFromBottom(div) <= 1;
+		} else if (followRef.current) {
+			div.scrollTop = div.scrollHeight;
+		}
+		lastScrollTopRef.current = div.scrollTop;
+		updateJump();
+	}, [scrollContainerRef, updateJump]);
+
+	const jumpToLatest = useCallback(() => {
+		holdUntilRef.current = 0;
+		followRef.current = true;
+		layout();
+	}, [layout]);
+
+	// Something asked for the latest message: a new turn, or a caller of scrollToBottom.
+	const isFirstPolicyRef = useRef(true);
+	useLayoutEffect(() => {
+		if (isFirstPolicyRef.current) {
+			isFirstPolicyRef.current = false;
+			return;
+		}
+		jumpToLatest();
+	}, [policy, jumpToLatest]);
+
+	useLayoutEffect(() => {
+		const div = scrollContainerRef.current;
+		const content = contentRef.current;
+		if (!div || !content) {
+			return;
+		}
+		const positionKey = `${threadId}:${(getConnectedWindow(div) as Window & { vscodeWindowId?: number }).vscodeWindowId ?? 0}`;
+		const saved = savedPositions.get(positionKey);
+		let raf = 0;
+		if (saved) {
+			followRef.current = false;
+			// Rows off screen have an estimated height until the browser draws them, so the place moves for a few frames.
+			let framesLeft = RESTORE_FRAMES;
+			const restore = () => {
+				const item = div.querySelector<HTMLElement>(`[data-item-index="${saved.itemIndex}"]`);
+				if (!item) {
+					return;
+				}
+				div.scrollTop = item.offsetTop + saved.offset;
+				lastScrollTopRef.current = div.scrollTop;
+				if (--framesLeft > 0) {
+					raf = requestAnimationFrame(restore);
+				}
+			};
+			restore();
+		}
+		layout();
+
+		const observer = new ResizeObserver(layout);
+		observer.observe(content);
+		observer.observe(div);
+
+		return () => {
+			cancelAnimationFrame(raf);
+			observer.disconnect();
+			if (followRef.current || distanceFromBottom(div) <= 1) {
+				savedPositions.delete(positionKey);
 				return;
 			}
-			const currentSpacer = getSpacer(div)?.offsetHeight ?? 0;
-			const contentBelowAnchor = div.scrollHeight - currentSpacer - anchorOffsetTop;
-			setSpacerHeight(div, computeAdaptiveTurnAnchorSpacerHeight(div.clientHeight, contentBelowAnchor, p.topOffset));
-		} else if (p.mode === 'bottom-follow' && pinnedToBottomRef.current && isNearBottom(div, PIN_THRESHOLD_PX)) {
-			scrollToBottom(divRef);
-		}
-	}, [divRef]);
+			for (const item of itemsOf(div)) {
+				if (item.offsetTop + item.offsetHeight > div.scrollTop) {
+					savedPositions.set(positionKey, { itemIndex: item.dataset.itemIndex!, offset: div.scrollTop - item.offsetTop });
+					break;
+				}
+			}
+		};
+	}, [threadId, scrollContainerRef, layout]);
 
-	// Coalesce many content-growth ticks (streaming fires ~20x/sec) into at most one layout pass per
-	// frame, so streaming does not force a synchronous reflow on every token.
-	const scheduleSizing = useCallback(() => {
-		if (sizingRafRef.current !== null) {
-			return;
-		}
-		sizingRafRef.current = requestAnimationFrame(() => {
-			sizingRafRef.current = null;
-			runSizing();
-		});
-	}, [runSizing]);
-
-	// Entering bottom-follow (open / switch thread) = intent to stick to the bottom.
-	useEffect(() => {
-		if (policy.mode === 'bottom-follow') {
-			pinnedToBottomRef.current = true;
-		}
-	}, [policy]);
-
-	// Pin-once: when a turn-anchor appears (or its anchor changes), reserve a full spacer, cache the
-	// anchor's natural offset, then pin the user message to the top. Keyed on the anchor identity —
-	// NOT scrollGeneration — so it never re-fires (and re-yanks the user) while the answer streams.
-	useEffect(() => {
-		if (policy.mode !== 'turn-anchor') {
-			anchorOffsetRef.current = null;
-			return;
-		}
-		const div = divRef.current;
+	const onScroll = useCallback(() => {
+		const div = scrollContainerRef.current;
 		if (!div) {
 			return;
 		}
-		anchorOffsetRef.current = null;
-		// Reserve room so the anchor can reach the top even when the response is still empty.
-		setSpacerHeight(div, computeTurnAnchorSpacerHeight(div.clientHeight, turnAnchorTopOffset));
+		followRef.current = nextFollow(followRef.current, lastScrollTopRef.current, div);
+		lastScrollTopRef.current = div.scrollTop;
+		updateJump();
+	}, [scrollContainerRef, updateJump]);
 
-		const pin = (): boolean => {
-			const offsetTop = getMessageOffsetTop(div, turnAnchorIndex);
-			if (offsetTop === null) {
-				return false;
-			}
-			anchorOffsetRef.current = offsetTop;
-			div.scrollTop = Math.max(0, offsetTop - turnAnchorTopOffset);
-			return true;
-		};
-
-		let raf2 = 0;
-		const raf1 = requestAnimationFrame(() => {
-			if (!pin()) {
-				raf2 = requestAnimationFrame(() => { pin(); });
-			}
-		});
-		return () => {
-			cancelAnimationFrame(raf1);
-			if (raf2) {
-				cancelAnimationFrame(raf2);
-			}
-		};
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [policy.mode, turnAnchorIndex, turnAnchorTopOffset, divRef]);
-
-	// On content change (streaming growth, which also coincides with reasoning/tool collapse):
-	// adaptively size the spacer / keep the bottom in view — coalesced to one pass per frame.
-	useEffect(() => {
-		scheduleSizing();
-	}, [scrollGeneration, policy, scheduleSizing]);
-
-	// Also re-size when the viewport itself changes (e.g. the sidebar panel is resized), which does
-	// not bump scrollGeneration.
-	useEffect(() => {
-		const div = divRef.current;
-		if (!div || typeof ResizeObserver === 'undefined') {
-			return;
-		}
-		const ro = new ResizeObserver(() => scheduleSizing());
-		ro.observe(div);
-		return () => ro.disconnect();
-	}, [divRef, scheduleSizing]);
-
-	// Cancel any pending sizing pass on unmount.
-	useEffect(() => () => {
-		if (sizingRafRef.current !== null) {
-			cancelAnimationFrame(sizingRafRef.current);
+	const onClickCapture = useCallback((event: React.MouseEvent) => {
+		if ((event.target as HTMLElement).closest?.('[aria-expanded]')) {
+			holdUntilRef.current = performance.now() + EXPAND_HOLD_MS;
 		}
 	}, []);
 
+	// The window that hosts this can be hidden while a turn runs, and a hidden window reports no resizes.
+	useEffect(() => {
+		const doc = scrollContainerRef.current && getConnectedWindow(scrollContainerRef.current).document;
+		doc?.addEventListener('visibilitychange', layout);
+		return () => doc?.removeEventListener('visibilitychange', layout);
+	}, [scrollContainerRef, layout]);
+
 	return (
-		<div ref={divRef} className={className} style={style} onScroll={onScroll}>
-			{children}
+		<div className={`relative w-full flex-1 min-h-0 flex-col ${isHidden ? 'hidden' : 'flex'}`}>
+			<div ref={scrollContainerRef} className={`relative ${className ?? ''}`} style={style} onScroll={onScroll} onClickCapture={onClickCapture} data-orbit-transcript>
+				<div ref={contentRef} className='flex flex-col min-w-0'>
+					{children}
+				</div>
+				{/* Outside the observed content, so sizing it does not trigger the observer again. */}
+				<div ref={spacerRef} aria-hidden className='shrink-0 pointer-events-none' />
+			</div>
+			<button
+				type='button'
+				className='@@ot-jump'
+				data-visible={showJump}
+				onClick={jumpToLatest}
+				aria-label='Jump to latest message'
+				tabIndex={showJump ? 0 : -1}
+				data-tooltip-id='void-tooltip'
+				data-tooltip-content='Jump to latest'
+				data-tooltip-place='top'
+			>
+				<ArrowDown size={14} aria-hidden />
+			</button>
 		</div>
 	);
 };

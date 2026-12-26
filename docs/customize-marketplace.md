@@ -21,6 +21,8 @@ Command IDs: `workbench.action.openVoidCustomize`, `workbench.action.openVoidMar
 | Subagents | `~/.orbit/agents/<type>.md` | `<folder>/.orbit/agents/<type>.md` |
 | Rules | AI Instructions (global setting) | `<folder>/.orbitrules` |
 
+Orbit reads more rule files than this page shows. See [project-rules.md](./project-rules.md).
+
 **MCP merge:** user + project configs are merged by server name; a project server
 overrides a user server with the same name. Each server shows a scope badge. Enabling a
 user server persists globally; enabling a project server persists per-workspace so it

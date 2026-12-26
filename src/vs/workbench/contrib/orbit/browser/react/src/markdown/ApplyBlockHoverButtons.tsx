@@ -4,15 +4,13 @@
  *--------------------------------------------------------------------------------------*/
 
 import { useState, useEffect, useCallback, useRef, Fragment } from 'react'
-import { useAccessor, useChatThreadsState, useChatThreadsStreamState, useCommandBarState, useCommandBarURIListener, useSettingsState } from '../util/services.js'
-import { usePromise, useRefState } from '../util/helpers.js'
+import { useAccessor, useCommandBarURIListener, useSettingsState } from '../util/services.js'
+import { useRefState } from '../util/helpers.js'
 import { isFeatureNameDisabled } from '../../../../common/orbitSettingsTypes.js'
 import { URI } from '../../../../../../../base/common/uri.js'
-import { FileSymlink, LucideIcon, RotateCw, Terminal } from 'lucide-react'
-import { Check, X, Square, Copy, Play, } from 'lucide-react'
-import { getBasename, ListableToolItem, voidOpenFileFn, ToolChildrenWrapper } from '../sidebar-tsx/SidebarChat.js'
-import { PlacesType, VariantType } from 'react-tooltip'
+import { LucideIcon, Check, X, Square, Copy, CirclePlay, FilePen } from 'lucide-react'
 import { generateUuid } from '../../../../../../../base/common/uuid.js'
+import { IconAction } from './IconAction.js'
 
 enum CopyButtonText {
 	Idle = 'Copy',
@@ -51,27 +49,9 @@ export const IconShell1 = ({ onClick, Icon, disabled, className, ...props }: Ico
 }
 
 
-// export const IconShell2 = ({ onClick, title, Icon, disabled, className }: IconButtonProps) => (
-// 	<button
-// 		title={title}
-// 		disabled={disabled}
-// 		onClick={onClick}
-// 		className={`
-//             size-[24px]
-//             flex items-center justify-center
-//             text-sm
-//             hover:opacity-80
-//             disabled:opacity-50 disabled:cursor-not-allowed
-//             ${className}
-//         `}
-// 	>
-// 		<Icon size={16} />
-// 	</button>
-// )
-
 const COPY_FEEDBACK_TIMEOUT = 1500 // amount of time to say 'Copied!'
 
-export const CopyButton = ({ codeStr, toolTipName }: { codeStr: string | (() => Promise<string> | string), toolTipName: string }) => {
+export const CopyButton = ({ codeStr, toolTipName, Icon = Copy }: { codeStr: string | (() => Promise<string> | string), toolTipName: string, Icon?: LucideIcon }) => {
 	const accessor = useAccessor()
 
 	const metricsService = accessor.get('IMetricsService')
@@ -94,43 +74,14 @@ export const CopyButton = ({ codeStr, toolTipName }: { codeStr: string | (() => 
 		metricsService.capture('Copy Code', { length: text.length }) // resolved-string length, not fn arity
 	}, [metricsService, clipboardService, codeStr, setCopyButtonText])
 
-	return <IconShell1
-		Icon={copyButtonText === CopyButtonText.Copied ? Check : copyButtonText === CopyButtonText.Error ? X : Copy}
+	return <IconAction
+		Icon={copyButtonText === CopyButtonText.Copied ? Check : copyButtonText === CopyButtonText.Error ? X : Icon}
+		label={copyButtonText === CopyButtonText.Idle ? toolTipName : copyButtonText}
 		onClick={onCopy}
-		{...tooltipPropsForApplyBlock({ tooltipName: toolTipName })}
 	/>
 }
 
 
-
-
-export const JumpToFileButton = ({ uri, ...props }: { uri: URI | 'current' } & React.ButtonHTMLAttributes<HTMLButtonElement>) => {
-	const accessor = useAccessor()
-	const commandService = accessor.get('ICommandService')
-
-	const jumpToFileButton = uri !== 'current' && (
-		<IconShell1
-			Icon={FileSymlink}
-			onClick={() => {
-				voidOpenFileFn(uri, accessor)
-			}}
-			{...tooltipPropsForApplyBlock({ tooltipName: 'Go to file' })}
-			{...props}
-		/>
-	)
-	return jumpToFileButton
-}
-
-
-
-export const JumpToTerminalButton = ({ onClick }: { onClick: () => void }) => {
-	return (
-		<IconShell1
-			Icon={Terminal}
-			onClick={onClick}
-		/>
-	)
-}
 
 
 // state persisted for duration of react only
@@ -173,32 +124,6 @@ export const useApplyStreamState = ({ applyBoxId }: { applyBoxId: string }) => {
 }
 
 
-type IndicatorColor = 'green' | 'orange' | 'dark' | 'yellow' | null
-export const StatusIndicator = ({ indicatorColor, title, className, ...props }: { indicatorColor: IndicatorColor, title?: React.ReactNode, className?: string } & React.HTMLAttributes<HTMLDivElement>) => {
-	return (
-		<div className={`flex flex-row text-void-fg-3 text-xs items-center gap-1.5 ${className}`} {...props}>
-			{title && <span className='opacity-80'>{title}</span>}
-			<div
-				className={` size-1.5 rounded-full border
-					${indicatorColor === 'dark' ? 'bg-[rgba(0,0,0,0)] border-void-border-1' :
-						indicatorColor === 'orange' ? 'bg-orange-500 border-orange-500 shadow-[0_0_4px_0px_rgba(234,88,12,0.6)]' :
-							indicatorColor === 'green' ? 'bg-green-500 border-green-500 shadow-[0_0_4px_0px_rgba(22,163,74,0.6)]' :
-								indicatorColor === 'yellow' ? 'bg-yellow-500 border-yellow-500 shadow-[0_0_4px_0px_rgba(22,163,74,0.6)]' :
-									'bg-void-border-1 border-void-border-1'
-					}
-				`}
-			/>
-		</div>
-	);
-};
-
-const tooltipPropsForApplyBlock = ({ tooltipName, color = undefined, position = 'top', offset = undefined }: { tooltipName: string, color?: IndicatorColor, position?: PlacesType, offset?: number }) => ({
-	'data-tooltip-id': color === 'orange' ? `orbit-tooltip-orange` : color === 'green' ? 'orbit-tooltip-green' : 'orbit-tooltip',
-	'data-tooltip-place': position as PlacesType,
-	'data-tooltip-content': `${tooltipName}`,
-	'data-tooltip-offset': offset,
-})
-
 export const useEditToolStreamState = ({ applyBoxId, uri }: { applyBoxId: string, uri: URI }) => {
 	const accessor = useAccessor()
 	const voidCommandBarService = accessor.get('IVoidCommandBarService')
@@ -211,36 +136,6 @@ export const useEditToolStreamState = ({ applyBoxId, uri }: { applyBoxId: string
 
 	return { streamState, }
 }
-
-export const StatusIndicatorForApplyButton = ({ applyBoxId, uri }: { applyBoxId: string, uri: URI | 'current' } & React.HTMLAttributes<HTMLDivElement>) => {
-
-	const { currStreamStateRef } = useApplyStreamState({ applyBoxId })
-	const currStreamState = currStreamStateRef.current
-
-
-	const color = (
-		currStreamState === 'idle-no-changes' ? 'dark' :
-			currStreamState === 'streaming' ? 'orange' :
-				currStreamState === 'idle-has-changes' ? 'green' :
-					null
-	)
-
-	const tooltipName = (
-		currStreamState === 'idle-no-changes' ? 'Done' :
-			currStreamState === 'streaming' ? 'Applying' :
-				currStreamState === 'idle-has-changes' ? 'Done' : // also 'Done'? 'Applied' looked bad
-					''
-	)
-
-	const statusIndicatorHTML = <StatusIndicator
-		key={currStreamState}
-		className='mx-2'
-		indicatorColor={color}
-		{...tooltipPropsForApplyBlock({ tooltipName, color, position: 'top', offset: 12 })}
-	/>
-	return statusIndicatorHTML
-}
-
 
 const terminalLanguages = new Set([
 	'bash',
@@ -276,8 +171,6 @@ const ApplyButtonsForTerminal = ({
 
 	const [isShellRunning, setIsShellRunning] = useState<boolean>(false)
 	const interruptToolRef = useRef<(() => void) | null>(null)
-	const isDisabled = isShellRunning
-
 	const onClickSubmit = useCallback(async () => {
 		if (isShellRunning) return
 		try {
@@ -297,24 +190,10 @@ const ApplyButtonsForTerminal = ({
 
 	if (isShellRunning) {
 		return (
-			<IconShell1
-				Icon={X}
-				onClick={() => {
-					interruptToolRef.current?.();
-					setIsShellRunning(false);
-				}}
-				{...tooltipPropsForApplyBlock({ tooltipName: 'Stop' })}
-			/>
+			<IconAction Icon={Square} label='Stop' onClick={() => { interruptToolRef.current?.(); setIsShellRunning(false); }} />
 		);
 	}
-	if (isDisabled) {
-		return null
-	}
-	return <IconShell1
-		Icon={Play}
-		onClick={onClickSubmit}
-		{...tooltipPropsForApplyBlock({ tooltipName: 'Apply' })}
-	/>
+	return <IconAction Icon={CirclePlay} label='Run in terminal' onClick={onClickSubmit} />
 }
 
 
@@ -390,34 +269,18 @@ const ApplyButtonsForEdit = ({
 
 	const currStreamState = currStreamStateRef.current
 	if (currStreamState === 'streaming') {
-		return <IconShell1
-			Icon={Square}
-			onClick={onClickStop}
-			{...tooltipPropsForApplyBlock({ tooltipName: 'Stop' })}
-		/>
+		return <IconAction Icon={Square} label='Stop' onClick={onClickStop} />
 	}
 	if (isDisabled) {
 		return null
 	}
 	if (currStreamState === 'idle-no-changes') {
-		return <IconShell1
-			Icon={Play}
-			onClick={onClickSubmit}
-			{...tooltipPropsForApplyBlock({ tooltipName: 'Apply' })}
-		/>
+		return <IconAction Icon={FilePen} label='Apply to file' onClick={onClickSubmit} />
 	}
 	if (currStreamState === 'idle-has-changes') {
 		return <Fragment>
-			<IconShell1
-				Icon={X}
-				onClick={onReject}
-				{...tooltipPropsForApplyBlock({ tooltipName: 'Remove' })}
-			/>
-			<IconShell1
-				Icon={Check}
-				onClick={onAccept}
-				{...tooltipPropsForApplyBlock({ tooltipName: 'Keep' })}
-			/>
+			<IconAction Icon={X} label='Undo' onClick={onReject} />
+			<IconAction Icon={Check} label='Keep' onClick={onAccept} />
 		</Fragment>
 	}
 }
@@ -441,96 +304,4 @@ export const ApplyButtonsHTML = (params: {
 	else {
 		return <ApplyButtonsForEdit {...params} />
 	}
-}
-
-
-
-
-
-export const EditToolAcceptRejectButtonsHTML = ({
-	codeStr,
-	applyBoxId,
-	uri,
-	type,
-	threadId,
-}: {
-	codeStr: string,
-	applyBoxId: string,
-} & ({
-	uri: URI,
-	type: 'StrReplace' | 'Write' | 'edit_file' | 'rewrite_file',
-	threadId: string,
-})
-) => {
-	const accessor = useAccessor()
-	const editCodeService = accessor.get('IEditCodeService')
-	const metricsService = accessor.get('IMetricsService')
-
-	const { streamState } = useEditToolStreamState({ applyBoxId, uri })
-	const settingsState = useSettingsState()
-
-	const chatThreadsStreamState = useChatThreadsStreamState(threadId)
-	const isRunning = chatThreadsStreamState?.isRunning
-
-	const isDisabled = !!isFeatureNameDisabled('Chat', settingsState) || !applyBoxId
-
-	const onAccept = useCallback(() => {
-		editCodeService.acceptOrRejectAllDiffAreas({ uri, behavior: 'accept', removeCtrlKs: false })
-	}, [uri, applyBoxId, editCodeService])
-
-	const onReject = useCallback(() => {
-		editCodeService.acceptOrRejectAllDiffAreas({ uri, behavior: 'reject', removeCtrlKs: false })
-	}, [uri, applyBoxId, editCodeService])
-
-	if (isDisabled) return null
-
-	if (streamState === 'idle-no-changes') {
-		return null
-	}
-
-	if (streamState === 'idle-has-changes') {
-		if (isRunning === 'LLM' || isRunning === 'tool') return null
-
-		return <>
-			<IconShell1
-				Icon={X}
-				onClick={onReject}
-				{...tooltipPropsForApplyBlock({ tooltipName: 'Remove' })}
-			/>
-			<IconShell1
-				Icon={Check}
-				onClick={onAccept}
-				{...tooltipPropsForApplyBlock({ tooltipName: 'Keep' })}
-			/>
-		</>
-	}
-
-}
-
-export const BlockCodeApplyWrapper = ({
-	children,
-	codeStr,
-	applyBoxId,
-	language,
-	canApply,
-	uri,
-}: {
-	codeStr: string;
-	children: React.ReactNode;
-	applyBoxId: string;
-	canApply: boolean;
-	language: string;
-	uri: URI | 'current',
-}) => {
-	return <div className='group relative border border-void-border-3 rounded-lg overflow-hidden bg-void-bg-3 my-2'>
-		<div className='absolute top-1.5 right-1.5 z-10 opacity-0 group-hover:opacity-100 transition-opacity duration-150'>
-			<CopyButton codeStr={codeStr} toolTipName='Copy' />
-		</div>
-
-		{/* contents */}
-		<ToolChildrenWrapper>
-			{children}
-		</ToolChildrenWrapper>
-	</div>
-
 }

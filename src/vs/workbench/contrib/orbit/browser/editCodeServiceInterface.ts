@@ -7,24 +7,12 @@ import { Event } from '../../../../base/common/event.js';
 import { URI } from '../../../../base/common/uri.js';
 import { ICodeEditor } from '../../../../editor/browser/editorBrowser.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
-import { Diff, DiffArea, VoidFileSnapshot } from '../common/editCodeServiceTypes.js';
+import { CtrlKMode, CtrlKZoneState, Diff, DiffArea, VoidFileSnapshot } from '../common/editCodeServiceTypes.js';
 
 
 export type StartBehavior = 'accept-conflicts' | 'reject-conflicts' | 'keep-conflicts'
 
-export type CallBeforeStartApplyingOpts = {
-	from: 'QuickEdit';
-	diffareaid: number; // id of the CtrlK area (contains text selection)
-} | {
-	from: 'ClickApply';
-	uri: 'current' | URI;
-}
-
 export type StartApplyingOpts = {
-	from: 'QuickEdit';
-	diffareaid: number; // id of the CtrlK area (contains text selection)
-	startBehavior: StartBehavior;
-} | {
 	from: 'ClickApply';
 	applyStr: string;
 	uri: 'current' | URI;
@@ -46,20 +34,29 @@ export interface IEditCodeService {
 
 	callBeforeApplyOrEdit(uri: URI | 'current'): Promise<void>;
 	startApplying(opts: StartApplyingOpts): [URI, Promise<void>] | null;
-	instantlyApplySearchReplaceBlocks(opts: { uri: URI; searchReplaceBlocks: string }): Promise<void>;
 	instantlyRewriteFile(opts: { uri: URI; newContent: string }): Promise<void>;
 	instantlyApplyStrReplace(opts: { uri: URI; oldString: string; newString: string; replaceAll: boolean }): Promise<void>;
+	/** If the file was just created for this write, undoing it all deletes the file again. */
 	instantlyWriteFile(opts: { uri: URI; contents: string }): Promise<void>;
+
+	// Cmd+K prompt
 	addCtrlKZone(opts: AddCtrlKOpts): number | undefined;
 	removeCtrlKZone(opts: { diffareaid: number }): void;
+	getCtrlKZoneState(opts: { diffareaid: number }): CtrlKZoneState | null;
+	submitCtrlK(opts: { diffareaid: number; text: string; mode: CtrlKMode }): Promise<void>;
+	/** Accepts or rejects what the prompt wrote, then closes it. */
+	acceptOrRejectCtrlK(opts: { diffareaid: number; behavior: 'accept' | 'reject' }): void;
+	/** What the user typed in earlier prompts, newest first. */
+	getCtrlKHistory(): readonly string[];
+	onDidChangeCtrlKZoneState: Event<{ diffareaid: number }>;
 
 	diffAreaOfId: Record<string, DiffArea>;
 	diffAreasOfURI: Record<string, Set<string> | undefined>;
 	diffOfId: Record<string, Diff>;
 
-	acceptOrRejectAllDiffAreas(opts: { uri: URI, removeCtrlKs: boolean, behavior: 'reject' | 'accept', _addToHistory?: boolean }): void;
-	acceptDiff({ diffid }: { diffid: number }): void;
-	rejectDiff({ diffid }: { diffid: number }): void;
+	acceptOrRejectAllDiffAreas(opts: { uri: URI, removeCtrlKs: boolean, behavior: 'reject' | 'accept', _addToHistory?: boolean }): Promise<void>;
+	acceptDiff({ diffid }: { diffid: number }): Promise<void>;
+	rejectDiff({ diffid }: { diffid: number }): Promise<void>;
 
 	// events
 	onDidAddOrDeleteDiffZones: Event<{ uri: URI }>;
@@ -74,7 +71,7 @@ export interface IEditCodeService {
 	// // DiffZone codeBoxId streaming state
 	interruptURIStreaming(opts: { uri: URI }): void;
 
-	// testDiffs(): void;
 	getVoidFileSnapshot(uri: URI): VoidFileSnapshot;
-	restoreVoidFileSnapshot(uri: URI, snapshot: VoidFileSnapshot): void;
+	/** Puts the file, and its pending changes, back to `snapshot`, and saves it. Works for files that are not open. */
+	restoreVoidFileSnapshot(uri: URI, snapshot: VoidFileSnapshot): Promise<void>;
 }

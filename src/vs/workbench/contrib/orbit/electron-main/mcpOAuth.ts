@@ -77,7 +77,12 @@ function secureStorageAvailable(): boolean {
 	return !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text');
 }
 
+/** What this session knows. The only copy when the system has no secure storage. */
+const sessionStore = new Map<string, PersistedOAuth>();
+
 function readPersisted(serverName: string, resourceUrl: URL): PersistedOAuth {
+	const known = sessionStore.get(storageIdentity(serverName, resourceUrl));
+	if (known) return known;
 	try {
 		if (!secureStorageAvailable()) return {};
 		const file = storeFileFor(serverName, resourceUrl);
@@ -95,6 +100,7 @@ function readPersisted(serverName: string, resourceUrl: URL): PersistedOAuth {
 }
 
 function writePersisted(serverName: string, resourceUrl: URL, data: PersistedOAuth): void {
+	sessionStore.set(storageIdentity(serverName, resourceUrl), data);
 	let temp: string | undefined;
 	try {
 		// Never downgrade tokens to plaintext. They remain session-only when the
@@ -118,13 +124,9 @@ function writePersisted(serverName: string, resourceUrl: URL, data: PersistedOAu
 	}
 }
 
-/** True if this server has previously completed an OAuth login (tokens on disk). */
-export function hasStoredMcpTokens(serverName: string, resourceUrl: URL): boolean {
-	return !!readPersisted(serverName, resourceUrl).tokens?.access_token;
-}
-
 /** Delete stored OAuth state for a server (used on remove / re-auth). */
 export function clearStoredMcpTokens(serverName: string, resourceUrl: URL): void {
+	sessionStore.delete(storageIdentity(serverName, resourceUrl));
 	try {
 		const file = storeFileFor(serverName, resourceUrl);
 		if (fs.existsSync(file)) fs.rmSync(file);
@@ -161,6 +163,9 @@ class OrbitMcpOAuthProvider implements OAuthClientProvider {
 	}
 
 	clientInformation(): OAuthClientInformation | undefined {
+		// The SDK would register a client now. Without a sign-in there is no use for it, and it would be
+		// registered with a redirect address that the later sign-in cannot use.
+		if (!this.interactive && !this._persisted.clientInformation) { throw new UnauthorizedError('Sign-in required.'); }
 		return this._persisted.clientInformation;
 	}
 
@@ -191,14 +196,16 @@ class OrbitMcpOAuthProvider implements OAuthClientProvider {
 		return this._codeVerifier;
 	}
 
+	/** Called by the SDK when the server rejects saved credentials, so that it can sign in from scratch. */
+	invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery'): void {
+		if (scope === 'verifier' || scope === 'all') { this._codeVerifier = undefined; }
+		if (scope === 'verifier' || scope === 'discovery') { return; }
+		this._persisted = scope === 'all' ? {} : scope === 'client' ? { tokens: this._persisted.tokens } : { clientInformation: this._persisted.clientInformation };
+		writePersisted(this.serverName, this.resourceUrl, this._persisted);
+	}
+
 	state(): string { return this._state; }
 }
-
-/** Result of attempting a connection that may require OAuth. */
-export type OAuthProbeResult =
-	| { kind: 'ok'; provider: OrbitMcpOAuthProvider }
-	| { kind: 'needs-auth' }
-	| { kind: 'no-auth' }; // server didn't require auth
 
 /**
  * Build an OAuthClientProvider for a server. Attaches to HTTP/SSE transports so
@@ -228,6 +235,7 @@ h1{font-size:20px;margin:0 0 8px}p{color:#9aa2b1;font-size:14px;margin:0}</style
 export async function runMcpOAuthFlow(serverName: string, serverUrl: URL, isSSE: boolean): Promise<void> {
 	// Fresh registration/tokens each explicit login attempt keeps the flow robust
 	// against a stale/rejected dynamic client registration.
+	clearStoredMcpTokens(serverName, serverUrl);
 	const provider = new OrbitMcpOAuthProvider(serverName, serverUrl, 'http://127.0.0.1:0/callback', true);
 
 	let resolveCode!: (code: string) => void;

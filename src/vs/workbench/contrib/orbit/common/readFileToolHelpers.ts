@@ -5,15 +5,13 @@
 
 import { URI } from '../../../../base/common/uri.js';
 import { RawToolParamsObj } from './sendLLMMessageTypes.js';
+import { resolveToolPath, ToolPathRoot } from './toolPathHelpers.js';
 
 /** Default max lines when the model omits `limit`. */
 export const READ_FILE_DEFAULT_LIMIT = 2000;
 
-/**
- * Refuse to read a whole file larger than this. A 20MB single-line minified
- * file would otherwise be split by line only and dumped entirely into context.
- */
-export const READ_FILE_MAX_BYTES = 10 * 1024 * 1024;
+/** Files above this size are read as a stream, keeping only the requested lines in memory. */
+export const READ_FILE_STREAM_BYTES = 10 * 1024 * 1024;
 
 /** Refuse to base64 an image larger than this straight into context. */
 export const READ_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -30,12 +28,7 @@ export const READ_FILE_MAX_TOTAL_CHARS = 100_000;
 /** Number of leading bytes sniffed for NUL bytes to detect binary files. */
 const BINARY_SNIFF_BYTES = 8192;
 
-/**
- * Detect binary content by sniffing the leading bytes for a NUL byte. Text
- * files (including UTF-8/UTF-16 with a BOM) do not contain NUL in normal
- * content, whereas .wasm/.node/.so/.bin/.ico do — reading those as text
- * produces garbage.
- */
+/** Detects binary content by sniffing the leading bytes for a NUL byte. */
 export const looksLikeBinary = (bytes: Uint8Array): boolean => {
 	const end = Math.min(bytes.length, BINARY_SNIFF_BYTES);
 	for (let i = 0; i < end; i++) {
@@ -44,6 +37,26 @@ export const looksLikeBinary = (bytes: Uint8Array): boolean => {
 		}
 	}
 	return false;
+};
+
+/** TextDecoder label for the bytes, or undefined when they are not text. `isPartial`: more bytes follow. */
+export const detectTextEncoding = (bytes: Uint8Array, isPartial = false): 'utf-8' | 'utf-16le' | 'utf-16be' | 'windows-1252' | undefined => {
+	if (bytes[0] === 0xFF && bytes[1] === 0xFE) { return 'utf-16le'; }
+	if (bytes[0] === 0xFE && bytes[1] === 0xFF) { return 'utf-16be'; }
+	if (looksLikeBinary(bytes)) { return undefined; }
+	try {
+		// `stream` tolerates a character that is cut off at the end.
+		new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: isPartial });
+		return 'utf-8';
+	} catch {
+		return 'windows-1252';
+	}
+};
+
+/** Decodes file bytes the way an editor would (the BOM is dropped). Undefined when the file is binary. */
+export const decodeFileText = (bytes: Uint8Array): string | undefined => {
+	const encoding = detectTextEncoding(bytes);
+	return encoding && new TextDecoder(encoding).decode(bytes);
 };
 
 export const READ_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp']);
@@ -96,37 +109,28 @@ const parseInteger = (value: unknown, defaultValue: number): number => {
 };
 
 /**
- * Defense-in-depth against path-traversal: reject any URI whose fsPath contains
- * a `..` segment. The calling site is sandboxed to the workspace, but this
- * refuses an explicit escape attempt before we hand the path to the file
- * service. A `..` that is merely a literal substring of a real filename (e.g.
- * `version..1.txt`) is allowed — only a segment whose name is exactly `..` is
- * rejected. Shared by the Read, Write and StrReplace validators.
+ * Defense-in-depth against path traversal: reject a path that has a `..` segment
+ * before it is resolved. A `..` that is merely part of a filename (`version..1.txt`)
+ * is allowed. Shared by the Read, Write, StrReplace and Delete validators.
  */
-export const assertNoParentTraversal = (uri: URI): void => {
-	if (!uri.fsPath.includes('..')) {
-		return;
-	}
-	const segments = uri.fsPath.split(/[\\/]+/);
-	if (segments.some(seg => seg === '..')) {
-		throw new Error(
-			`Invalid path: contains ".." segment. Refusing to access outside the workspace.`
-		);
+export const assertNoParentTraversal = (rawPath: unknown): void => {
+	if (typeof rawPath === 'string' && rawPath.split(/[\\/]+/).includes('..')) {
+		throw new Error(`Invalid path: contains ".." segment. Refusing to access outside the workspace.`);
 	}
 };
 
-export const validateReadToolParams = (params: RawToolParamsObj): ReadToolValidatedParams => {
+export const validateReadToolParams = (params: RawToolParamsObj, roots: readonly ToolPathRoot[] = []): ReadToolValidatedParams => {
 	const pathRaw = params.path ?? params.uri;
 	if (pathRaw === null || pathRaw === undefined || pathRaw === '') {
 		const receivedKeys = Object.keys(params).filter(k => params[k] !== undefined && params[k] !== null);
-		throw new Error(`Invalid LLM output: path was null or missing. Received params: {${receivedKeys.join(', ')}}. The "path" parameter is required and must be an absolute file path string.`);
+		throw new Error(`Invalid LLM output: path was null or missing. Received params: {${receivedKeys.join(', ')}}. The "path" parameter is required and must be a file path string.`);
 	}
 	if (typeof pathRaw !== 'string') {
 		throw new Error(`Invalid LLM output format: path must be a string, but its type is "${typeof pathRaw}". Full value: ${JSON.stringify(pathRaw)}.`);
 	}
 
-	const uri = URI.file(pathRaw);
-	assertNoParentTraversal(uri);
+	assertNoParentTraversal(pathRaw);
+	const uri = resolveToolPath(pathRaw, 'path', roots);
 	const offset = parseInteger(params.offset, 0);
 	const limitRaw = params.limit;
 	const limit = isFalsy(limitRaw) ? READ_FILE_DEFAULT_LIMIT : parseInteger(limitRaw, READ_FILE_DEFAULT_LIMIT);
@@ -156,7 +160,7 @@ export const sliceFileLines = (rawContent: string, offset: number, limit: number
 		return { contentLines: [], startLineIndex: 0, endLineIndex: 0, totalNumLines: 0 };
 	}
 
-	const allLines = rawContent.split('\n');
+	const allLines = rawContent.split(/\r\n|\n|\r/);
 	const totalNumLines = allLines.length;
 
 	const startIdx = offset < 0
@@ -164,34 +168,70 @@ export const sliceFileLines = (rawContent: string, offset: number, limit: number
 		: Math.max(0, offset === 0 ? 0 : offset - 1);
 	const endIdx = Math.min(totalNumLines, startIdx + limit);
 
-	// Cap per-line length and total returned characters so a minified or
-	// pathological file cannot dump megabytes into the model context even when
-	// the line count is within `limit`.
-	const contentLines: string[] = [];
-	let totalChars = 0;
-	let lastIncludedIdx = startIdx;
-	for (let i = startIdx; i < endIdx; i++) {
-		let line = allLines[i];
-		if (line.length > READ_FILE_MAX_LINE_LENGTH) {
-			line = `${line.slice(0, READ_FILE_MAX_LINE_LENGTH)}… [line truncated: ${line.length} chars total]`;
-		}
-		// Always include at least the first line so we never return an empty
-		// slice for a single over-long line.
-		if (contentLines.length > 0 && totalChars + line.length > READ_FILE_MAX_TOTAL_CHARS) {
-			break;
-		}
-		contentLines.push(line);
-		totalChars += line.length + 1;
-		lastIncludedIdx = i + 1;
-	}
-
+	const contentLines = capFileLines(allLines.slice(startIdx, endIdx));
 	return {
 		contentLines,
 		startLineIndex: startIdx,
-		endLineIndex: lastIncludedIdx,
+		endLineIndex: startIdx + contentLines.length,
 		totalNumLines,
 	};
 };
+
+/**
+ * Cap per-line length and total characters, so that a minified or pathological file cannot dump
+ * megabytes into the model context. The first line is always kept.
+ */
+const capFileLines = (lines: readonly string[]): string[] => {
+	const result: string[] = [];
+	let totalChars = 0;
+	for (const line of lines) {
+		const capped = line.length > READ_FILE_MAX_LINE_LENGTH
+			? `${line.slice(0, READ_FILE_MAX_LINE_LENGTH)}… [line truncated: ${line.length} chars total]`
+			: line;
+		if (result.length > 0 && totalChars + capped.length > READ_FILE_MAX_TOTAL_CHARS) {
+			break;
+		}
+		result.push(capped);
+		totalChars += capped.length + 1;
+	}
+	return result;
+};
+
+/** Collects the requested lines of a file that is too large to hold in memory. Same semantics as {@link sliceFileLines}. */
+export class FileLineWindow {
+	private readonly kept: string[] = [];
+	private partial = '';
+	private lineCount = 0;
+
+	constructor(private readonly offset: number, private readonly limit: number) { }
+
+	push(chunk: string): void {
+		const lines = (this.partial + chunk).split('\n');
+		// A single enormous line must not accumulate: keep its head only.
+		this.partial = (lines.pop() ?? '').slice(0, 10 * READ_FILE_MAX_LINE_LENGTH);
+		for (const line of lines) { this.addLine(line); }
+	}
+
+	finish(): SliceFileLinesResult {
+		this.addLine(this.partial);
+		this.partial = '';
+		const startLineIndex = this.offset < 0
+			? Math.max(0, this.lineCount + this.offset)
+			: Math.max(0, this.offset - 1);
+		const contentLines = capFileLines(this.kept.slice(0, this.limit));
+		return { contentLines, startLineIndex, endLineIndex: startLineIndex + contentLines.length, totalNumLines: this.lineCount };
+	}
+
+	private addLine(line: string): void {
+		const index = this.lineCount++;
+		if (this.offset < 0) {
+			this.kept.push(line.replace(/\r$/, ''));
+			if (this.kept.length > -this.offset) { this.kept.shift(); }
+		} else if (index >= Math.max(0, this.offset - 1) && this.kept.length < this.limit) {
+			this.kept.push(line.replace(/\r$/, ''));
+		}
+	}
+}
 
 /** Format lines as `LINE_NUMBER|LINE_CONTENT` (1-indexed line numbers). */
 export const formatNumberedFileLines = (lines: string[], firstLineNumber: number): string => {

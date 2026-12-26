@@ -11,40 +11,6 @@ import { applyTodoWrite, normalizeTodoList, todoListsEqual } from '../../../../.
 // (tsup bundler externalizes cross-boundary imports to this hub)
 export { applyTodoWrite, normalizeTodoList, todoListsEqual };
 
-export type TodoCardPreviewMode = 'bubble' | 'creation' | 'update';
-
-/** Collapsed inline card shows this many rows before "View all". */
-export const TODO_CARD_PREVIEW_ROWS = 3;
-
-/**
- * Rows shown in the compact To-dos card (collapsed).
- * Preserves list order top-to-bottom, centered on the active item when possible.
- */
-export const getCardPreviewTodos = (
-	todos: TodoItem[],
-	options: { maxRows?: number; mode?: TodoCardPreviewMode } = {},
-): TodoItem[] => {
-	const { maxRows = TODO_CARD_PREVIEW_ROWS } = options;
-	const list = normalizeTodoList(todos);
-	if (!list.length || maxRows <= 0) {
-		return [];
-	}
-
-	const inProgressIdx = list.findIndex(t => t.status === 'in_progress');
-	if (inProgressIdx >= 0) {
-		// Include one completed row before in_progress when possible, then continue in order.
-		const start = Math.max(0, inProgressIdx - 1);
-		return list.slice(start, start + maxRows);
-	}
-
-	const firstOpenIdx = list.findIndex(t => t.status === 'pending');
-	if (firstOpenIdx >= 0) {
-		return list.slice(firstOpenIdx, firstOpenIdx + maxRows);
-	}
-
-	return list.slice(-maxRows);
-};
-
 /** Primary todo for the message-bubble one-line preview (in_progress, else first pending, else last completed). */
 export const getNextActiveTodo = (todos: TodoItem[]): TodoItem | null => {
 	const list = normalizeTodoList(todos);
@@ -85,28 +51,6 @@ export const getBubbleTodoProgress = (todos: TodoItem[]): { current: number; tot
 		current: completed + (hasInProgress ? 1 : 0),
 		total: list.length,
 	};
-};
-
-/** Expanded rows for the bubble — excludes the header todo to avoid duplicate lines. */
-export const getBubbleExpandedTodos = (
-	todos: TodoItem[],
-	headerTodoId: string | null,
-	maxRows: number,
-): TodoItem[] => {
-	const list = normalizeTodoList(todos);
-	const rest = headerTodoId ? list.filter(t => t.id !== headerTodoId) : list;
-	if (maxRows <= 0 || !rest.length) {
-		return [];
-	}
-	return rest.length <= maxRows ? rest : rest.slice(0, maxRows);
-};
-
-export const getLastFewTodos = (todos: TodoItem[], n: number): TodoItem[] => {
-	const list = normalizeTodoList(todos);
-	if (n <= 0 || !list.length) {
-		return [];
-	}
-	return list.slice(-n);
 };
 
 const isTodoWriteMessage = (

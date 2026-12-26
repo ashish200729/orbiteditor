@@ -39,7 +39,7 @@ class ErrorBoundary extends Component<Props, State> {
 		};
 	}
 
-	componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
+	override componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
 		console.error('[ErrorBoundary] React render error caught:', error, errorInfo);
 		this.setState({
 			error,
@@ -47,7 +47,7 @@ class ErrorBoundary extends Component<Props, State> {
 		});
 	}
 
-	componentDidUpdate(prevProps: Props): void {
+	override componentDidUpdate(prevProps: Props): void {
 		if (!this.state.hasError) return;
 		const prev = prevProps.resetKeys;
 		const next = this.props.resetKeys;
@@ -58,22 +58,14 @@ class ErrorBoundary extends Component<Props, State> {
 		}
 	}
 
-	render(): ReactNode {
+	override render(): ReactNode {
 		if (this.state.hasError && this.state.error) {
 			// If a custom fallback is provided, use it
 			if (this.props.fallback) {
 				return this.props.fallback;
 			}
 
-			// Use ErrorDisplay component as the default error UI
-			return (
-				<WarningBox text={this.state.error + ''} />
-				// <ErrorDisplay
-				// 	message={this.state.error + ''}
-				// 	fullError={this.state.error}
-				// 	onDismiss={this.props.onDismiss || null}
-				// />
-			);
+			return <WarningBox text={this.state.error + ''} />;
 		}
 
 		return this.props.children;

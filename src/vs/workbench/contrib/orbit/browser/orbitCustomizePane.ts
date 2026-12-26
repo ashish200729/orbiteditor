@@ -21,9 +21,8 @@ import { ServicesAccessor } from '../../../../editor/browser/editorExtensions.js
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { URI } from '../../../../base/common/uri.js';
 
-import { mountVoidCustomize } from './react/out/customize-tsx/index.js'
+import { mountReactLazily } from './helpers/mountReactLazily.js';
 import { Codicon } from '../../../../base/common/codicons.js';
-import { toDisposable } from '../../../../base/common/lifecycle.js';
 import { setPendingOrbitCustomize } from './orbitCustomizeNavigation.js';
 
 
@@ -50,7 +49,7 @@ class VoidCustomizeInput extends EditorInput {
 	}
 
 	override getIcon() {
-		return Codicon.settingsGear
+		return Codicon.extensions
 	}
 
 }
@@ -79,16 +78,13 @@ class VoidCustomizePane extends EditorPane {
 
 		parent.appendChild(customizeElt);
 
-		this.instantiationService.invokeFunction(accessor => {
-			const disposeFn = mountVoidCustomize(customizeElt, accessor)?.dispose;
-			this._register(toDisposable(() => disposeFn?.()))
-		});
+		this._register(mountReactLazily(this.instantiationService, customizeElt, async () => (await import('./react/out/customize-tsx/index.js')).mountVoidCustomize));
 	}
 
 	layout(dimension: Dimension): void {
 	}
 
-	override get minimumWidth() { return 640 }
+	override get minimumWidth() { return 400 }
 
 }
 
@@ -99,19 +95,11 @@ Registry.as<IEditorPaneRegistry>(EditorExtensions.EditorPane).registerEditorPane
 );
 
 
-// Open (or focus) the Customize editor. Dedupe like Settings: close stale
-// instances first so we always keep a single editor tab.
 const openCustomizeEditor = async (accessor: ServicesAccessor) => {
 	const editorService = accessor.get(IEditorService);
 	const instantiationService = accessor.get(IInstantiationService);
-
-	const openEditors = editorService.findEditors(VoidCustomizeInput.RESOURCE);
-	if (openEditors.length > 0) {
-		await editorService.closeEditors(openEditors);
-	}
-
-	const input = instantiationService.createInstance(VoidCustomizeInput);
-	await editorService.openEditor(input);
+	const [open] = editorService.findEditors(VoidCustomizeInput.RESOURCE);
+	await editorService.openEditor(open?.editor ?? instantiationService.createInstance(VoidCustomizeInput), { pinned: true }, open?.groupId);
 }
 
 

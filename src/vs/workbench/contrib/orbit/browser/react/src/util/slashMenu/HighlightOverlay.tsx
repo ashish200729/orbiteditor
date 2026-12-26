@@ -4,8 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, MutableRefObject } from 'react';
-import { BUILTIN_COMMANDS } from '../../../../../common/slashCommands/builtinCommands.js';
-import { listSkills, onSkillsChanged } from '../../../../../common/skillRegistry.js';
+import { useSlashNames } from './useSlashNames.js';
 import { buildSlashSegments, SlashSegment } from './slashTokenSegments.js';
 import { getConnectedDocument, getConnectedWindow } from '../helpers.js';
 import {
@@ -93,14 +92,9 @@ export const HighlightOverlay = ({ textareaRef, text, mirrorClassName }: {
 	const scrollRafRef = useRef(0);
 	const selectingRef = useRef(false);
 
-	const [skillNames, setSkillNames] = useState<string[]>(() => listSkills().filter(s => s.enabled).map(s => s.name));
+	const validNames = useSlashNames();
 	const [sel, setSel] = useState<SelRange>({ start: 0, end: 0 });
 
-	useEffect(() => onSkillsChanged(() => setSkillNames(listSkills().filter(s => s.enabled).map(s => s.name))), []);
-	const validNames = useMemo(
-		() => new Set<string>([...BUILTIN_COMMANDS.map(c => c.name), ...skillNames]),
-		[skillNames],
-	);
 
 	const syncMetrics = () => {
 		const ta = textareaRef.current;
@@ -169,8 +163,6 @@ export const HighlightOverlay = ({ textareaRef, text, mirrorClassName }: {
 		const onKeyUp = () => readSelection();
 		const onInput = () => {
 			readSelection();
-			// Height may change; remeasure before next paint.
-			syncMetrics();
 			scheduleScrollSync();
 		};
 
@@ -219,8 +211,8 @@ export const HighlightOverlay = ({ textareaRef, text, mirrorClassName }: {
 		};
 	}, [textareaRef, mirrorClassName]);
 
+	// Size changes reach us through the ResizeObserver above, in the same frame.
 	useLayoutEffect(() => {
-		syncMetrics();
 		syncScroll();
 		readSelection();
 	}, [text, textareaRef]);

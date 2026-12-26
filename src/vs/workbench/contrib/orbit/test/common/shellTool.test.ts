@@ -14,6 +14,7 @@ import {
 	validateAwaitShellParams,
 	validateShellParams,
 	resolveShellWorkingDirectory,
+	descendantsOf,
 } from '../../common/shellToolHelpers.js';
 import { availableTools, DEFAULT_SHELL_BLOCK_UNTIL_MS, MAX_SHELL_BLOCK_UNTIL_MS } from '../../common/prompt/prompts.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
@@ -50,6 +51,12 @@ suite('ShellTool', () => {
 			}));
 		});
 
+		test('block_until_ms 0 means background, as a number or as text', () => {
+			for (const value of [0, '0']) {
+				assert.strictEqual(validateShellParams({ command: 'npm run dev', block_until_ms: value as string }).blockUntilMs, 0);
+			}
+		});
+
 		test('defaults block_until_ms', () => {
 			const params = validateShellParams({ command: 'echo hi' });
 			assert.strictEqual(params.blockUntilMs, DEFAULT_SHELL_BLOCK_UNTIL_MS);
@@ -68,6 +75,12 @@ suite('ShellTool', () => {
 			assert.strictEqual(params.shellId, null);
 			assert.strictEqual(params.blockUntilMs, 5000);
 		});
+	});
+
+	test('finds a whole process tree, whatever the order of the pids', () => {
+		const parents = new Map([[1, 0], [900, 1], [20, 900], [21, 20], [5, 21], [30, 1]]);
+		assert.deepStrictEqual(descendantsOf(900, parents), [5, 21, 20]);
+		assert.deepStrictEqual(descendantsOf(30, parents), []);
 	});
 
 	suite('resolveShellWorkingDirectory', () => {
@@ -204,7 +217,7 @@ suite('ShellTool', () => {
 				{ shellId: null, blockUntilMs: 5000, pattern: null },
 				{ kind: 'timeout', result: '', runningForMs: 5000, matchedPattern: false },
 			);
-			assert.ok(msg.includes('still running'));
+			assert.strictEqual(msg, 'Waited 5000ms.');
 		});
 
 		test('matchedPattern', () => {

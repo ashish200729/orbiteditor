@@ -1,7 +1,8 @@
 import * as assert from 'assert';
 import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { chunkSemanticFile, cosineSimilarity, embeddingEndpoint, lexicalBoost, matchesSemanticIgnore, normalizeEmbedding, parseSemanticIgnore, shouldIndexSemanticPath } from '../../common/semanticRetrievalHelpers.js';
+import { chunkSemanticFile, cosineSimilarity, embeddingEndpoint, lexicalBoost, normalizeEmbedding, shouldIndexSemanticPath } from '../../common/semanticRetrievalHelpers.js';
+import { createAgentIgnoreMatcher } from '../../common/agentIgnore.js';
 import { embeddingRetryAfterMs, extractSemanticEmbeddings, isTransientEmbeddingError, semanticEmbeddingProviderError, validateSemanticEmbeddingRequest } from '../../common/semanticEmbeddingProtocol.js';
 
 suite('Semantic retrieval helpers', () => {
@@ -113,9 +114,9 @@ suite('Semantic retrieval helpers', () => {
 	});
 
 	test('honors .orbitignore comments, files, directories, and globs', () => {
-		const patterns = parseSemanticIgnore('# private\nsecrets/\n*.generated.ts');
-		assert.strictEqual(matchesSemanticIgnore('secrets/token.ts', patterns), true);
-		assert.strictEqual(matchesSemanticIgnore('src/api.generated.ts', patterns), true);
-		assert.strictEqual(matchesSemanticIgnore('src/api.ts', patterns), false);
+		const isIgnored = createAgentIgnoreMatcher([{ root: URI.file('/repo'), name: '.orbitignore', contents: '# private\nsecrets/\n*.generated.ts' }]);
+		assert.strictEqual(!!isIgnored(URI.file('/repo/secrets/token.ts')), true);
+		assert.strictEqual(!!isIgnored(URI.file('/repo/src/api.generated.ts')), true);
+		assert.strictEqual(!!isIgnored(URI.file('/repo/src/api.ts')), false);
 	});
 });

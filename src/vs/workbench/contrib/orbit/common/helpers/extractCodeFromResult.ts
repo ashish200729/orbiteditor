@@ -133,33 +133,39 @@ export const extractCodeFromRegular = ({ text, recentlyAddedTextLen }: { text: s
 
 
 
-// Ollama has its own FIM, we should not use this if we use that
-export const extractCodeFromFIM = ({ text, recentlyAddedTextLen, midTag, }: { text: string, recentlyAddedTextLen: number, midTag: string }): [string, string, string] => {
+/**
+ * The new code in a Cmd+K reply, which should look like `<SELECTION>code</SELECTION>` but often comes with prose, a code fence
+ * or extra line breaks around it. Returns null while (or if) the reply has no code, so prose never ends up in the user's file.
+ * Works on a partial reply: a closing tag that is still being written is not part of the code.
+ */
+export const extractQuickEditCode = ({ text, midTag, original }: { text: string, midTag: string, original: string }): string | null => {
+	const openTag = `<${midTag}>`, closeTag = `</${midTag}>`
 
-	/* ------------- summary of the regex -------------
-		[optional ` | `` | ```]
-		(match optional_language_name)
-		[optional strings here]
-		[required <MID> tag]
-		(match the stuff between mid tags)
-		[optional <MID/> tag]
-		[optional ` | `` | ```]
-	*/
-
-	const pm = new SurroundingsRemover(text)
-
-	pm.removeCodeBlock()
-
-	const foundMid = pm.removePrefix(`<${midTag}>`)
-
-	if (foundMid) {
-		pm.removeSuffix(`\n`) // sometimes outputs \n
-		pm.removeSuffix(`</${midTag}>`)
+	const trimLineBreaks = (code: string) => {
+		if (code.startsWith('\n') && !original.startsWith('\n')) code = code.slice(1)
+		if (code.endsWith('\n') && !original.endsWith('\n')) code = code.slice(0, -1)
+		return code
 	}
-	const s = pm.value()
-	const [delta, ignoredSuffix] = pm.deltaInfo(recentlyAddedTextLen)
+	const upTo = (code: string, end: string) => {
+		const at = code.indexOf(end)
+		if (at !== -1) return code.slice(0, at)
+		const partial = endsWithAnyPrefixOf(code, end)
+		return partial ? code.slice(0, -partial.length) : code
+	}
 
-	return [s, delta, ignoredSuffix]
+	const openAt = text.indexOf(openTag)
+	if (openAt !== -1) {
+		const code = text.slice(openAt + openTag.length)
+		// a reply that forgets the closing tag may still close its code fence
+		const unclosed = !code.includes(closeTag) && /(^|\n)```[^\n]*\n\s*$/.test(text.slice(0, openAt))
+		return trimLineBreaks(upTo(unclosed ? upTo(code, '\n```') : code, closeTag))
+	}
+	if (/<[A-Za-z]*$/.test(text) && openTag.startsWith(text.slice(text.lastIndexOf('<')))) return null // the opening tag is being written
+
+	const fence = /(?:^|\n)```[^\n`]*\n/.exec(text)
+	if (!fence) return null
+	const body = text.slice(fence.index + fence[0].length)
+	return body.startsWith('```') ? '' : upTo(body, '\n```')
 }
 
 
@@ -255,217 +261,3 @@ export const extractSearchReplaceBlocks = (str: string) => {
 		})
 	}
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// const tests: [string, { shape: Partial<ExtractedSearchReplaceBlock>[] }][] = [[
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINA`, { shape: [] }
-// ], [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL`, { shape: [], }
-// ], [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A`, { shape: [{ state: 'writingOriginal', orig: 'A' }], }
-// ], [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B`, { shape: [{ state: 'writingOriginal', orig: 'A\nB' }], }
-// ], [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B
-// `, { shape: [{ state: 'writingOriginal', orig: 'A\nB' }], }
-// ], [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B
-// ===`, { shape: [{ state: 'writingOriginal', orig: 'A\nB' }], }
-// ], [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B
-// ======`, { shape: [{ state: 'writingOriginal', orig: 'A\nB' }], }
-// ], [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B
-// =======`, { shape: [{ state: 'writingOriginal', orig: 'A\nB' }], }
-// ], [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B
-// =======
-// `, { shape: [{ state: 'writingFinal', orig: 'A\nB', final: '' }], }
-// ], [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B
-// =======
-// >>>>>>> UPDAT`, { shape: [{ state: 'writingFinal', orig: 'A\nB', final: '' }], }
-// ], [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B
-// =======
-// >>>>>>> UPDATED`, { shape: [{ state: 'done', orig: 'A\nB', final: '' }], }
-// ], [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B
-// =======
-// >>>>>>> UPDATED
-// \`\`\``, { shape: [{ state: 'done', orig: 'A\nB', final: '' }], }
-// ],
-
-
-// // alternatively
-// [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B
-// =======
-// X`, { shape: [{ state: 'writingFinal', orig: 'A\nB', final: 'X' }], }
-// ],
-// [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B
-// =======
-// X
-// Y`, { shape: [{ state: 'writingFinal', orig: 'A\nB', final: 'X\nY' }], }
-// ],
-// [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B
-// =======
-// X
-// Y
-// `, { shape: [{ state: 'writingFinal', orig: 'A\nB', final: 'X\nY' }], }
-// ],
-// [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B
-// =======
-// X
-// Y
-// >>>>>>> UPDAT`, { shape: [{ state: 'writingFinal', orig: 'A\nB', final: 'X\nY' }], }
-// ], [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B
-// =======
-// X
-// Y
-// >>>>>>> UPDATED`, { shape: [{ state: 'done', orig: 'A\nB', final: 'X\nY' }], }
-// ], [
-// 	`\
-// \`\`\`
-// <<<<<<< ORIGINAL
-// A
-// B
-// =======
-// X
-// Y
-// >>>>>>> UPDATED
-// \`\`\``, { shape: [{ state: 'done', orig: 'A\nB', final: 'X\nY' }], }
-// ]]
-
-
-
-
-// function runTests() {
-
-
-// 	let passedTests = 0;
-// 	let failedTests = 0;
-
-// 	for (let i = 0; i < tests.length; i++) {
-// 		const [input, expected] = tests[i];
-// 		const result = extractSearchReplaceBlocks(input);
-
-// 		// Compare result with expected shape
-// 		let passed = true;
-// 		if (result.length !== expected.shape.length) {
-// 			passed = false;
-// 		} else {
-// 			for (let j = 0; j < result.length; j++) { // block
-// 				const expectedItem = expected.shape[j];
-// 				const resultItem = result[j];
-
-// 				if ((expectedItem.state !== undefined) && (expectedItem.state !== resultItem.state) ||
-// 					(expectedItem.orig !== undefined) && (expectedItem.orig !== resultItem.orig) ||
-// 					(expectedItem.final !== undefined) && (expectedItem.final !== resultItem.final)) {
-// 					passed = false;
-// 					break;
-// 				}
-// 			}
-// 		}
-
-// 		if (passed) {
-// 			passedTests++;
-// 			console.log(`Test ${i + 1} passed`);
-// 		} else {
-// 			failedTests++;
-// 			console.log(`Test ${i + 1} failed`);
-// 			console.log('Input:', input)
-// 			console.log(`Expected:`, expected.shape);
-// 			console.log(`Got:`, result);
-// 		}
-// 	}
-
-// 	console.log(`Total: ${tests.length}, Passed: ${passedTests}, Failed: ${failedTests}`);
-// 	return failedTests === 0;
-// }
-
-
-
-// runTests()
-
-

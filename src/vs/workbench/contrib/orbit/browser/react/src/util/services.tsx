@@ -3,7 +3,7 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
 import { MCPUserState, RefreshableProviderName, SettingsOfProvider } from '../../../../common/orbitSettingsTypes.js'
 import { DisposableStore, IDisposable } from '../../../../../../../base/common/lifecycle.js'
 import { VoidSettingsState } from '../../../../common/orbitSettingsService.js'
@@ -52,6 +52,8 @@ import { IAgentWindowTerminalStore } from '../../../agentWindowTerminalStore.js'
 import { IAgentWindowService } from '../../../agentWindowService.js'
 import { IAgentProjectWorkspaceService } from '../../../agentProjectWorkspaceService.js'
 import { IAgentGitService } from '../../../agentGitService.js'
+import { IAgentWorktreeService } from '../../../agentWorktreeService.js'
+import { IAgentAttentionService } from '../../../agentAttentionService.js'
 import type { AgentWorkspaceState } from '../../../../common/agentProjectWorkspaceTypes.js'
 import { ISubAgentService } from '../../../subAgentService.js'
 import { ISkillImportService } from '../../../skillImportService.js'
@@ -72,9 +74,12 @@ import { IExtensionManagementService } from '../../../../../../../platform/exten
 import { IMCPService } from '../../../../common/mcpService.js';
 import { IMarketplaceCatalogService } from '../../../../common/marketplaceCatalogTypes.js';
 import { IStorageService, StorageScope } from '../../../../../../../platform/storage/common/storage.js'
+import { IWorkingCopyFileService } from '../../../../../../services/workingCopy/common/workingCopyFileService.js'
 import { ITextFileService } from '../../../../../../services/textfile/common/textfiles.js'
 import { ITextModelService } from '../../../../../../../editor/common/services/resolverService.js'
 import { OPT_OUT_KEY } from '../../../../common/storageKeys.js'
+import { IMarkerService } from '../../../../../../../platform/markers/common/markers.js'
+import { IWebContentExtractorService } from '../../../../../../../platform/webContentExtractor/common/webContentExtractor.js'
 import { IRunnerService } from '../../../runnerService.js'
 import { IRemoteTaskService } from '../../../remoteTaskService.js'
 import type { RunnerInfo } from '../../../../common/runner/runnerTypes.js'
@@ -186,13 +191,33 @@ const activeURIListeners: Set<(uri: URI | null) => void> = new Set();
 const mcpListeners: Set<() => void> = new Set()
 
 
-// must call this before you can use any of the hooks below
-// this should only be called ONCE! this is the only place you don't need to dispose onDidChange. If you use state.onDidChange anywhere else, make sure to dispose it!
-export const _registerServices = (accessor: ServicesAccessor) => {
+let mountCount = 0
+let serviceSubscriptions: IDisposable[] = []
 
-	const disposables: IDisposable[] = []
-
+// Call this once per React root, before using any of the hooks below, and dispose the result when the root unmounts.
+// The state above belongs to the module, so every root shares one set of service subscriptions: with one set per
+// root, each change would notify every listener once per open editor.
+export const _registerServices = (accessor: ServicesAccessor): IDisposable[] => {
 	_registerAccessor(accessor)
+
+	if (mountCount++ === 0) {
+		serviceSubscriptions = subscribeToServices(accessor)
+	}
+	let released = false
+	return [{
+		dispose: () => {
+			if (released) return
+			released = true
+			if (--mountCount === 0) {
+				serviceSubscriptions.forEach(d => d.dispose())
+				serviceSubscriptions = []
+			}
+		}
+	}]
+}
+
+const subscribeToServices = (accessor: ServicesAccessor): IDisposable[] => {
+	const disposables: IDisposable[] = []
 
 	const stateServices = {
 		chatThreadsStateService: accessor.get(IChatThreadService),
@@ -421,6 +446,7 @@ const getReactAccessor = (accessor: ServicesAccessor) => {
 		ILanguageService: accessor.get(ILanguageService),
 		IVoidModelService: accessor.get(IVoidModelService),
 		ITextFileService: accessor.get(ITextFileService),
+		IWorkingCopyFileService: accessor.get(IWorkingCopyFileService),
 		ITextModelService: accessor.get(ITextModelService),
 		IWorkspaceContextService: accessor.get(IWorkspaceContextService),
 		IOpenAiCodexAuthService: accessor.get(IOpenAiCodexAuthService),
@@ -441,12 +467,16 @@ const getReactAccessor = (accessor: ServicesAccessor) => {
 		IAgentWindowService: accessor.get(IAgentWindowService),
 		IAgentProjectWorkspaceService: accessor.get(IAgentProjectWorkspaceService),
 		IAgentGitService: accessor.get(IAgentGitService),
+		IAgentWorktreeService: accessor.get(IAgentWorktreeService),
+		IAgentAttentionService: accessor.get(IAgentAttentionService),
 		IExtensionManagementService: accessor.get(IExtensionManagementService),
 		IExtensionTransferService: accessor.get(IExtensionTransferService),
 		IMCPService: accessor.get(IMCPService),
 		IMarketplaceCatalogService: accessor.get(IMarketplaceCatalogService),
 
 		IStorageService: accessor.get(IStorageService),
+		IMarkerService: accessor.get(IMarkerService),
+		IWebContentExtractorService: accessor.get(IWebContentExtractorService),
 		IRunnerService: accessor.get(IRunnerService),
 		IRemoteTaskService: accessor.get(IRemoteTaskService),
 
@@ -463,13 +493,25 @@ const _registerAccessor = (accessor: ServicesAccessor) => {
 	reactAccessor_ = reactAccessor
 }
 
+// Services scoped to where a root is mounted (IContextKeyService, IInstantiationService) differ between roots.
+const AccessorContext = createContext<ReactAccessor | null>(null)
+
+/** The services of the root registered last. Call it right after `_registerServices`: a later mount replaces them. */
+export const lastRegisteredAccessor = () => reactAccessor_
+
+export const RootAccessorProvider = AccessorContext.Provider
+
 // -- services --
+/** One object for the life of the window: a new one per render would rerun every effect and memo that lists it. */
+const stableAccessor = { get: <S extends keyof ReactAccessor,>(service: S): ReactAccessor[S] => reactAccessor_![service] }
+
 export const useAccessor = () => {
-	if (!reactAccessor_) {
+	const reactAccessor = useContext(AccessorContext) ?? reactAccessor_
+	if (!reactAccessor) {
 		throw new Error(`⚠️ Void useAccessor was called before _registerServices!`)
 	}
 
-	return { get: <S extends keyof ReactAccessor,>(service: S): ReactAccessor[S] => reactAccessor_![service] }
+	return stableAccessor
 }
 
 

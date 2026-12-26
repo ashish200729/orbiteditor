@@ -5,6 +5,7 @@
 
 import type { ComponentType } from 'react';
 import { GitCompareArrows, Globe, SquareTerminal, FolderTree, MessageSquare } from 'lucide-react';
+import { AgentWindowCommand } from '../../../../agentWindowService.interface.js';
 import type { TextQuoteAttachment } from '../../../../../common/chatThreadServiceTypes.js';
 
 /** The kinds of panel the Agents-window workspace can host. */
@@ -32,8 +33,10 @@ export interface PanelMeta {
 	label: string;
 	/** lucide icon component */
 	icon: ComponentType<{ size?: number | string; strokeWidth?: number | string; className?: string }>;
-	/** one-line description shown on the empty-state launcher cards */
+	/** A few words shown next to the label in the launcher. */
 	hint: string;
+	/** Command that opens the panel; its shortcut is shown in the launcher and the "+" menu. */
+	command: AgentWindowCommand | '';
 	/** Whether the "+" / launcher may open more than one tab of this kind. */
 	allowMultiple: boolean;
 }
@@ -49,12 +52,12 @@ export interface PanelMeta {
  * the user is nudged toward them first.
  */
 export const PANEL_METAS: readonly PanelMeta[] = [
-	{ kind: 'changes', label: 'Changes', icon: GitCompareArrows, hint: 'Review what the agent edited', allowMultiple: false },
-	{ kind: 'terminal', label: 'Terminal', icon: SquareTerminal, hint: 'Run commands', allowMultiple: true },
+	{ kind: 'changes', label: 'Changes', icon: GitCompareArrows, hint: 'Review and commit', command: AgentWindowCommand.OpenChanges, allowMultiple: false },
+	{ kind: 'terminal', label: 'Terminal', icon: SquareTerminal, hint: 'Run commands', command: AgentWindowCommand.OpenTerminal, allowMultiple: true },
 	// File tabs open in the Cursor layout: editor + shared side explorer.
 	// Opening without a resource creates an empty file surface with the tree visible.
-	{ kind: 'files', label: 'File', icon: FolderTree, hint: 'Browse and edit workspace files', allowMultiple: true },
-	{ kind: 'browser', label: 'Browser', icon: Globe, hint: 'Open a live browser', allowMultiple: true },
+	{ kind: 'files', label: 'Files', icon: FolderTree, hint: 'Browse and edit', command: AgentWindowCommand.OpenFiles, allowMultiple: true },
+	{ kind: 'browser', label: 'Browser', icon: Globe, hint: 'Preview a page', command: AgentWindowCommand.OpenBrowser, allowMultiple: true },
 ];
 
 const SIDE_CHAT_PANEL_META: PanelMeta = {
@@ -62,6 +65,7 @@ const SIDE_CHAT_PANEL_META: PanelMeta = {
 	label: 'Side Chat',
 	icon: MessageSquare,
 	hint: 'Explore selected conversation text in a side chat',
+	command: '',
 	allowMultiple: true,
 };
 
@@ -81,6 +85,11 @@ export interface WorkspacePanelProps {
 	 * browser panel must hide its native surface for the duration of the overlay.
 	 */
 	overlayOpen?: boolean;
+	/**
+	 * Goes up each time the user asks for this panel by name (shortcut, launcher, "+" menu). A terminal then
+	 * takes the focus even from the chat input, which it otherwise leaves alone.
+	 */
+	focusRequest?: number;
 	/** Rename the tab (e.g. a file panel sets it to the opened file's basename). */
 	setTitle: (title: string) => void;
 	/** Close this tab from within the panel. */

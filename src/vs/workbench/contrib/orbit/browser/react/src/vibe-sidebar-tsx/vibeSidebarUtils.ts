@@ -6,7 +6,7 @@
 import { IAction } from '../../../../../../../base/common/actions.js';
 import Severity from '../../../../../../../base/common/severity.js';
 import { ThemeIcon } from '../../../../../../../base/common/themables.js';
-import { ITerminalInstance } from '../../../../../terminal/browser/terminal.js';
+import { ITerminalGroupService, ITerminalInstance, ITerminalService } from '../../../../../terminal/browser/terminal.js';
 
 export const getInstanceIconClass = (instance: ITerminalInstance): string => {
 	const icon = instance.icon;
@@ -44,3 +44,9 @@ export const getInstanceStatusIconClass = (instance: ITerminalInstance): string 
 export const flattenMenuActions = (groups: [string, IAction[]][]): IAction[] => {
 	return groups.flatMap(group => group[1]);
 };
+
+export async function openNewTerminal(terminalService: ITerminalService, terminalGroupService: ITerminalGroupService): Promise<void> {
+	const instance = await terminalService.createTerminal({ config: {} });
+	terminalService.setActiveInstance(instance);
+	await terminalGroupService.showPanel(true);
+}

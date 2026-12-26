@@ -14,6 +14,7 @@ import { TextShimmer } from '../../../util/TextShimmer.js';
 import { ButtonStop } from '../buttons/ButtonStop.js';
 import { ChatBubble } from '../chatComponents/ChatBubble.js';
 import { ReadOnlyChatProvider } from '../../contexts/ReadOnlyChatContext.js';
+import { useCodeFontVariables } from '../../../markdown/useCodeFontVariables.js';
 import { SubAgentRunningIcon } from './SubAgentRunningIcon.js';
 import {
 	computeSubAgentExplorationStats,
@@ -40,11 +41,11 @@ const PANEL_WIDTH = 380;
 const PANEL_MAX_HEIGHT = 440;
 
 const vscode = {
-	panelBg: 'var(--vscode-editor-background, #1e1e1e)',
-	headerBg: 'var(--vscode-sideBar-background, #252526)',
-	fg: 'var(--vscode-editor-foreground, #cccccc)',
-	fgMuted: 'var(--vscode-descriptionForeground, #9d9d9d)',
-	border: 'var(--vscode-widget-border, #454545)',
+	panelBg: 'var(--vscode-editor-background)',
+	headerBg: 'var(--vscode-sideBar-background)',
+	fg: 'var(--vscode-editor-foreground)',
+	fgMuted: 'var(--vscode-descriptionForeground)',
+	border: 'var(--vscode-widget-border)',
 } as const;
 
 const StatusBadge = ({ status }: { status: SubAgentPopupStatus }) => {
@@ -58,14 +59,14 @@ const StatusBadge = ({ status }: { status: SubAgentPopupStatus }) => {
 	}
 	if (status === 'failed' || status === 'cancelled') {
 		return (
-			<span className="inline-flex items-center gap-1 text-[11px]" style={{ color: '#E06C75' }}>
+			<span className="inline-flex items-center gap-1 text-[11px]" style={{ color: 'var(--vscode-charts-red)' }}>
 				<X size={12} strokeWidth={2.5} />
 				<span>{status === 'failed' ? 'Failed' : 'Stopped'}</span>
 			</span>
 		);
 	}
 	return (
-		<span className="inline-flex items-center gap-1 text-[11px]" style={{ color: '#98C379' }}>
+		<span className="inline-flex items-center gap-1 text-[11px]" style={{ color: 'var(--vscode-charts-green)' }}>
 			<Check size={12} strokeWidth={2.5} />
 			<span>Done</span>
 		</span>
@@ -76,12 +77,12 @@ const PromptBlock = ({ prompt }: { prompt: string }) => (
 	<div
 		className="rounded-lg px-3 py-2.5 mb-3"
 		style={{
-			backgroundColor: 'var(--vscode-input-background, #3c3c3c)',
+			backgroundColor: 'var(--vscode-input-background)',
 			border: `1px solid ${vscode.border}`,
 		}}
 	>
 		<div
-			className="text-[10px] font-medium uppercase tracking-wide mb-1"
+			className="text-xs mb-1"
 			style={{ color: vscode.fgMuted }}
 		>
 			Prompt
@@ -152,9 +153,7 @@ const SubAgentConversationBody = ({
 							chatMessage={msg}
 							messageIdx={messageIdx++}
 							isCommitted={!isRunning || i !== lastAssistantIdx}
-							chatIsRunning={isRunning && i === lastAssistantIdx ? 'LLM' : undefined}
 							threadId={threadId}
-							currCheckpointIdx={undefined}
 							scrollActions={null}
 						/>
 					</div>
@@ -169,9 +168,7 @@ const SubAgentConversationBody = ({
 							chatMessage={msg}
 							messageIdx={messageIdx++}
 							isCommitted={msg.type !== 'running_now'}
-							chatIsRunning={msg.type === 'running_now' ? 'tool' : undefined}
 							threadId={threadId}
-							currCheckpointIdx={undefined}
 							scrollActions={null}
 						/>
 					</div>
@@ -236,6 +233,7 @@ export const SubAgentPopup = ({
 	const doc = useConnectedDocument();
 	const streamState = useChatThreadsStreamState(threadId);
 	const toolProgressOverlay = useToolProgressOverlay(threadId);
+	const codeFont = useCodeFontVariables();
 	const contentRef = useRef<HTMLDivElement | null>(null);
 	const dialogRef = useRef<HTMLDivElement | null>(null);
 	const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -295,8 +293,7 @@ export const SubAgentPopup = ({
 				className="fixed inset-0"
 				style={{
 					zIndex: 100000,
-					backgroundColor: 'rgba(0, 0, 0, 0.6)',
-					backdropFilter: 'blur(3px)',
+					backgroundColor: 'color-mix(in srgb, var(--vscode-editor-background) 60%, transparent)',
 				}}
 				onClick={onClose}
 				aria-hidden="true"
@@ -307,7 +304,7 @@ export const SubAgentPopup = ({
 				role="dialog"
 				aria-modal="true"
 				aria-label={title}
-				className="fixed flex flex-col rounded-xl overflow-hidden"
+				className="fixed flex flex-col rounded-lg overflow-hidden"
 				style={{
 					zIndex: 100001,
 					left: '50%',
@@ -317,7 +314,7 @@ export const SubAgentPopup = ({
 					maxHeight: `min(${PANEL_MAX_HEIGHT}px, calc(100vh - 64px))`,
 					backgroundColor: vscode.panelBg,
 					border: `1px solid ${vscode.border}`,
-					boxShadow: '0 20px 60px rgba(0, 0, 0, 0.5)',
+					boxShadow: '0 8px 32px var(--vscode-widget-shadow)',
 					color: vscode.fg,
 				}}
 				onClick={(e) => e.stopPropagation()}
@@ -344,7 +341,7 @@ export const SubAgentPopup = ({
 						<button
 							ref={closeButtonRef}
 							type="button"
-							className="flex-shrink-0 p-1 rounded-md transition-colors hover:bg-white/[0.06]"
+							className="flex-shrink-0 p-1 rounded-md transition-colors hover:bg-[var(--void-toolbar-hover-bg)]"
 							style={{ color: vscode.fgMuted }}
 							onClick={onClose}
 							title="Close"
@@ -357,8 +354,8 @@ export const SubAgentPopup = ({
 
 				<div
 					ref={contentRef}
-					className="flex-1 min-h-0 overflow-y-auto void-custom-scrollable px-3.5 py-3"
-					style={{ backgroundColor: vscode.panelBg }}
+					className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3"
+					style={{ backgroundColor: vscode.panelBg, ...codeFont }}
 				>
 					<ReadOnlyChatProvider>
 						{messages.length > 0 || fallbackPrompt ? (

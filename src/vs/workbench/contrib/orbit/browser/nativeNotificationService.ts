@@ -3,6 +3,7 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
+import { mainWindow } from '../../../../base/browser/window.js';
 import { IHostService } from '../../../services/host/browser/host.js';
 import { isElectron, isWeb } from '../../../../base/common/platform.js';
 import { Disposable } from '../../../../base/common/lifecycle.js';
@@ -15,11 +16,15 @@ export const IVoidNativeNotificationService = createDecorator<IVoidNativeNotific
 export interface IVoidNativeNotificationService {
 	readonly _serviceBrand: undefined;
 
-	/**
-	 * Show a native OS notification.
-	 * Only shows if window is not focused (unless forced).
-	 */
-	showNotification(title: string, body: string, force?: boolean): Promise<void>;
+	/** Show a native OS notification, unless an Orbit window has focus. */
+	showNotification(title: string, body: string, options?: NativeNotificationOptions): Promise<void>;
+}
+
+export interface NativeNotificationOptions {
+	/** Show it even when Orbit has focus. */
+	force?: boolean;
+	/** Runs when the user clicks the notification. Without it a click brings the IDE window forward. */
+	onClick?: () => void;
 }
 
 export class VoidNativeNotificationService extends Disposable implements IVoidNativeNotificationService {
@@ -34,17 +39,18 @@ export class VoidNativeNotificationService extends Disposable implements IVoidNa
 		super();
 	}
 
-	async showNotification(title: string, body: string, force: boolean = false): Promise<void> {
+	async showNotification(title: string, body: string, options: NativeNotificationOptions = {}): Promise<void> {
 		try {
 			// Only show if window is not focused (unless forced)
-			if (!force && this._hostService.hasFocus) {
+			if (!options.force && this._hostService.hasFocus) {
 				return;
 			}
 
+			const onClick = options.onClick ?? (() => void this._hostService.focus(mainWindow));
 			if (isElectron) {
-				await this._showElectronNotification(title, body);
+				await this._showElectronNotification(title, body, onClick);
 			} else if (isWeb) {
-				await this._showWebNotification(title, body);
+				await this._showWebNotification(title, body, onClick);
 			}
 		} catch (error) {
 			// Fail silently - notifications are non-critical
@@ -52,12 +58,13 @@ export class VoidNativeNotificationService extends Disposable implements IVoidNa
 		}
 	}
 
-	private async _showElectronNotification(title: string, body: string): Promise<void> {
+	private async _showElectronNotification(title: string, body: string, onClick: () => void): Promise<void> {
 		const channel = this._mainProcessService.getChannel('voidNativeNotification');
-		await channel.call('show', { title, body });
+		// Resolves when the notification is gone; callers must not wait for that.
+		void channel.call<boolean>('show', { title, body }).then(clicked => { if (clicked) { onClick(); } }, () => { /* non-critical */ });
 	}
 
-	private async _showWebNotification(title: string, body: string): Promise<void> {
+	private async _showWebNotification(title: string, body: string, onClick: () => void): Promise<void> {
 		// Check if Notification API is available
 		if (typeof Notification === 'undefined') {
 			console.debug('Web Notifications API not available');
@@ -84,9 +91,8 @@ export class VoidNativeNotificationService extends Disposable implements IVoidNa
 				silent: false
 			});
 
-			// Focus window when clicked
 			notification.onclick = () => {
-				window.focus();
+				onClick();
 				notification.close();
 			};
 

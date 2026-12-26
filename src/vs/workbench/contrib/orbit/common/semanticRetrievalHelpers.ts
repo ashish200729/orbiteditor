@@ -1,5 +1,4 @@
 import { hash } from '../../../../base/common/hash.js';
-import { match } from '../../../../base/common/glob.js';
 import { URI } from '../../../../base/common/uri.js';
 import { SemanticChunk } from './semanticRetrievalTypes.js';
 
@@ -29,19 +28,6 @@ export function shouldIndexSemanticPath(uri: URI): boolean {
 	if (excludedFileNames.test(name) || binaryExtensions.test(name)) return false;
 	if (excludedNonSemanticFileNames.test(name)) return false;
 	return true;
-}
-
-export function parseSemanticIgnore(content: string): string[] {
-	return content.split(/\r?\n/).map(line => line.trim()).filter(line => !!line && !line.startsWith('#'));
-}
-
-export function matchesSemanticIgnore(relativePath: string, patterns: readonly string[]): boolean {
-	const normalized = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
-	return patterns.some(raw => {
-		const pattern = raw.replace(/^\/+/, '').replace(/\/$/, '/**');
-		return match(pattern.includes('/') || pattern.startsWith('**') ? pattern : `**/${pattern}`, normalized)
-			|| match(pattern, normalized);
-	});
 }
 
 export function looksLikeBinaryContent(content: string): boolean {

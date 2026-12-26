@@ -121,10 +121,14 @@ export interface MCPConfigFileEntryJSON {
 	command?: string;
 	args?: string[];
 	env?: Record<string, string>;
+	/** Defaults to the project folder for project servers, and to the home folder otherwise. */
+	cwd?: string;
 
 	// URL-based server properties
 	url?: URL;
 	headers?: Record<string, string>;
+	/** 'sse' skips the attempt to connect over streamable HTTP. */
+	type?: string;
 }
 
 export interface MCPConfigFileJSON {
@@ -246,7 +250,12 @@ export type MCPServerEvent = {
 	name: string;
 	prevServer?: MCPServer;
 	newServer?: MCPServer;
+	/** Built-in servers belong to every window. Others only concern windows whose configuration lists them. */
+	isBuiltin?: boolean;
 }
+
+/** The servers one window wants, by runtime name. */
+export type MCPServersOfWindow = Record<string, { entry: MCPConfigFileEntryJSON; isOn: boolean }>;
 export type MCPServerEventResponse = { response: MCPServerEvent }
 
 export interface MCPConfigFileParseErrorResponse {

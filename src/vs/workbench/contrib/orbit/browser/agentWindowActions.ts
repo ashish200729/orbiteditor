@@ -9,10 +9,13 @@ import { KeyCode, KeyMod } from '../../../../base/common/keyCodes.js';
 import { Disposable, DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
 import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
 import { ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
-import { KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
+import { IKeybindingRule, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
-import { IsAuxiliaryWindowFocusedContext } from '../../../common/contextkeys.js';
-import { IAgentWindowService } from './agentWindowService.js';
+import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.js';
+import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
+import { IAgentAttentionService } from './agentAttentionService.js';
+import { AgentWindowCommand, AgentWindowFocusedContext, IAgentWindowService } from './agentWindowService.interface.js';
+import { IChatThreadService } from './chatThreadService.js';
 import { IAgentProjectWorkspaceService } from './agentProjectWorkspaceService.js';
 
 // ---------------------------------------------------------------------------
@@ -45,9 +48,9 @@ registerAction2(class extends Action2 {
 			category: { value: 'Orbit', original: 'Orbit' },
 			keybinding: {
 				primary: KeyMod.CtrlCmd | KeyCode.Period,
-				// Must be scoped to the Agents (auxiliary) window: unscoped, this
+				// Must be scoped to the Agents window: unscoped, this
 				// chord shadows the editor's Quick Fix (CtrlCmd+.) everywhere.
-				when: IsAuxiliaryWindowFocusedContext,
+				when: AgentWindowFocusedContext,
 				weight: KeybindingWeight.WorkbenchContrib + 10,
 			},
 		});
@@ -60,6 +63,73 @@ registerAction2(class extends Action2 {
 		accessor.get(IAgentProjectWorkspaceService).requestOpenPicker();
 	}
 });
+
+/**
+ * Commands of the Agents window. They exist only while it has focus: the shortcuts are the IDE's own for
+ * the matching thing (toggle side bar, open source control, ...), which there would act on the IDE window.
+ */
+const registerAgentWindowCommand = (
+	id: AgentWindowCommand,
+	title: string,
+	keybinding: Omit<IKeybindingRule, 'id' | 'weight'>,
+	run: (accessor: ServicesAccessor) => unknown,
+) => registerAction2(class extends Action2 {
+	constructor() {
+		super({
+			id,
+			title: { value: title, original: title },
+			category: { value: 'Agents', original: 'Agents' },
+			f1: true,
+			precondition: AgentWindowFocusedContext,
+			keybinding: { ...keybinding, when: ContextKeyExpr.and(AgentWindowFocusedContext, keybinding.when), weight: KeybindingWeight.VoidExtension + 10 },
+		});
+	}
+	run(accessor: ServicesAccessor) { return run(accessor); }
+});
+
+registerAgentWindowCommand(AgentWindowCommand.NewAgent, 'New Agent', { primary: KeyMod.CtrlCmd | KeyCode.KeyN }, accessor => {
+	const chatThreadService = accessor.get(IChatThreadService);
+	accessor.get(IAgentWindowService).newAgent();
+	return chatThreadService.focusSelectedChat(true);
+});
+registerAgentWindowCommand(AgentWindowCommand.NextAgent, 'Next Agent', {
+	primary: KeyMod.CtrlCmd | KeyCode.PageDown,
+	mac: { primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.BracketRight },
+}, accessor => accessor.get(IAgentWindowService).selectAdjacentAgent(1));
+registerAgentWindowCommand(AgentWindowCommand.PreviousAgent, 'Previous Agent', {
+	primary: KeyMod.CtrlCmd | KeyCode.PageUp,
+	mac: { primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.BracketLeft },
+}, accessor => accessor.get(IAgentWindowService).selectAdjacentAgent(-1));
+registerAgentWindowCommand(AgentWindowCommand.ToggleList, 'Toggle Agent List', { primary: KeyMod.CtrlCmd | KeyCode.KeyB },
+	accessor => accessor.get(IAgentWindowService).toggleSidebar());
+registerAgentWindowCommand(AgentWindowCommand.ToggleWorkspace, 'Toggle Workspace Column', { primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyB },
+	accessor => accessor.get(IAgentWindowService).toggleWorkspace());
+registerAgentWindowCommand(AgentWindowCommand.FocusComposer, 'Focus Chat Input', {
+	primary: KeyMod.CtrlCmd | KeyCode.KeyL,
+	// In the file editor the same key adds the selection to the chat.
+	when: EditorContextKeys.editorTextFocus.toNegated(),
+}, accessor => accessor.get(IChatThreadService).focusSelectedChat(true));
+registerAgentWindowCommand(AgentWindowCommand.OpenChanges, 'Open Changes', {
+	primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyG,
+	mac: { primary: KeyMod.WinCtrl | KeyMod.Shift | KeyCode.KeyG },
+}, accessor => accessor.get(IAgentWindowService).requestWorkspacePanel('changes'));
+registerAgentWindowCommand(AgentWindowCommand.OpenTerminal, 'Open Terminal', {
+	primary: KeyMod.CtrlCmd | KeyCode.Backquote,
+	mac: { primary: KeyMod.WinCtrl | KeyCode.Backquote },
+}, accessor => accessor.get(IAgentWindowService).requestWorkspacePanel('terminal'));
+registerAgentWindowCommand(AgentWindowCommand.OpenFiles, 'Open Files', { primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyE },
+	accessor => accessor.get(IAgentWindowService).requestWorkspacePanel('files'));
+registerAgentWindowCommand(AgentWindowCommand.OpenBrowser, 'Open Browser', { primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyB },
+	accessor => accessor.get(IAgentWindowService).requestWorkspacePanel('browser'));
+
+/** Agents finish while no window shows them, so tracking starts with the workbench and not with the list. */
+class AgentAttentionContribution implements IWorkbenchContribution {
+	static readonly ID = 'workbench.contrib.agentAttention';
+	constructor(@IAgentAttentionService attention: IAgentAttentionService) {
+		void attention.unread;
+	}
+}
+registerWorkbenchContribution2(AgentAttentionContribution.ID, AgentAttentionContribution, WorkbenchPhase.AfterRestored);
 
 // ---------------------------------------------------------------------------
 // Main-window title-bar pill button

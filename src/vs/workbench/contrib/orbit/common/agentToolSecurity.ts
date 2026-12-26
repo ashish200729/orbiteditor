@@ -21,6 +21,7 @@ export function getBuiltinToolPathUris(toolName: BuiltinToolName, params: unknow
 			return pick(p.uri);
 		case 'Write':
 		case 'StrReplace':
+		case 'Delete':
 			return pick(p.path);
 		case 'Grep':
 		case 'CodebaseSearch':

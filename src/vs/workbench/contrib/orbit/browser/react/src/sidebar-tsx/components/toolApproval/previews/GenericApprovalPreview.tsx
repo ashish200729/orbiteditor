@@ -50,7 +50,11 @@ export const GenericApprovalPreview = ({
 
 	return (
 		<div className="px-3 py-2.5 flex flex-col gap-1.5">
-			{(desc1 || desc1Info) && (
+			{toolMessage.name === 'WebFetch' && (
+				// The whole address: the user decides about exactly this URL.
+				<span className="text-[12px] break-all" style={{ color: toolApprovalTheme.fg }}>{desc1Info}</span>
+			)}
+			{toolMessage.name !== 'WebFetch' && (desc1 || desc1Info) && (
 				<div className="flex items-center gap-1.5 min-w-0">
 					{desc1 && (
 						<span

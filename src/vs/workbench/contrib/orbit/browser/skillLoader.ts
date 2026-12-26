@@ -133,6 +133,8 @@ export function agentsSkillsDir(environmentService: INativeEnvironmentService): 
  */
 let _reloadInFlight: Promise<void> | null = null;
 let _reloadQueued = false;
+/** Read at the start of every run, so a queued one does not use the trust state of the call before it. */
+let _isWorkspaceTrusted = true;
 
 export function reloadOrbitSkills(
 	fileService: IFileService,
@@ -141,6 +143,7 @@ export function reloadOrbitSkills(
 	settingsService?: IVoidSettingsService,
 	isWorkspaceTrusted: boolean = true,
 ): Promise<void> {
+	_isWorkspaceTrusted = isWorkspaceTrusted;
 	if (_reloadInFlight) {
 		_reloadQueued = true;
 		return _reloadInFlight;
@@ -149,7 +152,7 @@ export function reloadOrbitSkills(
 		try {
 			do {
 				_reloadQueued = false;
-				await _doReloadOrbitSkills(fileService, environmentService, workspaceContextService, settingsService, isWorkspaceTrusted);
+				await _doReloadOrbitSkills(fileService, environmentService, workspaceContextService, settingsService, _isWorkspaceTrusted);
 			} while (_reloadQueued);
 		} finally {
 			_reloadInFlight = null;
@@ -209,7 +212,7 @@ class SkillLoader extends Disposable {
 	}
 
 	/** Directories whose changes should trigger a skill re-scan. */
-	private _watchedDirs(): URI[] {
+	private _skillDirs(): URI[] {
 		const dirs = [userSkillsDir(this._environmentService), agentsSkillsDir(this._environmentService)];
 		for (const folder of this._workspaceContextService.getWorkspace().folders) {
 			dirs.push(URI.joinPath(folder.uri, '.orbit', 'skills'));
@@ -238,21 +241,17 @@ class SkillLoader extends Disposable {
 		// Re-scan when workspace trust is granted/revoked so project skills appear/disappear.
 		this._register(this._workspaceTrust.onDidChangeTrust(() => { this._reloadScheduler.schedule(); }));
 
-		// Watch skill directories so the list stays in sync when skills are added, edited,
-		// or removed on disk (by the agent's file tools, the user, or an import).
-		const watchedDirs = this._watchedDirs();
-		for (const dir of watchedDirs) {
-			try {
-				this._register(this._fileService.watch(dir, { recursive: true, excludes: [] }));
-			} catch {
-				// Watching a non-existent dir can throw on some backends — non-fatal.
-			}
+		// Keep the list in sync when skills change on disk (by the agent, the user, or an import). The workspace
+		// watcher covers the project folders; watching them again would poll for each one that does not exist.
+		for (const dir of [userSkillsDir(this._environmentService), agentsSkillsDir(this._environmentService)]) {
+			this._register(this._fileService.watch(dir, { recursive: true, excludes: [] }));
 		}
 		this._register(this._fileService.onDidFilesChange(e => {
-			if (watchedDirs.some(dir => e.affects(dir))) {
+			if (this._skillDirs().some(dir => e.affects(dir))) {
 				this._reloadScheduler.schedule();
 			}
 		}));
+		this._register(this._workspaceContextService.onDidChangeWorkspaceFolders(() => { this._reloadScheduler.schedule(); }));
 	}
 }
 

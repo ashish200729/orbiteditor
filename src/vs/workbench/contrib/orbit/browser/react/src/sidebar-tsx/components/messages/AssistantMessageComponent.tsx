@@ -3,7 +3,7 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------------*/
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import { ChatMessage } from '../../../../../../common/chatThreadServiceTypes.js';
 import { ChatMarkdownRender, ChatMessageLocation } from '../../../markdown/ChatMarkdownRender.js';
 import { ProseWrapper } from '../wrappers/ProseWrapper.js';
@@ -26,10 +26,11 @@ export const AssistantMessageComponent = React.memo(({ chatMessage, isCheckpoint
 	const hasReasoning = !!reasoningStr
 	const hasDisplayContent = !isDisplayContentEmpty(chatMessage.displayContent)
 	const isDoneReasoning = hasDisplayContent
-	const chatMessageLocation: ChatMessageLocation | undefined = isReadOnlyChat ? undefined : {
-		threadId,
-		messageIdx: messageIdx,
-	}
+	// One object per message: the markdown blocks compare it to decide whether to render again.
+	const chatMessageLocation = useMemo<ChatMessageLocation | undefined>(
+		() => isReadOnlyChat ? undefined : { threadId, messageIdx },
+		[isReadOnlyChat, threadId, messageIdx],
+	)
 	const isLinkDetectionEnabled = !isReadOnlyChat
 
 	if (!hasDisplayContent && !hasReasoning) return null
@@ -37,11 +38,8 @@ export const AssistantMessageComponent = React.memo(({ chatMessage, isCheckpoint
 	return <div className={`w-full ${isCheckpointGhost ? 'opacity-50' : ''}`}>
 		{/* reasoning token */}
 		{hasReasoning &&
-			<div className={`mb-2 last:mb-0 ${isCheckpointGhost ? 'opacity-50' : ''}`} data-orbit-chat-selectable data-orbit-quote-source='reasoning' data-orbit-thread-id={threadId} data-orbit-message-idx={messageIdx}>
-				<ReasoningWrapper isDoneReasoning={isDoneReasoning} isStreaming={!isCommitted} reasoningContentLength={reasoningStr?.length ?? 0}>
-					{/* Reasoning text reads as one calm, muted tone: bold, headings and
-					    inline code inherit the body color instead of standing out bright/white. */}
-					<div className="[&_strong]:!text-void-fg-4 [&_b]:!text-void-fg-4 [&_h1]:!text-void-fg-4 [&_h2]:!text-void-fg-4 [&_h3]:!text-void-fg-4 [&_h4]:!text-void-fg-4 [&_code]:!text-void-fg-4 [&_.orbit-inline-code]:!text-void-fg-4 [&_li]:!text-void-fg-4 [&_p]:!text-void-fg-4">
+			<div className='mb-1 last:mb-0' data-orbit-chat-selectable data-orbit-quote-source='reasoning' data-orbit-thread-id={threadId} data-orbit-message-idx={messageIdx}>
+				<ReasoningWrapper isDoneReasoning={isDoneReasoning} isStreaming={!isCommitted} reasoningContentLength={reasoningStr?.length ?? 0} durationKey={`${threadId}:${messageIdx}`}>
 					<SmallProseWrapper>
 						<ChatMarkdownRender
 							string={reasoningStr}
@@ -50,14 +48,13 @@ export const AssistantMessageComponent = React.memo(({ chatMessage, isCheckpoint
 							isLinkDetectionEnabled={isLinkDetectionEnabled}
 						/>
 					</SmallProseWrapper>
-					</div>
 				</ReasoningWrapper>
 			</div>
 		}
 
 		{/* assistant message */}
 		{hasDisplayContent &&
-			<div className={isCheckpointGhost ? 'opacity-50' : ''} data-orbit-chat-selectable data-orbit-quote-source='assistant' data-orbit-thread-id={threadId} data-orbit-message-idx={messageIdx}>
+			<div data-orbit-chat-selectable data-orbit-quote-source='assistant' data-orbit-thread-id={threadId} data-orbit-message-idx={messageIdx}>
 				<ProseWrapper>
 					<ChatMarkdownRender
 						string={chatMessage.displayContent || ''}

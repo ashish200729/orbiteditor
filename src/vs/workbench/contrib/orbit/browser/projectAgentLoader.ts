@@ -34,7 +34,7 @@ const VALID_PERMISSION_MODES = new Set<string>(['read_only', 'safe_write', 'full
 
 const VALID_BUILTIN_TOOL_NAMES = new Set<string>([
 	...READ_ONLY_BUILTIN_TOOL_NAMES,
-	'StrReplace', 'Write', 'Shell', 'AwaitShell', 'TodoWrite',
+	'StrReplace', 'Write', 'Delete', 'Shell', 'AwaitShell', 'TodoWrite', 'WebFetch', 'WebSearch',
 ]);
 
 // Phase 2.16 (H21) fix: 1 MB cap on agent definition files. A multi-MB .orbitagent
@@ -214,14 +214,14 @@ class ProjectAgentLoader extends Disposable {
 
 	private _refreshWatchers(): void {
 		this._watcherStore.clear();
-		const dirs: URI[] = [URI.joinPath(this._environmentService.userHome, '.orbit', 'agents')];
+		const userDir = URI.joinPath(this._environmentService.userHome, '.orbit', 'agents');
+		const dirs: URI[] = [userDir];
 		for (const folder of this._workspaceContextService.getWorkspace().folders) {
 			dirs.push(URI.joinPath(folder.uri, '.orbit', 'agents'));
 		}
 		this._watchedDirs = dirs;
-		for (const dir of dirs) {
-			this._watcherStore.add(this._fileService.watch(dir, { recursive: true, excludes: [] }));
-		}
+		// The workspace watcher covers the project folders.
+		this._watcherStore.add(this._fileService.watch(userDir, { recursive: true, excludes: [] }));
 		this._watcherStore.add(this._fileService.onDidFilesChange(e => {
 			if (this._watchedDirs.some(dir => e.affects(dir))) { void this._scanAgents(); }
 		}));

@@ -6,13 +6,20 @@
 import { StagingSelectionItem, TextQuoteAttachment } from './chatThreadServiceTypes.js';
 import { cloneTextQuote, textQuotesEqual } from './textQuoteAttachments.js';
 
+/** Cap on waiting messages per thread, so a key held on Enter cannot grow the queue without end. */
+export const MAX_QUEUED_USER_MESSAGES = 20;
+
 export type QueuedUserMessage = {
+	/** Stable while the message waits, so an edit or a drop never lands on the wrong one. */
+	id: string;
 	userMessage: string;
 	llmInstructions?: string;
 	_chatSelections?: StagingSelectionItem[];
 	_images?: string[];
 	_textQuotes?: TextQuoteAttachment[];
 };
+
+type QueuedMessageContent = Omit<QueuedUserMessage, 'id'>;
 
 export const cloneQueuedTextQuotes = (quotes: readonly TextQuoteAttachment[] | undefined): TextQuoteAttachment[] | undefined =>
 	quotes?.map(cloneTextQuote);
@@ -24,6 +31,7 @@ export const cloneStagingSelection = (selection: StagingSelectionItem): StagingS
 		case 'CodeSelection':
 			return { ...selection, range: [...selection.range], state: { ...selection.state } };
 		case 'Folder':
+		case 'Context':
 			return { ...selection };
 		case 'BrowserElement':
 			return {
@@ -54,6 +62,8 @@ const stagingSelectionsEqual = (left: StagingSelectionItem, right: StagingSelect
 				&& left.range[0] === right.range[0] && left.range[1] === right.range[1] && left.state.wasAddedAsCurrentFile === right.state.wasAddedAsCurrentFile;
 		case 'Folder':
 			return right.type === 'Folder' && left.uri.toString() === right.uri.toString();
+		case 'Context':
+			return right.type === 'Context' && left.kind === right.kind && left.id === right.id && left.content === right.content;
 		case 'BrowserElement':
 			return right.type === 'BrowserElement' && left.selector === right.selector && left.pageUrl === right.pageUrl
 				&& left.timestamp === right.timestamp && left.screenshot === right.screenshot
@@ -62,10 +72,21 @@ const stagingSelectionsEqual = (left: StagingSelectionItem, right: StagingSelect
 	}
 };
 
-export const queuedUserMessagesEqual = (left: QueuedUserMessage, right: QueuedUserMessage): boolean => {
+export const queuedUserMessagesEqual = (left: QueuedMessageContent, right: QueuedMessageContent): boolean => {
 	return left.userMessage === right.userMessage
 		&& left.llmInstructions === right.llmInstructions
 		&& arraysEqual(left._images, right._images, (a, b) => a === b)
 		&& arraysEqual(left._chatSelections, right._chatSelections, stagingSelectionsEqual)
 		&& arraysEqual(left._textQuotes, right._textQuotes, textQuotesEqual);
+};
+
+/** Move one message so that it ends up at `toIndex`. Returns the same array when nothing changes. */
+export const moveQueuedMessage = (queue: readonly QueuedUserMessage[], id: string, toIndex: number): readonly QueuedUserMessage[] => {
+	const from = queue.findIndex(message => message.id === id);
+	const to = Math.max(0, Math.min(queue.length - 1, toIndex));
+	if (from === -1 || from === to) return queue;
+	const next = [...queue];
+	const [moved] = next.splice(from, 1);
+	next.splice(to, 0, moved);
+	return next;
 };

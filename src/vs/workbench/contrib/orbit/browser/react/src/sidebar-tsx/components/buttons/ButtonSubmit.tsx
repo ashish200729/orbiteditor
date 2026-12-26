@@ -4,28 +4,23 @@
  *--------------------------------------------------------------------------------------------*/
 
 import React, { ButtonHTMLAttributes } from 'react';
-import { IconArrowUp } from '../icons/IconArrowUp.js';
-import { DEFAULT_BUTTON_SIZE } from './constants.js';
+import { ArrowUp } from 'lucide-react';
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement>
-
-interface ButtonSubmitProps extends ButtonProps {
+export const ButtonSubmit = ({ className, disabled, tooltip = 'Send', disabledReason, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
 	disabled: boolean;
 	tooltip?: string;
-}
-
-export const ButtonSubmit = ({ className, disabled, tooltip = 'Send', ...props }: ButtonSubmitProps) => {
-
-	return <button
-		type='button'
-		className={`void-composer-action void-composer-action--send flex-shrink-0 ${disabled ? 'opacity-60 cursor-default' : 'cursor-pointer'} ${className ?? ''}`}
-		disabled={disabled}
-		data-tooltip-id='void-tooltip'
-		data-tooltip-content={tooltip}
-		data-tooltip-place='top'
-		aria-label={props['aria-label'] ?? tooltip}
-		{...props}
-	>
-		<IconArrowUp size={DEFAULT_BUTTON_SIZE} className="stroke-[2] p-[3px] text-current" />
-	</button>
-}
+	disabledReason?: string;
+}) => <button
+	type='button'
+	aria-label={tooltip}
+	data-tooltip-id='void-tooltip'
+	data-tooltip-content={disabled ? disabledReason ?? tooltip : tooltip}
+	data-tooltip-place='top'
+	{...props}
+	className={`@@void-composer-action @@void-composer-action--send ${className ?? ''}`}
+	// Not `disabled`: a disabled button shows no tooltip, so it could not say why it is off.
+	aria-disabled={disabled}
+	onClick={disabled ? undefined : props.onClick}
+>
+	<ArrowUp size={16} strokeWidth={2.25} aria-hidden />
+</button>

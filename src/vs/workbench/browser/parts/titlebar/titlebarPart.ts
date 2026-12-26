@@ -453,8 +453,6 @@ export class BrowserTitlebarPart extends Part implements ITitlebarPart {
 			const agentEditorModeContextKey = AgentEditorModeContext.bindTo(this.contextKeyService);
 			agentEditorModeContextKey.set(initialMode);
 
-			// Show chat history by default
-			this.layoutService.setPartHidden(false, Parts.CHATHISTORY_PART);
 			// Set panel alignment to 'center'
 			this.layoutService.setPanelAlignment('center');
 		}

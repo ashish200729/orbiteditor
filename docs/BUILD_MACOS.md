@@ -115,19 +115,12 @@ git push origin main
 git push origin v0.2.0
 ```
 
-## CI build (GitHub Actions)
+## CI (GitHub Actions)
 
-Push a version tag to trigger the full multi-platform release:
+- `.github/workflows/release-linux.yml` builds the Linux packages (x64 and arm64) when you push a `v*` tag, or on demand.
+- `.github/workflows/publish-macos-update.yml` updates the macOS entries of `update/latest.json` on demand, after you upload the DMGs.
 
-```bash
-# Bump product.json orbitVersion first, then:
-git tag v0.2.0
-git push origin v0.2.0
-```
-
-Workflow: `.github/workflows/build-release.yml` — builds macOS (arm64 + x64), Linux, Windows, and uploads to GitHub Releases.
-
-Manual macOS-only CI: `.github/workflows/build-macos.yml` (workflow_dispatch).
+macOS apps are built on a Mac with `scripts/release-macos.sh`, not in CI.
 
 ## Developer mode (not for distribution)
 
@@ -174,7 +167,7 @@ Install GNU libtool (`brew install libtool`) and ensure it is ahead of the syste
 
 ### "Orbit is damaged and can't be opened" / Gatekeeper blocks the app
 
-Every build path (`build-macos-local.sh`, `build-macos-lowmem.sh`, `release-local.sh`, `publish-release.sh`, and both GitHub Actions workflows) runs `scripts/codesign-macos.sh` automatically. Without a real Apple Developer ID (see below), this **ad-hoc signs** the app. The script signs the Electron bundle **inner → outer** (nested `.dylib`/`.node`, then the Helper `.app`s, then frameworks, then the outer app) rather than relying on `codesign --deep`, which is unreliable on Electron bundles and can produce a seal that breaks when the DMG is copied to another Mac — the usual cause of "is damaged" reappearing on someone else's machine. A valid ad-hoc seal is enough to stop the fatal "is damaged" dialog on Apple Silicon, but Gatekeeper will still show "Apple could not verify this app is free of malware" on first launch, since ad-hoc signing has no verifiable publisher identity. This is expected until real signing + notarization is configured.
+Every build path (`build-macos-local.sh`, `build-macos-lowmem.sh`, `release-local.sh` and `publish-release.sh`) runs `scripts/codesign-macos.sh` automatically. Without a real Apple Developer ID (see below), this **ad-hoc signs** the app. The script signs the Electron bundle **inner → outer** (nested `.dylib`/`.node`, then the Helper `.app`s, then frameworks, then the outer app) rather than relying on `codesign --deep`, which is unreliable on Electron bundles and can produce a seal that breaks when the DMG is copied to another Mac — the usual cause of "is damaged" reappearing on someone else's machine. A valid ad-hoc seal is enough to stop the fatal "is damaged" dialog on Apple Silicon, but Gatekeeper will still show "Apple could not verify this app is free of malware" on first launch, since ad-hoc signing has no verifiable publisher identity. This is expected until real signing + notarization is configured.
 
 > **Distribution:** point users to **[orbiteditorai.com](https://orbiteditorai.com)** for downloads. If a browser-downloaded DMG shows a Gatekeeper warning, users can right-click → Open, or use System Settings → Privacy & Security → Open Anyway.
 
@@ -187,7 +180,7 @@ If you instead see the old **"is damaged and can't be opened. You should move it
 
 ## Code signing
 
-`scripts/codesign-macos.sh` is called automatically by every build/publish path. It no-ops into ad-hoc signing when no Apple credentials are present, and switches to real Developer ID signing the moment this env var (or a GitHub Actions secret of the same name) is set:
+`scripts/codesign-macos.sh` is called automatically by every build/publish path. It no-ops into ad-hoc signing when no Apple credentials are present, and switches to real Developer ID signing the moment this env var is set:
 
 | Variable | Purpose |
 |----------|---------|
@@ -227,3 +220,14 @@ All Apple Silicon chips share one `arm64` binary — no separate M1/M2/M4 builds
 **Flow:** App checks manifest → downloads DMG if newer → shows notification → user clicks Install → macOS copies to `/Applications` and relaunches.
 
 **Manual check:** Command Palette → `Orbit: Check for Updates`
+
+## Remote server
+
+Remote SSH and WSL download a server that must come from the same commit as the app. Build it on the release commit, on the target platform, and upload it to the same release:
+
+```bash
+./scripts/build-remote-server.sh linux x64
+gh release upload v0.5.4 orbit-reh-linux-x64-0.5.4.tar.gz
+```
+
+Until a release has these files, connecting to a remote machine fails with a message that names the missing download.

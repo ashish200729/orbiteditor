@@ -17,16 +17,18 @@ import {
 } from 'lucide-react';
 import { URI } from '../../../../../../../../base/common/uri.js';
 import * as glob from '../../../../../../../../base/common/glob.js';
+import { CancellationToken, CancellationTokenSource } from '../../../../../../../../base/common/cancellation.js';
+import { QueryType } from '../../../../../../../services/search/common/search.js';
 import { deepClone } from '../../../../../../../../base/common/objects.js';
 import { VSBuffer } from '../../../../../../../../base/common/buffer.js';
 import { Schemas } from '../../../../../../../../base/common/network.js';
-import { basename as resourceBasename, dirname as resourceDirname, joinPath, relativePath as resourceRelativePath } from '../../../../../../../../base/common/resources.js';
+import { basename as resourceBasename, isEqualOrParent, dirname as resourceDirname, joinPath, relativePath as resourceRelativePath } from '../../../../../../../../base/common/resources.js';
 import { IFileService, IFileStat } from '../../../../../../../../platform/files/common/files.js';
 import { IWorkspaceContextService, IWorkspaceFolder } from '../../../../../../../../platform/workspace/common/workspace.js';
 import { IConfigurationService } from '../../../../../../../../platform/configuration/common/configuration.js';
 import { isLinux, isMacintosh } from '../../../../../../../../base/common/platform.js';
 import { useAccessor } from '../../util/services.js';
-import { getConnectedDocument, getConnectedWindow, focusInConnectedWindow } from '../../util/connectedWindow.js';
+import { getConnectedDocument, getConnectedWindow, getThemedPortalHost, focusInConnectedWindow } from '../../util/connectedWindow.js';
 import { VsCodeFileIcon } from '../../sidebar-tsx/utils/fileIcons.js';
 import { PanelPlaceholder } from './PanelPlaceholder.js';
 
@@ -52,19 +54,20 @@ type InlineEdit =
 	| { mode: 'newFile' | 'newFolder'; parent: ExplorerNode; value: string }
 	| null;
 
+/** Row height in CSS pixels; keep in step with `.agent-workspace-explorer-row`. */
+const ROW_HEIGHT = 22;
+/** Rows rendered above and below the visible part of a long tree. */
+const OVERSCAN = 20;
+/** Enough results to be useful, few enough to load their folders at once. */
+const MAX_FILTER_RESULTS = 100;
+
 const nodeKey = (uri: URI): string => uri.toString();
 
 type SortOrder = 'default' | 'mixed' | 'filesFirst' | 'type' | 'modified';
 
 const compareNodes = (a: ExplorerNode, b: ExplorerNode, sortOrder: SortOrder): number => {
-	if (sortOrder === 'filesFirst') {
-		if (a.isDirectory !== b.isDirectory) {
-			return a.isDirectory ? 1 : -1;
-		}
-	} else {
-		if (a.isDirectory !== b.isDirectory) {
-			return a.isDirectory ? -1 : 1;
-		}
+	if (a.isDirectory !== b.isDirectory && sortOrder !== 'mixed') {
+		return a.isDirectory === (sortOrder === 'filesFirst') ? 1 : -1;
 	}
 	if (sortOrder === 'type') {
 		const aExt = a.name.lastIndexOf('.') > 0 ? a.name.slice(a.name.lastIndexOf('.')) : '';
@@ -153,6 +156,11 @@ export const FilesExplorerPanel = ({
 	const notificationService = accessor.get('INotificationService');
 	const commandService = accessor.get('ICommandService');
 	const agentWindowService = accessor.get('IAgentWindowService');
+	const searchService = accessor.get('ISearchService');
+	// Unlike IFileService this carries unsaved edits along on a move, for every editor of the file.
+	const workingCopyFileService = accessor.get('IWorkingCopyFileService');
+	const moveFile = React.useCallback((source: URI, target: URI) =>
+		workingCopyFileService.move([{ file: { source, target }, overwrite: false }], CancellationToken.None), [workingCopyFileService]);
 
 	const [roots, setRoots] = React.useState<ExplorerNode[]>([]);
 	const [childrenByParent, setChildrenByParent] = React.useState<Record<string, ExplorerNode[]>>({});
@@ -639,10 +647,13 @@ export const FilesExplorerPanel = ({
 				return;
 			}
 			focusInConnectedWindow(el);
-			el.select();
+			const dot = el.value.lastIndexOf('.');
+			el.setSelectionRange(0, dot > 0 ? dot : el.value.length);
 		});
 		return () => win.cancelAnimationFrame(id);
-	}, [inlineEdit]);
+		// Once per edit, not per typed character.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [inlineEdit && (inlineEdit.mode === 'rename' ? inlineEdit.node : inlineEdit.parent), inlineEdit?.mode]);
 
 	// Close context menu — use menuRef so scoped void- classes never break hit-testing.
 	React.useEffect(() => {
@@ -806,7 +817,7 @@ export const FilesExplorerPanel = ({
 					i++;
 				}
 				if (fileClipboard.mode === 'cut') {
-					await fileService.move(src, dest);
+					await moveFile(src, dest);
 					onResourceMoved?.(src, dest);
 				} else {
 					await fileService.copy(src, dest);
@@ -822,7 +833,7 @@ export const FilesExplorerPanel = ({
 		} catch (e: unknown) {
 			notificationService.error(String((e as Error)?.message ?? e));
 		}
-	}, [fileClipboard, fileService, loadChildren, onResourceMoved, refreshParentOf, notificationService]);
+	}, [fileClipboard, fileService, moveFile, loadChildren, onResourceMoved, refreshParentOf, notificationService]);
 
 	const duplicateNode = React.useCallback(async (node: ExplorerNode) => {
 		setContextMenu(null);
@@ -890,15 +901,20 @@ export const FilesExplorerPanel = ({
 			const doc = treeRef.current ? getConnectedDocument(treeRef.current) : document;
 			const el = doc.createElement('div');
 			el.textContent = uris.length === 1 ? resourceBasename(uris[0]) : `${uris.length} items`;
-			el.style.cssText = 'position:absolute;top:-1000px;padding:4px 8px;background:#333;color:#fff;font:12px sans-serif;border-radius:4px;';
-			doc.body.appendChild(el);
+			el.className = 'void-agent-workspace-explorer-drag';
+			getThemedPortalHost(treeRef.current).appendChild(el);
 			e.dataTransfer.setDragImage(el, 0, 0);
 			setTimeout(() => el.remove(), 0);
 		}
 	}, [selectedKeys, selectedNodes, selectOnly]);
 
+	/** Dropping on a file means dropping into the folder it is in, as in the IDE's explorer. */
+	const dropFolderOf = React.useCallback((node: ExplorerNode): ExplorerNode | null =>
+		node.isDirectory ? node
+			: [...rootsRef.current, ...Object.values(childrenRef.current).flat()].find(n => nodeKey(n.uri) === node.parentKey) ?? null, []);
+
 	const onRowDragOver = React.useCallback((e: React.DragEvent, node: ExplorerNode) => {
-		const folder = node.isDirectory ? node : null;
+		const folder = dropFolderOf(node);
 		if (!folder) {
 			return;
 		}
@@ -914,7 +930,7 @@ export const FilesExplorerPanel = ({
 		e.preventDefault();
 		e.dataTransfer.dropEffect = e.altKey || e.ctrlKey ? 'copy' : 'move';
 		setDropTargetKey(folderKey);
-	}, []);
+	}, [dropFolderOf]);
 
 	const confirmDragAndDrop = React.useCallback(async (count: number, isCopy: boolean): Promise<boolean> => {
 		const confirm = configurationService.getValue<boolean>('explorer.confirmDragAndDrop');
@@ -938,7 +954,7 @@ export const FilesExplorerPanel = ({
 		e.preventDefault();
 		e.stopPropagation();
 		setDropTargetKey(null);
-		const folder = node.isDirectory ? node : null;
+		const folder = dropFolderOf(node);
 		if (!folder) {
 			return;
 		}
@@ -1016,7 +1032,7 @@ export const FilesExplorerPanel = ({
 				if (copy) {
 					await fileService.copy(src, dest);
 				} else {
-					await fileService.move(src, dest);
+					await moveFile(src, dest);
 					onResourceMoved?.(src, dest);
 				}
 				await refreshParentOf(src);
@@ -1027,7 +1043,7 @@ export const FilesExplorerPanel = ({
 		} finally {
 			dragUrisRef.current = [];
 		}
-	}, [confirmDragAndDrop, fileService, loadChildren, onResourceMoved, refreshParentOf, notificationService]);
+	}, [dropFolderOf, confirmDragAndDrop, fileService, moveFile, loadChildren, onResourceMoved, refreshParentOf, notificationService]);
 
 	const startRename = React.useCallback((node: ExplorerNode) => {
 		if (node.isRoot) {
@@ -1096,7 +1112,7 @@ export const FilesExplorerPanel = ({
 					return;
 				}
 				const from = edit.node.uri;
-				await fileService.move(from, target);
+				await moveFile(from, target);
 				setSelectedKey(target.toString());
 
 				// Remap expand/children cache under renamed folder prefix.
@@ -1186,7 +1202,7 @@ export const FilesExplorerPanel = ({
 		} finally {
 			commitGuardRef.current = false;
 		}
-	}, [inlineEdit, fileService, notificationService, onOpenFile, onResourceMoved, loadChildren]);
+	}, [inlineEdit, fileService, moveFile, notificationService, onOpenFile, onResourceMoved, loadChildren]);
 
 	const deleteNode = React.useCallback(async (node: ExplorerNode, permanent: boolean) => {
 		setContextMenu(null);
@@ -1218,7 +1234,7 @@ export const FilesExplorerPanel = ({
 			const parentKeys = new Set<string>();
 			for (const t of targets) {
 				try {
-					await fileService.del(t.uri, { useTrash, recursive: true });
+					await workingCopyFileService.delete([{ resource: t.uri, useTrash, recursive: true }], CancellationToken.None);
 				} catch (first: unknown) {
 					if (!useTrash) {
 						throw first;
@@ -1232,7 +1248,7 @@ export const FilesExplorerPanel = ({
 					if (!permanentResult.confirmed) {
 						continue;
 					}
-					await fileService.del(t.uri, { useTrash: false, recursive: true });
+					await workingCopyFileService.delete([{ resource: t.uri, useTrash: false, recursive: true }], CancellationToken.None);
 				}
 				deletedKeys.add(nodeKey(t.uri));
 				parentKeys.add(nodeKey(resourceDirname(t.uri)));
@@ -1257,7 +1273,7 @@ export const FilesExplorerPanel = ({
 		} catch (e: unknown) {
 			notificationService.error(String((e as Error)?.message ?? e));
 		}
-	}, [configurationService, dialogService, fileService, notificationService, loadChildren, selectedKey, targetsFor]);
+	}, [configurationService, dialogService, workingCopyFileService, notificationService, loadChildren, selectedKey, targetsFor]);
 
 	const revealInOS = React.useCallback((node: ExplorerNode) => {
 		setContextMenu(null);
@@ -1437,6 +1453,118 @@ export const FilesExplorerPanel = ({
 		setRefreshTick(t => t + 1);
 	}, []);
 
+	// ----- windowing: only the rows near the viewport are in the DOM -----
+	const scrollerRef = React.useRef<HTMLDivElement | null>(null);
+	const [viewport, setViewport] = React.useState({ top: 0, height: 0 });
+	const treeMounted = roots.length > 0;
+	React.useLayoutEffect(() => {
+		const el = scrollerRef.current;
+		if (!el) {
+			return;
+		}
+		const measure = () => setViewport(prev => {
+			// Whole-row steps: scrolling inside a row changes nothing that is rendered.
+			const top = Math.floor(el.scrollTop / ROW_HEIGHT) * ROW_HEIGHT;
+			return prev.top === top && prev.height === el.clientHeight ? prev : { top, height: el.clientHeight };
+		});
+		measure();
+		el.addEventListener('scroll', measure, { passive: true });
+		const ro = new (getConnectedWindow(el) as Window & typeof globalThis).ResizeObserver(measure);
+		ro.observe(el);
+		return () => { el.removeEventListener('scroll', measure); ro.disconnect(); };
+	}, [treeMounted]);
+	const firstRow = Math.max(0, viewport.top / ROW_HEIGHT - OVERSCAN);
+	const lastRow = Math.min(filteredRows.length, Math.ceil((viewport.top + viewport.height) / ROW_HEIGHT) + OVERSCAN);
+
+	// Keep the selected row in view: arrow keys, a revealed file, a file just created.
+	const selectedIndex = selectedKey ? filteredRows.findIndex(n => nodeKey(n.uri) === selectedKey) : -1;
+	React.useEffect(() => {
+		const el = scrollerRef.current;
+		if (!el || selectedIndex < 0 || el.clientHeight === 0) {
+			return;
+		}
+		const top = selectedIndex * ROW_HEIGHT;
+		if (top < el.scrollTop) {
+			el.scrollTop = top;
+		} else if (top + ROW_HEIGHT > el.scrollTop + el.clientHeight) {
+			el.scrollTop = top + ROW_HEIGHT - el.clientHeight + 4;
+		}
+		// Only when the selection moves: a refresh above it must not scroll the user around.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [selectedKey, selectedIndex >= 0]);
+
+	/** Load every folder between the root and `uri`, so the tree can show it. */
+	const loadAncestors = React.useCallback(async (uri: URI): Promise<string[]> => {
+		const root = rootsRef.current.find(r => isEqualOrParent(uri, r.uri));
+		const rel = root && resourceRelativePath(root.uri, uri);
+		if (!root || !rel) {
+			return [];
+		}
+		const keys = [nodeKey(root.uri)];
+		let parent = root;
+		let kids = await loadChildren(root);
+		for (const name of rel.split('/').slice(0, -1)) {
+			const next = kids.find(n => n.isDirectory && n.name === name);
+			if (!next) {
+				break;
+			}
+			parent = next;
+			keys.push(nodeKey(parent.uri));
+			kids = await loadChildren(parent);
+		}
+		return keys;
+	}, [loadChildren]);
+
+	// Reveal the file of the active tab, as the IDE's explorer does.
+	React.useEffect(() => {
+		if (!activeResource || !treeMounted || configurationService.getValue('explorer.autoReveal') === false) {
+			return;
+		}
+		let cancelled = false;
+		void loadAncestors(URI.parse(activeResource)).then(keys => {
+			if (!cancelled) {
+				setExpanded(prev => keys.every(k => prev.has(k)) ? prev : new Set([...prev, ...keys]));
+			}
+		});
+		return () => { cancelled = true; };
+	}, [activeResource, treeMounted, loadAncestors, configurationService]);
+
+	// The filter looks at loaded folders; find the matches in the others and load those.
+	const [filterSearching, setFilterSearching] = React.useState(false);
+	React.useEffect(() => {
+		const pattern = filterText.trim();
+		if (pattern.length < 2) {
+			setFilterSearching(false);
+			return;
+		}
+		const cts = new CancellationTokenSource();
+		setFilterSearching(true);
+		const timer = setTimeout(async () => {
+			try {
+				const { results } = await searchService.fileSearch({
+					type: QueryType.File,
+					filePattern: pattern,
+					folderQueries: rootsRef.current.map(r => ({ folder: r.uri })),
+					maxResults: MAX_FILTER_RESULTS,
+				}, cts.token);
+				for (const { resource } of results) {
+					if (cts.token.isCancellationRequested) {
+						return;
+					}
+					// The search is fuzzy on the whole path, the tree filters by name.
+					if (resourceBasename(resource).toLowerCase().includes(pattern.toLowerCase())) {
+						await loadAncestors(resource);
+					}
+				}
+			} catch { /* cancelled, or no search provider: the loaded folders still filter */ } finally {
+				if (!cts.token.isCancellationRequested) {
+					setFilterSearching(false);
+				}
+			}
+		}, 150);
+		return () => { clearTimeout(timer); cts.dispose(true); };
+	}, [filterText, searchService, loadAncestors]);
+
 	const onTreeKeyDown = React.useCallback((e: React.KeyboardEvent) => {
 		if (inlineEdit) {
 			return;
@@ -1458,7 +1586,7 @@ export const FilesExplorerPanel = ({
 			e.preventDefault();
 			const next = rows[Math.min(rows.length - 1, Math.max(0, idx) + 1)];
 			if (next) {
-				setSelectedKey(nodeKey(next.uri));
+				selectOnly(nodeKey(next.uri));
 			}
 			return;
 		}
@@ -1466,14 +1594,14 @@ export const FilesExplorerPanel = ({
 			e.preventDefault();
 			const next = rows[Math.max(0, (idx < 0 ? 0 : idx) - 1)];
 			if (next) {
-				setSelectedKey(nodeKey(next.uri));
+				selectOnly(nodeKey(next.uri));
 			}
 			return;
 		}
 		if (e.key === 'Home') {
 			e.preventDefault();
 			if (rows[0]) {
-				setSelectedKey(nodeKey(rows[0].uri));
+				selectOnly(nodeKey(rows[0].uri));
 			}
 			return;
 		}
@@ -1481,7 +1609,7 @@ export const FilesExplorerPanel = ({
 			e.preventDefault();
 			const last = rows[rows.length - 1];
 			if (last) {
-				setSelectedKey(nodeKey(last.uri));
+				selectOnly(nodeKey(last.uri));
 			}
 			return;
 		}
@@ -1496,7 +1624,7 @@ export const FilesExplorerPanel = ({
 			} else if (selectedNode.isDirectory) {
 				const kids = childrenByParent[nodeKey(selectedNode.uri)];
 				if (kids?.[0]) {
-					setSelectedKey(nodeKey(kids[0].uri));
+					selectOnly(nodeKey(kids[0].uri));
 				}
 			}
 			return;
@@ -1506,7 +1634,7 @@ export const FilesExplorerPanel = ({
 			if (selectedNode.isDirectory && expanded.has(nodeKey(selectedNode.uri))) {
 				toggleExpand(selectedNode);
 			} else if (selectedNode.parentKey) {
-				setSelectedKey(selectedNode.parentKey);
+				selectOnly(selectedNode.parentKey);
 			}
 			return;
 		}
@@ -1514,12 +1642,9 @@ export const FilesExplorerPanel = ({
 			e.preventDefault();
 			startRename(selectedNode);
 		} else if (e.key === 'Delete' || (e.key === 'Backspace' && e.metaKey)) {
-			e.preventDefault();
-			void deleteNode(selectedNode, false);
-		} else if (e.shiftKey && (e.key === 'Delete' || (e.key === 'Backspace' && e.altKey && e.metaKey))) {
 			// Shift+Delete (Win) / Cmd+Opt+Backspace (Mac) = delete permanently.
 			e.preventDefault();
-			void deleteNode(selectedNode, true);
+			void deleteNode(selectedNode, e.key === 'Delete' ? e.shiftKey : e.altKey);
 		} else if (e.key === 'Enter') {
 			e.preventDefault();
 			handleActivate(selectedNode);
@@ -1556,7 +1681,7 @@ export const FilesExplorerPanel = ({
 				setFilterText('');
 			}
 		}
-	}, [inlineEdit, selectedNode, filteredRows, expanded, childrenByParent, toggleExpand, startRename, deleteNode, handleActivate, cutOrCopy, pasteInto, cancelCut, fileClipboard, filterText, onOpenFile]);
+	}, [inlineEdit, selectedNode, filteredRows, expanded, childrenByParent, toggleExpand, startRename, deleteNode, handleActivate, cutOrCopy, pasteInto, cancelCut, fileClipboard, filterText, onOpenFile, selectOnly]);
 
 	if (rootState === 'error') {
 		return <PanelPlaceholder icon={FolderTree} label="Can't load explorer" detail={rootError || 'Unknown error'} />;
@@ -1568,14 +1693,13 @@ export const FilesExplorerPanel = ({
 				<div className="agent-workspace-placeholder">
 					<FolderOpen size={22} strokeWidth={1.5} className="agent-workspace-placeholder-icon" />
 					<div className="agent-workspace-placeholder-label">No folder open</div>
-					<div className="agent-workspace-placeholder-detail">Select a workspace to browse files here.</div>
+					<div className="agent-workspace-placeholder-detail">Select a project to browse its files here.</div>
 					<button
 						type="button"
-						className="agent-history-icon-btn"
-						style={{ marginTop: 8, width: 'auto', padding: '4px 10px' }}
+						className="agent-git-btn"
 						onClick={() => agentProjectWorkspaceService.requestOpenPicker()}
 					>
-						Select Workspace
+						Select Project
 					</button>
 				</div>
 			</div>
@@ -1707,12 +1831,17 @@ export const FilesExplorerPanel = ({
 			) : (
 				<div
 					className="agent-workspace-explorer-tree"
+					ref={scrollerRef}
 					role="tree"
 					aria-label="Workspace files"
 					tabIndex={0}
 					onKeyDown={onTreeKeyDown}
 				>
-					{filteredRows.map(node => {
+					{filterText.trim() && filteredRows.length === 0 && (
+						<div className="agent-workspace-explorer-none">{filterSearching ? 'Searching…' : 'No file matches'}</div>
+					)}
+					<div style={{ height: firstRow * ROW_HEIGHT }} />
+					{filteredRows.slice(firstRow, lastRow).map(node => {
 						const key = nodeKey(node.uri);
 						const isExpanded = expanded.has(key);
 						const isSelected = selectedKeys.has(key) || selectedKey === key;
@@ -1815,6 +1944,7 @@ export const FilesExplorerPanel = ({
 							</div>
 						);
 					})}
+					<div style={{ height: (filteredRows.length - lastRow) * ROW_HEIGHT }} />
 				</div>
 			)}
 

@@ -4,9 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import React from 'react';
-import { ChatMessage, TodoItem } from '../../../../../../common/chatThreadServiceTypes.js';
-import { BuiltinToolName } from '../../../../../../common/toolsServiceTypes.js';
-import { IsRunningType } from '../../../../../chatThreadService.js';
+import { ChatMessage } from '../../../../../../common/chatThreadServiceTypes.js';
+import { ToolName } from '../../../../../../common/toolsServiceTypes.js';
 import { isLLMHiddenBuiltinToolName, resolveBuiltinToolNameLoose } from '../../../../../../common/prompt/prompts.js';
 import ErrorBoundary from '../../ErrorBoundary.js';
 import { UserMessageComponent } from '../messages/UserMessageComponent.js';
@@ -18,7 +17,8 @@ import { PendingToolRequest } from './PendingToolRequest.js';
 import { GenericToolWrapper } from '../toolResults/GenericToolWrapper.js';
 import { BrowserMcpToolWrapper, isOrbitIdeBrowserTool } from '../toolResults/BrowserMcpToolWrapper.js';
 import { RemoteSetupCard, isRemoteSetupTool } from '../runner/RemoteSetupCard.js';
-import { builtinToolNameToComponent, LEGACY_TOOL_NAME_MAP } from '../../constants/builtinToolNameToComponent.js';
+import { builtinToolNameToComponent } from '../../constants/builtinToolNameToComponent.js';
+import { LEGACY_TOOL_NAME_MAP } from '../../constants/legacyToolNameMap.js';
 import { getRemovedDirectoryListingToolRenderer } from '../../constants/legacyRemovedDirectoryToolRenderers.js';
 import { getRemovedBrowserToolRenderer } from '../../constants/legacyRemovedBrowserToolRenderers.js';
 import { ResultWrapper } from '../../types/toolWrapperTypes.js';
@@ -29,35 +29,33 @@ export type ChatBubbleProps = {
 	chatMessage: ChatMessage,
 	messageIdx: number,
 	isCommitted: boolean,
-	chatIsRunning: IsRunningType,
 	threadId: string,
-	currCheckpointIdx: number | undefined,
-	checkpointBeforeIdx?: number | undefined,
-	isFirstUserMessage?: boolean,
+	/** The message comes after the checkpoint the user went back to. */
+	isCheckpointGhost?: boolean,
+	/** Index of the checkpoint taken just before this user message. */
+	checkpointBeforeIdx?: number,
+	/** The user went back to that checkpoint. */
+	isCheckpointActive?: boolean,
 	scrollActions: ChatScrollActions | null,
-	threadTodos?: TodoItem[],
 	isAgentRunning?: boolean,
 	/** Flat one-line tool rows inside parallel groups */
 	toolRenderCompact?: boolean,
 }
 
-export const ChatBubble = (props: ChatBubbleProps) => {
-	const selectable = props.chatMessage.role === 'tool';
-	const content = <ErrorBoundary><_ChatBubble {...props} /></ErrorBoundary>;
-	if (!selectable) return content;
+export const ChatBubble = React.memo((props: ChatBubbleProps) => {
+	const content = <ErrorBoundary resetKeys={[props.chatMessage]}><ChatBubbleContent {...props} /></ErrorBoundary>;
+	if (props.chatMessage.role !== 'tool') return content;
 	return <div
-		data-orbit-chat-selectable={selectable ? '' : undefined}
-		data-orbit-quote-source={selectable ? 'tool' : undefined}
-		data-orbit-thread-id={selectable ? props.threadId : undefined}
-		data-orbit-message-idx={selectable ? props.messageIdx : undefined}
+		data-orbit-chat-selectable=''
+		data-orbit-quote-source='tool'
+		data-orbit-thread-id={props.threadId}
+		data-orbit-message-idx={props.messageIdx}
 	>{content}</div>
-}
+})
 
-const _ChatBubble = React.memo(({ threadId, chatMessage, currCheckpointIdx, checkpointBeforeIdx, isFirstUserMessage, isCommitted, messageIdx, chatIsRunning, scrollActions, threadTodos, isAgentRunning, toolRenderCompact }: ChatBubbleProps) => {
+const ChatBubbleContent = ({ threadId, chatMessage, isCheckpointGhost = false, checkpointBeforeIdx, isCheckpointActive = false, isCommitted, messageIdx, scrollActions, isAgentRunning, toolRenderCompact }: ChatBubbleProps) => {
 	const role = chatMessage.role
 	const isReadOnlyChat = useIsReadOnlyChat()
-
-	const isCheckpointGhost = messageIdx > (currCheckpointIdx ?? Infinity) && !chatIsRunning
 
 	if (role === 'user') {
 		if (isReadOnlyChat) {
@@ -73,13 +71,11 @@ const _ChatBubble = React.memo(({ threadId, chatMessage, currCheckpointIdx, chec
 		return <UserMessageComponent
 			chatMessage={chatMessage}
 			isCheckpointGhost={isCheckpointGhost}
-			currCheckpointIdx={currCheckpointIdx}
 			checkpointBeforeIdx={checkpointBeforeIdx}
-			isFirstUserMessage={isFirstUserMessage ?? false}
+			isCheckpointActive={isCheckpointActive}
 			threadId={threadId}
 			messageIdx={messageIdx}
 			scrollActions={scrollActions}
-			threadTodos={threadTodos}
 			isAgentRunning={isAgentRunning}
 		/>
 	}
@@ -119,44 +115,35 @@ const _ChatBubble = React.memo(({ threadId, chatMessage, currCheckpointIdx, chec
 		const legacyMappedName = !chatMessage.mcpServerName ? LEGACY_TOOL_NAME_MAP[toolName] : undefined
 		const resolvedBuiltinName = !chatMessage.mcpServerName && !isBlockedHiddenBuiltinError ? (legacyMappedName ?? resolveBuiltinToolNameLoose(toolName)) : undefined
 		const componentToolName = resolvedBuiltinName
-		const effectiveToolName = componentToolName ?? toolName
 		const isBuiltInTool = !!componentToolName
 		
-		// Prepare tool message for rendering (normalize name if it's a builtin)
-		const toolMessageForRender = chatMessage
-
 		// Get the appropriate wrapper component
-		let ToolResultWrapper: ResultWrapper<string> | undefined
+		let ToolResultWrapper: ResultWrapper<ToolName> | undefined
 		
-		const removedDirectoryRenderer = !chatMessage.mcpServerName
-			? getRemovedDirectoryListingToolRenderer(toolName)
-			: undefined
-		const removedBrowserRenderer = !chatMessage.mcpServerName
-			? getRemovedBrowserToolRenderer(toolName)
-			: undefined
+		const removedToolRenderer = chatMessage.mcpServerName
+			? undefined
+			: getRemovedDirectoryListingToolRenderer(toolName) ?? getRemovedBrowserToolRenderer(toolName)
 
-		if (removedDirectoryRenderer) {
-			ToolResultWrapper = removedDirectoryRenderer
-		} else if (removedBrowserRenderer) {
-			ToolResultWrapper = removedBrowserRenderer
+		if (removedToolRenderer) {
+			ToolResultWrapper = removedToolRenderer
 		} else if (isRemoteSetupTool(chatMessage)) {
 			// Self-hosted provisioning / clone status — same card while live and after materialize.
-			ToolResultWrapper = RemoteSetupCard as ResultWrapper<string>
+			ToolResultWrapper = RemoteSetupCard as ResultWrapper<ToolName>
 		} else if (isBuiltInTool) {
 			// Use the same specialized cards/headers as local agents during live remote turns.
 			// ReadOnlyChatProvider still disables apply/approve/abort actions.
-			const toolComponent = builtinToolNameToComponent[componentToolName as BuiltinToolName]
-			ToolResultWrapper = toolComponent?.resultWrapper as ResultWrapper<string> | undefined
+			const toolComponent = builtinToolNameToComponent[componentToolName]
+			ToolResultWrapper = toolComponent?.resultWrapper as ResultWrapper<ToolName> | undefined
 		} else if (isOrbitIdeBrowserTool(chatMessage)) {
-			ToolResultWrapper = BrowserMcpToolWrapper as ResultWrapper<string>
+			ToolResultWrapper = BrowserMcpToolWrapper as ResultWrapper<ToolName>
 		} else {
-			ToolResultWrapper = GenericToolWrapper as ResultWrapper<string>
+			ToolResultWrapper = GenericToolWrapper as ResultWrapper<ToolName>
 		}
 
 		// Render tool with error boundary
 		if (!ToolResultWrapper) {
 			console.warn(`No tool wrapper found for tool: ${toolName}, falling back to generic`)
-			ToolResultWrapper = GenericToolWrapper as ResultWrapper<string>
+			ToolResultWrapper = GenericToolWrapper as ResultWrapper<ToolName>
 		}
 
 		// StrReplace/Write (and legacy edit tools) use card design for tool_request
@@ -167,17 +154,15 @@ const _ChatBubble = React.memo(({ threadId, chatMessage, currCheckpointIdx, chec
 
 		return (
 			<div className={`transition-opacity duration-300 ease-in-out ${isCheckpointGhost ? 'opacity-50' : 'opacity-100'}`}>
-				<ErrorBoundary>
-					{chatMessage.type === 'tool_request' && !useCardDesignForToolRequest
-						? <PendingToolRequest toolMessage={toolMessageForRender} threadId={threadId} />
-						: <ToolResultWrapper
-							toolMessage={toolMessageForRender}
-							messageIdx={messageIdx}
-							threadId={threadId}
-							compact={toolRenderCompact}
-						/>
-					}
-				</ErrorBoundary>
+				{chatMessage.type === 'tool_request' && !useCardDesignForToolRequest
+					? <PendingToolRequest toolMessage={chatMessage} threadId={threadId} />
+					: <ToolResultWrapper
+						toolMessage={chatMessage}
+						messageIdx={messageIdx}
+						threadId={threadId}
+						compact={toolRenderCompact}
+					/>
+				}
 			</div>
 		)
 	}
@@ -189,5 +174,4 @@ const _ChatBubble = React.memo(({ threadId, chatMessage, currCheckpointIdx, chec
 	}
 
 	return null;
-
-});
+};

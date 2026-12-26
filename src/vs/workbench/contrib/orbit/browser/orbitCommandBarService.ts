@@ -3,38 +3,40 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import { Disposable, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
+import { Disposable, DisposableMap, DisposableStore, MutableDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { createDecorator, IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+import { Schemas } from '../../../../base/common/network.js';
+import { isEqual } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
 import * as dom from '../../../../base/browser/dom.js';
-import { Widget } from '../../../../base/browser/ui/widget.js';
-import { IOverlayWidget, ICodeEditor, OverlayWidgetPositionPreference } from '../../../../editor/browser/editorBrowser.js';
+import { IOverlayWidget, ICodeEditor, IViewZone } from '../../../../editor/browser/editorBrowser.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { ICodeEditorService } from '../../../../editor/browser/services/codeEditorService.js';
-import { mountVoidCommandBar } from './react/out/orbit-editor-widgets-tsx/index.js'
-import { deepClone } from '../../../../base/common/objects.js';
+import { EditorOption } from '../../../../editor/common/config/editorOptions.js';
+import { ILazyReactMount, mountReactLazily } from './helpers/mountReactLazily.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { IEditCodeService } from './editCodeServiceInterface.js';
-import { ITextModel } from '../../../../editor/common/model.js';
-import { IModelService } from '../../../../editor/common/services/model.js';
 import { generateUuid } from '../../../../base/common/uuid.js';
+import { ICommandActionTitle } from '../../../../platform/action/common/action.js';
 import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
 import { VOID_ACCEPT_DIFF_ACTION_ID, VOID_REJECT_DIFF_ACTION_ID, VOID_GOTO_NEXT_DIFF_ACTION_ID, VOID_GOTO_PREV_DIFF_ACTION_ID, VOID_GOTO_NEXT_URI_ACTION_ID, VOID_GOTO_PREV_URI_ACTION_ID, VOID_ACCEPT_FILE_ACTION_ID, VOID_REJECT_FILE_ACTION_ID, VOID_ACCEPT_ALL_DIFFS_ACTION_ID, VOID_REJECT_ALL_DIFFS_ACTION_ID } from './actionIDs.js';
-import { localize2 } from '../../../../nls.js';
-import { KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
+import { localize, localize2 } from '../../../../nls.js';
+import { IContextKey, IContextKeyService, RawContextKey, ContextKeyExpr, ContextKeyExpression } from '../../../../platform/contextkey/common/contextkey.js';
+import { IKeybindings, KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { ServicesAccessor } from '../../../../editor/browser/editorExtensions.js';
 import { IMetricsService } from '../common/metricsService.js';
 import { KeyMod } from '../../../../editor/common/services/editorBaseApi.js';
 import { KeyCode } from '../../../../base/common/keyCodes.js';
 import { ScrollType } from '../../../../editor/common/editorCommon.js';
 import { IVoidModelService } from '../common/orbitModelService.js';
+import { uriKey } from './helpers/uriKey.js';
 
 
 
 export interface IVoidCommandBarService {
 	readonly _serviceBrand: undefined;
-	stateOfURI: { [uri: string]: CommandBarStateType };
-	sortedURIs: URI[];
+	stateOfURI: { [uri: string]: CommandBarStateType }; // keyed by uriKey
+	sortedURIs: URI[]; // files with changes, in the order they were first changed
 	activeURI: URI | null;
 
 	onDidChangeState: Event<{ uri: URI }>;
@@ -42,12 +44,15 @@ export interface IVoidCommandBarService {
 
 	getStreamState: (uri: URI) => 'streaming' | 'idle-has-changes' | 'idle-no-changes';
 	setDiffIdx(uri: URI, newIdx: number | null): void;
+	/** Whether the accept and reject commands act on this diff. */
+	isCurrentDiff(uri: URI, diffid: number): boolean;
 
 	getNextDiffIdx(step: 1 | -1): number | null;
 	getNextUriIdx(step: 1 | -1): number | null;
 	goToDiffIdx(idx: number | null): void;
 	goToURIIdx(idx: number | null): Promise<void>;
 
+	acceptOrRejectCurrentDiff(behavior: 'accept' | 'reject'): void;
 	acceptOrRejectAllFiles(opts: { behavior: 'reject' | 'accept' }): void;
 	anyFileIsStreaming(): boolean;
 
@@ -58,21 +63,16 @@ export const IVoidCommandBarService = createDecorator<IVoidCommandBarService>('V
 
 
 export type CommandBarStateType = undefined | {
-	sortedDiffZoneIds: string[]; // sorted by line number
-	sortedDiffIds: string[]; // sorted by line number (computed)
+	sortedDiffZoneIds: string[];
+	sortedDiffIds: string[]; // sorted by line number
 	isStreaming: boolean; // is any diffZone streaming in this URI
 
-	diffIdx: number | null; // must refresh whenever sortedDiffIds does so it's valid
+	diffIdx: number | null; // the selected diff, always a valid index into sortedDiffIds
 }
 
-
-
-const defaultState: NonNullable<CommandBarStateType> = {
-	sortedDiffZoneIds: [],
-	sortedDiffIds: [],
-	isStreaming: false,
-	diffIdx: null,
-}
+/** Keybindings for reviewing only take their keys while there is something to review. */
+const CONTEXT_FILE_HAS_CHANGES = new RawContextKey<boolean>('orbitFileHasPendingChanges', false, { type: 'boolean', description: localize('orbitFileHasPendingChanges', "Whether the active editor shows a file with AI changes to review") });
+const CONTEXT_ANY_FILE_HAS_CHANGES = new RawContextKey<boolean>('orbitHasPendingChanges', false, { type: 'boolean', description: localize('orbitHasPendingChanges', "Whether any file has AI changes to review") });
 
 
 export class VoidCommandBarService extends Disposable implements IVoidCommandBarService {
@@ -80,421 +80,183 @@ export class VoidCommandBarService extends Disposable implements IVoidCommandBar
 
 	static readonly ID: 'void.VoidCommandBarService'
 
-	// depends on uri -> diffZone -> {streaming, diffs}
 	public stateOfURI: { [uri: string]: CommandBarStateType } = {}
-	public sortedURIs: URI[] = [] // keys of state (depends on diffZones in the uri)
-	private readonly _listenToTheseURIs = new Set<URI>() // uriFsPaths
+	public sortedURIs: URI[] = []
 
-	// Emits when a URI's stream state changes between idle, streaming, and acceptRejectAll
-	private readonly _onDidChangeState = new Emitter<{ uri: URI }>();
+	private readonly _onDidChangeState = this._register(new Emitter<{ uri: URI }>());
 	readonly onDidChangeState = this._onDidChangeState.event;
 
-
-	// active URI
 	activeURI: URI | null = null;
-	private readonly _onDidChangeActiveURI = new Emitter<{ uri: URI | null }>();
+	private readonly _onDidChangeActiveURI = this._register(new Emitter<{ uri: URI | null }>());
 	readonly onDidChangeActiveURI = this._onDidChangeActiveURI.event;
+
+	private readonly _fileHasChanges: IContextKey<boolean>
+	private readonly _anyFileHasChanges: IContextKey<boolean>
 
 	constructor(
 		@IInstantiationService private readonly _instantiationService: IInstantiationService,
 		@ICodeEditorService private readonly _codeEditorService: ICodeEditorService,
-		@IModelService private readonly _modelService: IModelService,
 		@IEditCodeService private readonly _editCodeService: IEditCodeService,
 		@IVoidModelService private readonly _voidModelService: IVoidModelService,
+		@IContextKeyService contextKeyService: IContextKeyService,
 	) {
 		super();
+		this._fileHasChanges = CONTEXT_FILE_HAS_CHANGES.bindTo(contextKeyService)
+		this._anyFileHasChanges = CONTEXT_ANY_FILE_HAS_CHANGES.bindTo(contextKeyService)
 
-
-		const registeredModelURIs = new Set<string>()
-		const initializeModel = async (model: ITextModel) => {
-			// do not add listeners to the same model twice - important, or will see duplicates
-			if (registeredModelURIs.has(model.uri.fsPath)) return
-			registeredModelURIs.add(model.uri.fsPath)
-			this._listenToTheseURIs.add(model.uri)
-		}
-		// initialize all existing models + initialize when a new model mounts
-		this._modelService.getModels().forEach(model => { initializeModel(model) })
-		this._register(this._modelService.onModelAdded(model => { initializeModel(model) }));
-
-
-
-
-
-
-		// for every new editor, add the floating widget and update active URI
-		const disposablesOfEditorId: { [editorId: string]: IDisposable[] } = {};
+		// for every editor, add the floating bar and keep the active URI up to date
+		const storeOfEditor = this._register(new DisposableMap<ICodeEditor, DisposableStore>())
 		const onCodeEditorAdd = (editor: ICodeEditor) => {
-			const id = editor.getId();
-			disposablesOfEditorId[id] = [];
-
-			// mount the command bar
-			const d1 = this._instantiationService.createInstance(AcceptRejectAllFloatingWidget, { editor });
-			disposablesOfEditorId[id].push(d1);
-			const d2 = editor.onDidChangeModel((e) => {
-				if (e.newModelUrl?.scheme !== 'file') return
-				this.activeURI = e.newModelUrl;
-				this._onDidChangeActiveURI.fire({ uri: e.newModelUrl })
-			})
-			disposablesOfEditorId[id].push(d2);
+			const store = new DisposableStore()
+			storeOfEditor.set(editor, store)
+			if (editor.isSimpleWidget) return // inputs, such as the commit message
+			store.add(this._instantiationService.createInstance(ReviewBar, editor))
+			store.add(editor.onDidChangeModel(e => { if (e.newModelUrl) this._setActiveURI(e.newModelUrl) }))
+			// with split editors, the commands act on the editor that the user is in
+			store.add(editor.onDidFocusEditorWidget(() => { const uri = editor.getModel()?.uri; if (uri) this._setActiveURI(uri) }))
 		}
-		const onCodeEditorRemove = (editor: ICodeEditor) => {
-			const id = editor.getId();
-			if (disposablesOfEditorId[id]) {
-				disposablesOfEditorId[id].forEach(d => d.dispose());
-				delete disposablesOfEditorId[id];
-			}
-		}
-		this._register(this._codeEditorService.onCodeEditorAdd((editor) => { onCodeEditorAdd(editor) }))
-		this._register(this._codeEditorService.onCodeEditorRemove((editor) => { onCodeEditorRemove(editor) }))
-		this._codeEditorService.listCodeEditors().forEach(editor => { onCodeEditorAdd(editor) })
+		this._register(this._codeEditorService.onCodeEditorAdd(onCodeEditorAdd))
+		this._register(this._codeEditorService.onCodeEditorRemove(editor => storeOfEditor.deleteAndDispose(editor)))
+		this._codeEditorService.listCodeEditors().forEach(onCodeEditorAdd)
 
-		// state updaters
-		this._register(this._editCodeService.onDidAddOrDeleteDiffZones(e => {
-			// A diffZone may fire for a URI whose model wasn't registered yet (added before
-			// onModelAdded ran). Track it now so the loop below can create its state, using
-			// the same dedup key as initializeModel to avoid a duplicate fsPath in the set.
-			if (!registeredModelURIs.has(e.uri.fsPath)) {
-				registeredModelURIs.add(e.uri.fsPath)
-				this._listenToTheseURIs.add(e.uri)
-			}
-			for (const uri of this._listenToTheseURIs) {
-				if (e.uri.fsPath !== uri.fsPath) continue
-				// --- sortedURIs: delete if empty, add if not in state yet
-				const diffZones = this._getDiffZonesOnURI(uri)
-				if (diffZones.length === 0) {
-					this._deleteURIEntryFromState(uri)
-					this._onDidChangeState.fire({ uri })
-					continue // deleted, so done
-				}
-				if (!this.sortedURIs.find(uri2 => uri2.fsPath === uri.fsPath)) {
-					this._addURIEntryToState(uri)
-				}
-
-				const currState = this.stateOfURI[uri.fsPath]
-				if (!currState) continue // should never happen
-				// update state of the diffZones on this URI
-				const oldDiffZones = currState.sortedDiffZoneIds
-				const currentDiffZones = this._editCodeService.diffAreasOfURI[uri.fsPath] || [] // a Set
-				const { addedDiffZones, deletedDiffZones } = this._getDiffZoneChanges(oldDiffZones, currentDiffZones || [])
-
-				const diffZonesWithoutDeleted = oldDiffZones.filter(olddiffareaid => !deletedDiffZones.has(olddiffareaid))
-
-				// --- new state:
-				const newSortedDiffZoneIds = [
-					...diffZonesWithoutDeleted,
-					...addedDiffZones,
-				]
-				const newSortedDiffIds = this._computeSortedDiffs(newSortedDiffZoneIds)
-				const isStreaming = this._isAnyDiffZoneStreaming(currentDiffZones)
-
-				// When diffZones are added/removed, reset the diffIdx to 0 if we have diffs
-				const newDiffIdx = newSortedDiffIds.length > 0 ? 0 : null;
-
-				this._setState(uri, {
-					sortedDiffZoneIds: newSortedDiffZoneIds,
-					sortedDiffIds: newSortedDiffIds,
-					isStreaming: isStreaming,
-					diffIdx: newDiffIdx
-				})
-				this._onDidChangeState.fire({ uri })
-			}
-
-		}))
-		this._register(this._editCodeService.onDidChangeDiffsInDiffZoneNotStreaming(e => {
-			for (const uri of this._listenToTheseURIs) {
-				if (e.uri.fsPath !== uri.fsPath) continue
-				// --- sortedURIs: no change
-				// --- state:
-				// sortedDiffIds gets a change to it, so gets recomputed
-				const currState = this.stateOfURI[uri.fsPath]
-				if (!currState) continue // should never happen
-				const { sortedDiffZoneIds } = currState
-				const oldSortedDiffIds = currState.sortedDiffIds;
-				const newSortedDiffIds = this._computeSortedDiffs(sortedDiffZoneIds)
-
-				// Handle diffIdx adjustment when diffs change
-				let newDiffIdx = currState.diffIdx;
-
-				// Check if diffs were removed
-				if (oldSortedDiffIds.length > newSortedDiffIds.length && currState.diffIdx !== null) {
-					// If currently selected diff was removed or we have fewer diffs than the current index
-					if (currState.diffIdx >= newSortedDiffIds.length) {
-						// Select the last diff if available, otherwise null
-						newDiffIdx = newSortedDiffIds.length > 0 ? newSortedDiffIds.length - 1 : null;
-					}
-				}
-
-				this._setState(uri, {
-					sortedDiffIds: newSortedDiffIds,
-					diffIdx: newDiffIdx
-					// sortedDiffZoneIds, // no change
-					// isStreaming, // no change
-				})
-				this._onDidChangeState.fire({ uri })
-			}
-		}))
-		this._register(this._editCodeService.onDidChangeStreamingInDiffZone(e => {
-			for (const uri of this._listenToTheseURIs) {
-				if (e.uri.fsPath !== uri.fsPath) continue
-				// --- sortedURIs: no change
-				// --- state:
-				const currState = this.stateOfURI[uri.fsPath]
-				if (!currState) continue // should never happen
-				const { sortedDiffZoneIds } = currState
-				this._setState(uri, {
-					isStreaming: this._isAnyDiffZoneStreaming(sortedDiffZoneIds),
-					// sortedDiffIds, // no change
-					// sortedDiffZoneIds, // no change
-				})
-				this._onDidChangeState.fire({ uri })
-			}
-		}))
-
+		this._register(this._editCodeService.onDidAddOrDeleteDiffZones(e => this._refresh(e.uri)))
+		this._register(this._editCodeService.onDidChangeDiffsInDiffZoneNotStreaming(e => this._refresh(e.uri)))
+		this._register(this._editCodeService.onDidChangeStreamingInDiffZone(e => this._refresh(e.uri)))
 	}
 
+	private _setActiveURI(uri: URI) {
+		if (uri.scheme !== Schemas.file || isEqual(uri, this.activeURI ?? undefined)) return
+		this.activeURI = uri
+		this._updateContextKeys()
+		this._onDidChangeActiveURI.fire({ uri })
+	}
+
+	private _updateContextKeys() {
+		this._fileHasChanges.set(!!this.activeURI && !!this.stateOfURI[uriKey(this.activeURI)])
+		this._anyFileHasChanges.set(this.sortedURIs.length > 0)
+	}
+
+	/** Derives the state of a file from its diffs. */
+	private _refresh(uri: URI) {
+		const key = uriKey(uri)
+		const old = this.stateOfURI[key]
+		const { diffAreaOfId, diffAreasOfURI } = this._editCodeService
+		const zones = [...diffAreasOfURI[key] ?? []].map(id => diffAreaOfId[id]).filter(area => area?.type === 'DiffZone')
+
+		const { [key]: _, ...others } = this.stateOfURI
+		if (zones.length === 0) {
+			if (!old) return
+			this.stateOfURI = others
+			this.sortedURIs = this.sortedURIs.filter(uri2 => uriKey(uri2) !== key)
+		}
+		else {
+			const sortedDiffIds = zones.flatMap(zone => Object.values(zone._diffOfId))
+				.sort((a, b) => a.startLine - b.startLine || a.originalStartLine - b.originalStartLine).map(diff => diff.diffid + '')
+			// stay on the selected diff. When it is gone, the one after it takes its place
+			const selectedIdx = old && old.diffIdx !== null ? sortedDiffIds.indexOf(old.sortedDiffIds[old.diffIdx]) : -1
+			const idx = selectedIdx !== -1 ? selectedIdx : Math.min(old?.diffIdx ?? 0, sortedDiffIds.length - 1)
+			this.stateOfURI = {
+				...others,
+				[key]: {
+					sortedDiffZoneIds: zones.map(zone => zone.diffareaid + ''),
+					sortedDiffIds,
+					isStreaming: zones.some(zone => zone._streamState.isStreaming),
+					diffIdx: idx >= 0 ? idx : null,
+				}
+			}
+			if (!old) this.sortedURIs = [...this.sortedURIs, uri]
+		}
+		this._updateContextKeys()
+		this._onDidChangeState.fire({ uri })
+	}
+
+	private _activeState() {
+		return this.activeURI ? this.stateOfURI[uriKey(this.activeURI)] : undefined
+	}
 
 	setDiffIdx(uri: URI, newIdx: number | null): void {
-		this._setState(uri, { diffIdx: newIdx });
+		const key = uriKey(uri)
+		const state = this.stateOfURI[key]
+		if (!state || state.diffIdx === newIdx || (newIdx !== null && !(newIdx in state.sortedDiffIds))) return
+		this.stateOfURI = { ...this.stateOfURI, [key]: { ...state, diffIdx: newIdx } }
 		this._onDidChangeState.fire({ uri });
 	}
 
+	isCurrentDiff(uri: URI, diffid: number): boolean {
+		const state = this.stateOfURI[uriKey(uri)]
+		return !!state && state.sortedDiffIds[state.diffIdx ?? 0] === diffid + ''
+	}
 
 	getStreamState(uri: URI) {
-		const { isStreaming, sortedDiffZoneIds } = this.stateOfURI[uri.fsPath] ?? {}
-		if (isStreaming) {
-			return 'streaming'
-		}
-		if ((sortedDiffZoneIds?.length ?? 0) > 0) {
-			return 'idle-has-changes'
-		}
-		return 'idle-no-changes'
+		const state = this.stateOfURI[uriKey(uri)]
+		return !state ? 'idle-no-changes' : state.isStreaming ? 'streaming' : 'idle-has-changes'
 	}
-
-
-	_computeSortedDiffs(diffareaids: string[]) {
-		const sortedDiffIds = [];
-		for (const diffareaid of diffareaids) {
-			const diffZone = this._editCodeService.diffAreaOfId[diffareaid];
-			if (!diffZone || diffZone.type !== 'DiffZone') {
-				continue;
-			}
-
-			// Add all diff ids from this diffzone
-			const diffIds = Object.keys(diffZone._diffOfId);
-			sortedDiffIds.push(...diffIds);
-		}
-
-		return sortedDiffIds;
-	}
-
-	_getDiffZoneChanges(oldDiffZones: Iterable<string>, currentDiffZones: Iterable<string>) {
-		// Find the added or deleted diffZones by comparing diffareaids
-		const addedDiffZoneIds = new Set<string>();
-		const deletedDiffZoneIds = new Set<string>();
-
-		// Convert the current diffZones to a set of ids for easy lookup
-		const currentDiffZoneIdSet = new Set(currentDiffZones);
-
-		// Find deleted diffZones (in old but not in current)
-		for (const oldDiffZoneId of oldDiffZones) {
-			if (!currentDiffZoneIdSet.has(oldDiffZoneId)) {
-				const diffZone = this._editCodeService.diffAreaOfId[oldDiffZoneId];
-				if (diffZone && diffZone.type === 'DiffZone') {
-					deletedDiffZoneIds.add(oldDiffZoneId);
-				}
-			}
-		}
-
-		// Find added diffZones (in current but not in old)
-		const oldDiffZoneIdSet = new Set(oldDiffZones);
-		for (const currentDiffZoneId of currentDiffZones) {
-			if (!oldDiffZoneIdSet.has(currentDiffZoneId)) {
-				const diffZone = this._editCodeService.diffAreaOfId[currentDiffZoneId];
-				if (diffZone && diffZone.type === 'DiffZone') {
-					addedDiffZoneIds.add(currentDiffZoneId);
-				}
-			}
-		}
-
-		return { addedDiffZones: addedDiffZoneIds, deletedDiffZones: deletedDiffZoneIds }
-	}
-
-	_isAnyDiffZoneStreaming(diffareaids: Iterable<string>) {
-		for (const diffareaid of diffareaids) {
-			const diffZone = this._editCodeService.diffAreaOfId[diffareaid];
-			if (!diffZone || diffZone.type !== 'DiffZone') {
-				continue;
-			}
-			if (diffZone._streamState.isStreaming) {
-				return true;
-			}
-		}
-		return false
-	}
-
-
-	_setState(uri: URI, opts: Partial<CommandBarStateType>) {
-		const newState = {
-			...this.stateOfURI[uri.fsPath] ?? deepClone(defaultState),
-			...opts
-		}
-
-		// make sure diffIdx is always correct. The last valid index is length-1, so
-		// diffIdx === length is already past the end — clamp it to the last diff (or null
-		// when there are none) rather than leaving it pointing at an out-of-bounds slot.
-		if (newState.diffIdx !== null && newState.diffIdx >= newState.sortedDiffIds.length) {
-			newState.diffIdx = newState.sortedDiffIds.length - 1
-			if (newState.diffIdx < 0) newState.diffIdx = null
-		}
-
-		this.stateOfURI = {
-			...this.stateOfURI,
-			[uri.fsPath]: newState
-		}
-	}
-
-
-	_addURIEntryToState(uri: URI) {
-		// add to sortedURIs
-		this.sortedURIs = [
-			...this.sortedURIs,
-			uri
-		]
-
-		// add to state
-		this.stateOfURI[uri.fsPath] = deepClone(defaultState)
-	}
-
-	_deleteURIEntryFromState(uri: URI) {
-		// delete this from sortedURIs
-		const i = this.sortedURIs.findIndex(uri2 => uri2.fsPath === uri.fsPath)
-		if (i === -1) return
-		this.sortedURIs = [
-			...this.sortedURIs.slice(0, i),
-			...this.sortedURIs.slice(i + 1, Infinity),
-		]
-		// delete from state
-		delete this.stateOfURI[uri.fsPath]
-	}
-
-
-
-	private _getDiffZonesOnURI(uri: URI) {
-		const diffZones = [...this._editCodeService.diffAreasOfURI[uri.fsPath]?.values() ?? []]
-			.map(diffareaid => this._editCodeService.diffAreaOfId[diffareaid])
-			.filter(diffArea => !!diffArea && diffArea.type === 'DiffZone')
-		return diffZones
-	}
-
 
 	anyFileIsStreaming() {
 		return this.sortedURIs.some(uri => this.getStreamState(uri) === 'streaming')
 	}
 
 	getNextDiffIdx(step: 1 | -1): number | null {
-		// If no active URI, return null
-		if (!this.activeURI) return null;
-
-		const state = this.stateOfURI[this.activeURI.fsPath];
-		if (!state) return null;
-
-		const { diffIdx, sortedDiffIds } = state;
-
-		// If no diffs, return null
-		if (sortedDiffIds.length === 0) return null;
-
-		// Calculate next index with wrapping
-		const nextIdx = ((diffIdx ?? 0) + step + sortedDiffIds.length) % sortedDiffIds.length;
-		return nextIdx;
+		const state = this._activeState()
+		if (!state || state.sortedDiffIds.length === 0) return null
+		return ((state.diffIdx ?? 0) + step + state.sortedDiffIds.length) % state.sortedDiffIds.length
 	}
 
 	getNextUriIdx(step: 1 | -1): number | null {
-		// If no URIs with changes, return null
-		if (this.sortedURIs.length === 0) return null;
+		const n = this.sortedURIs.length
+		if (n === 0) return null
+		const currentIdx = this.sortedURIs.findIndex(uri => this.activeURI && uriKey(uri) === uriKey(this.activeURI))
+		if (currentIdx === -1) return step === 1 ? 0 : n - 1
+		return (currentIdx + step + n) % n
+	}
 
-		// If no active URI, return first or last based on step
-		if (!this.activeURI) {
-			return step === 1 ? 0 : this.sortedURIs.length - 1;
-		}
-
-		// Find current index
-		const currentIdx = this.sortedURIs.findIndex(uri => uri.fsPath === this.activeURI?.fsPath);
-
-		// If not found, return first or last based on step
-		if (currentIdx === -1) {
-			return step === 1 ? 0 : this.sortedURIs.length - 1;
-		}
-
-		// Calculate next index with wrapping
-		const nextIdx = (currentIdx + step + this.sortedURIs.length) % this.sortedURIs.length;
-		return nextIdx;
+	/** The editor that shows the active file, preferring the one the user is in. */
+	private _editorOf(uri: URI): ICodeEditor | undefined {
+		const shows = (editor: ICodeEditor | null) => !!editor && isEqual(editor.getModel()?.uri, uri)
+		return [this._codeEditorService.getFocusedCodeEditor(), this._codeEditorService.getActiveCodeEditor(), ...this._codeEditorService.listCodeEditors()].find(shows) ?? undefined
 	}
 
 	goToDiffIdx(idx: number | null): void {
-		// If null or no active URI, return
-		if (idx === null || !this.activeURI) return;
+		const uri = this.activeURI, state = this._activeState()
+		if (idx === null || !uri || !state) return
+		const diff = this._editCodeService.diffOfId[state.sortedDiffIds[idx]]
+		const editor = this._editorOf(uri)
+		if (!diff || !editor?.hasModel()) return
 
-		// Get state for the current URI
-		const state = this.stateOfURI[this.activeURI.fsPath];
-		if (!state) return;
-
-		const { sortedDiffIds } = state;
-
-		// Find the diff at the specified index
-		const diffid = sortedDiffIds[idx];
-		if (diffid === undefined) return;
-
-		// Get the diff object
-		const diff = this._editCodeService.diffOfId[diffid];
-		if (!diff) return;
-
-		// Find an active editor to focus
-		const editor = this._codeEditorService.getFocusedCodeEditor() ||
-			this._codeEditorService.getActiveCodeEditor();
-		if (!editor) return;
-
-		// Reveal the line in the editor
-		editor.revealLineNearTop(diff.startLine - 1, ScrollType.Immediate);
-
-		// Update the current diff index
-		this.setDiffIdx(this.activeURI, idx);
+		const lineNumber = Math.min(diff.startLine, editor.getModel().getLineCount())
+		editor.setPosition({ lineNumber, column: 1 })
+		editor.revealLineInCenterIfOutsideViewport(lineNumber, ScrollType.Smooth)
+		this.setDiffIdx(uri, idx)
 	}
 
 	async goToURIIdx(idx: number | null): Promise<void> {
-		// If null or no URIs, return
-		if (idx === null || this.sortedURIs.length === 0) return;
-
-		// Get the URI at the specified index
-		const nextURI = this.sortedURIs[idx];
-		if (!nextURI) return;
-
-		// Get the model for this URI
-		const { model } = await this._voidModelService.getModelSafe(nextURI);
-		if (!model) return;
-
-		// Find an editor to use
-		const editor = this._codeEditorService.getFocusedCodeEditor() ||
-			this._codeEditorService.getActiveCodeEditor();
-		if (!editor) return;
-
-		// Open the URI in the editor
-		await this._codeEditorService.openCodeEditor(
-			{ resource: model.uri, options: { revealIfVisible: true } },
-			editor
-		);
+		const nextURI = idx === null ? undefined : this.sortedURIs[idx]
+		if (!nextURI) return
+		const { model } = await this._voidModelService.getModelSafe(nextURI)
+		if (!model) return
+		const editor = await this._codeEditorService.openCodeEditor({ resource: model.uri, options: { revealIfVisible: true } }, this._codeEditorService.getFocusedCodeEditor() ?? this._codeEditorService.getActiveCodeEditor())
+		editor?.focus()
+		this._setActiveURI(nextURI)
+		this.goToDiffIdx(0)
 	}
 
-	acceptOrRejectAllFiles(opts: { behavior: 'reject' | 'accept' }) {
-		const { behavior } = opts
-		// if anything is streaming, do nothing
-		const anyIsStreaming = this.anyFileIsStreaming()
-		if (anyIsStreaming) return
-		for (const uri of this.sortedURIs) {
-			this._editCodeService.acceptOrRejectAllDiffAreas({ uri, behavior, removeCtrlKs: false })
-		}
+	/** Then goes to the change after it, so that a file can be reviewed with one key. */
+	acceptOrRejectCurrentDiff(behavior: 'accept' | 'reject') {
+		const state = this._activeState()
+		if (!state || state.isStreaming) return
+		const idx = state.diffIdx ?? 0
+		const diffid = Number(state.sortedDiffIds[idx])
+		if (!(diffid in this._editCodeService.diffOfId)) return
+		if (behavior === 'accept') this._editCodeService.acceptDiff({ diffid })
+		else this._editCodeService.rejectDiff({ diffid })
+		const left = this._activeState()?.sortedDiffIds.length ?? 0
+		if (left) this.goToDiffIdx(idx < left ? idx : 0)
 	}
 
-
+	acceptOrRejectAllFiles({ behavior }: { behavior: 'reject' | 'accept' }) {
+		if (this.anyFileIsStreaming()) return
+		for (const uri of this.sortedURIs) this._editCodeService.acceptOrRejectAllDiffAreas({ uri, behavior, removeCtrlKs: false })
+	}
 }
 
 registerSingleton(IVoidCommandBarService, VoidCommandBarService, InstantiationType.Delayed); // delayed is needed here :(
@@ -505,376 +267,137 @@ export type VoidCommandBarProps = {
 	editor: ICodeEditor;
 }
 
+/** Room below the last line for the bar, so it never covers code that can't be scrolled away. */
+const REVIEW_BAR_SPACE_PX = 56
+const REVIEW_BAR_HEIGHT_PX = 32
 
+/** The floating bar at the bottom of an editor, for going through the changes. Only there while there is something to review. */
+class ReviewBar extends Disposable implements IOverlayWidget {
+	private readonly _id = `orbit.reviewBar.${generateUuid()}`
+	private readonly _dom = dom.$('.orbit-review-bar')
+	private readonly _mounted = this._register(new MutableDisposable<ILazyReactMount>())
+	private _space: { id: string, zone: IViewZone } | null = null
 
-
-class AcceptRejectAllFloatingWidget extends Widget implements IOverlayWidget {
-	private readonly _domNode: HTMLElement;
-	private readonly editor: ICodeEditor;
-	private readonly ID: string;
-
-	_height = 0
-
-	constructor({ editor }: { editor: ICodeEditor, },
-		@IInstantiationService private readonly instantiationService: IInstantiationService,
+	constructor(
+		private readonly _editor: ICodeEditor,
+		@IInstantiationService private readonly _instantiationService: IInstantiationService,
+		@IVoidCommandBarService private readonly _commandBarService: IVoidCommandBarService,
 	) {
-		super();
-
-		this.ID = generateUuid();
-		this.editor = editor;
-		// Create container div
-		const { root } = dom.h('div@root');
-
-		// Style the container
-		// root.style.backgroundColor = 'rgb(248 113 113)';
-		root.style.height = '256px'; // make a fixed size, and all contents go on the bottom right. this fixes annoying VS Code mounting issues
-		root.style.width = '100%';
-		root.style.flexDirection = 'column';
-		root.style.justifyContent = 'flex-end';
-		root.style.alignItems = 'flex-end';
-		root.style.zIndex = '2';
-		root.style.padding = '4px';
-		root.style.pointerEvents = 'none';
-		root.style.display = 'flex';
-		root.style.overflow = 'hidden';
-
-
-		this._domNode = root;
-		editor.addOverlayWidget(this);
-
-		this.instantiationService.invokeFunction(accessor => {
-			const uri = editor.getModel()?.uri || null
-			const res = mountVoidCommandBar(root, accessor, { uri, editor } satisfies VoidCommandBarProps)
-			if (!res) return
-			this._register(toDisposable(() => res.dispose?.()))
-			this._register(editor.onWillChangeModel((model) => {
-				const uri = model.newModelUrl
-				res.rerender({ uri, editor } satisfies VoidCommandBarProps)
-			}))
-		})
+		super()
+		this._editor.addOverlayWidget(this)
+		this._register(toDisposable(() => { this._editor.removeOverlayWidget(this); this._setSpace(false) }))
+		this._register(this._commandBarService.onDidChangeState(() => this._update()))
+		this._register(this._editor.onDidChangeModel(() => { this._space = null; this._update() })) // zones go away with the model
+		this._register(this._editor.onDidChangeModelContent(e => { if (this._space && e.changes.some(c => c.text.includes('\n') || c.range.startLineNumber !== c.range.endLineNumber)) this._setSpace(true) }))
+		this._register(this._editor.onDidLayoutChange(() => this._layout()))
+		this._update()
 	}
 
+	getId() { return this._id }
+	getDomNode() { return this._dom }
+	getPosition() { return null }
 
-	public getId(): string {
-		return this.ID;
-	}
-
-	public getDomNode(): HTMLElement {
-		return this._domNode;
-	}
-
-	public getPosition() {
-		return {
-			preference: OverlayWidgetPositionPreference.BOTTOM_RIGHT_CORNER
+	private _update() {
+		const uri = this._editor.getModel()?.uri ?? null
+		const isVisible = this._commandBarService.sortedURIs.length > 0 && uri?.scheme === Schemas.file && !this._editor.getOption(EditorOption.inDiffEditor)
+		this._setSpace(isVisible && !!this._commandBarService.stateOfURI[uriKey(uri)])
+		if (!isVisible) {
+			this._mounted.clear()
+			dom.clearNode(this._dom)
+			return
 		}
+		const props: VoidCommandBarProps = { uri, editor: this._editor }
+		if (this._mounted.value) this._mounted.value.rerender(props)
+		else {
+			const root = dom.append(this._dom, dom.$('.orbit-review-bar-root'))
+			this._mounted.value = mountReactLazily(this._instantiationService, root, async () => (await import('./react/out/orbit-editor-widgets-tsx/index.js')).mountVoidCommandBar, props)
+		}
+		this._layout()
 	}
 
-	public override dispose(): void {
-		this.editor.removeOverlayWidget(this);
-		super.dispose();
+	private _layout() {
+		const { height, minimap, verticalScrollbarWidth, horizontalScrollbarHeight } = this._editor.getLayoutInfo()
+		this._dom.style.right = `${minimap.minimapWidth + verticalScrollbarWidth}px`
+		this._dom.style.top = `${height - horizontalScrollbarHeight - REVIEW_BAR_HEIGHT_PX - 12}px`
+	}
+
+	private _setSpace(isNeeded: boolean) {
+		const afterLineNumber = this._editor.getModel()?.getLineCount()
+		if (isNeeded && afterLineNumber !== undefined && this._space?.zone.afterLineNumber === afterLineNumber) return
+		if (!isNeeded && !this._space) return
+		this._editor.changeViewZones(accessor => {
+			if (this._space) accessor.removeZone(this._space.id)
+			this._space = null
+			if (!isNeeded || afterLineNumber === undefined) return
+			const zone: IViewZone = { afterLineNumber, heightInPx: REVIEW_BAR_SPACE_PX, domNode: dom.$('div'), suppressMouseDown: false, ordinal: 10000 }
+			this._space = { id: accessor.addZone(zone), zone }
+		})
 	}
 }
 
 
-registerAction2(class extends Action2 {
-	constructor() {
-		super({
-			id: VOID_ACCEPT_DIFF_ACTION_ID,
-			f1: true,
-			title: localize2('voidAcceptDiffAction', 'Orbit: Accept Diff'),
-			keybinding: {
-				primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyMod.Shift | KeyCode.Enter,
-				mac: { primary: KeyMod.WinCtrl | KeyMod.Alt | KeyCode.Enter },
-				weight: KeybindingWeight.VoidExtension,
-			}
-		});
-	}
+// shells use alt with letters and with enter themselves
+const NOT_TERMINAL = ContextKeyExpr.not('terminalFocus')
+const FILE = ContextKeyExpr.and(CONTEXT_FILE_HAS_CHANGES, NOT_TERMINAL)!, ANY_FILE = ContextKeyExpr.and(CONTEXT_ANY_FILE_HAS_CHANGES, NOT_TERMINAL)!
 
-	async run(accessor: ServicesAccessor): Promise<void> {
-		const editCodeService = accessor.get(IEditCodeService);
-		const commandBarService = accessor.get(IVoidCommandBarService);
-		const metricsService = accessor.get(IMetricsService);
+const registerReviewAction = (id: string, title: ICommandActionTitle, keybinding: IKeybindings & { when: ContextKeyExpression }, run: (accessor: ServicesAccessor) => void | Promise<void>) => {
+	registerAction2(class extends Action2 {
+		constructor() { super({ id, f1: true, title, keybinding: { ...keybinding, weight: KeybindingWeight.VoidExtension } }) }
+		run(accessor: ServicesAccessor) { return run(accessor) }
+	})
+}
 
+// On macOS alt types special characters, so alt with a letter is only used elsewhere.
+const { CtrlCmd, Alt, Shift, WinCtrl } = KeyMod
 
-		const activeURI = commandBarService.activeURI;
-		if (!activeURI) return;
+for (const { id, title, behavior, letter, key } of [
+	{ id: VOID_ACCEPT_DIFF_ACTION_ID, title: localize2('voidAcceptDiffAction', 'Orbit: Accept Diff'), behavior: 'accept', letter: KeyCode.KeyY, key: KeyCode.Enter },
+	{ id: VOID_REJECT_DIFF_ACTION_ID, title: localize2('voidRejectDiffAction', 'Orbit: Reject Diff'), behavior: 'reject', letter: KeyCode.KeyN, key: KeyCode.Backspace },
+] as const) {
+	registerReviewAction(id, title, { primary: Alt | letter, secondary: [CtrlCmd | Alt | Shift | key], mac: { primary: WinCtrl | Alt | key }, when: FILE }, accessor => {
+		accessor.get(IMetricsService).capture(behavior === 'accept' ? 'Accept Diff' : 'Reject Diff', { keyboard: true })
+		accessor.get(IVoidCommandBarService).acceptOrRejectCurrentDiff(behavior)
+	})
+}
 
-		const commandBarState = commandBarService.stateOfURI[activeURI.fsPath];
-		if (!commandBarState) return;
-		const diffIdx = commandBarState.diffIdx ?? 0;
+for (const { id, title, step, letter, arrow } of [
+	{ id: VOID_GOTO_NEXT_DIFF_ACTION_ID, title: localize2('voidGoToNextDiffAction', 'Orbit: Go to Next Diff'), step: 1, letter: KeyCode.KeyJ, arrow: KeyCode.DownArrow },
+	{ id: VOID_GOTO_PREV_DIFF_ACTION_ID, title: localize2('voidGoToPrevDiffAction', 'Orbit: Go to Previous Diff'), step: -1, letter: KeyCode.KeyK, arrow: KeyCode.UpArrow },
+] as const) {
+	registerReviewAction(id, title, { primary: Alt | letter, secondary: [CtrlCmd | Alt | Shift | arrow], mac: { primary: WinCtrl | Alt | arrow }, when: FILE }, accessor => {
+		const commandBarService = accessor.get(IVoidCommandBarService)
+		commandBarService.goToDiffIdx(commandBarService.getNextDiffIdx(step))
+	})
+}
 
-		const diffid = commandBarState.sortedDiffIds[diffIdx];
-		if (!diffid) return;
+for (const { id, title, step, arrow } of [
+	{ id: VOID_GOTO_NEXT_URI_ACTION_ID, title: localize2('voidGoToNextUriAction', 'Orbit: Go to Next File with Diffs'), step: 1, arrow: KeyCode.RightArrow },
+	{ id: VOID_GOTO_PREV_URI_ACTION_ID, title: localize2('voidGoToPrevUriAction', 'Orbit: Go to Previous File with Diffs'), step: -1, arrow: KeyCode.LeftArrow },
+] as const) {
+	registerReviewAction(id, title, { primary: CtrlCmd | Alt | Shift | arrow, mac: { primary: WinCtrl | Alt | arrow }, when: ANY_FILE }, async accessor => {
+		const commandBarService = accessor.get(IVoidCommandBarService)
+		await commandBarService.goToURIIdx(commandBarService.getNextUriIdx(step))
+	})
+}
 
-		metricsService.capture('Accept Diff', { diffid, keyboard: true });
-		editCodeService.acceptDiff({ diffid: parseInt(diffid) });
+for (const { id, title, behavior, key } of [
+	{ id: VOID_ACCEPT_FILE_ACTION_ID, title: localize2('voidAcceptFileAction', 'Orbit: Accept All Diffs in Current File'), behavior: 'accept', key: KeyCode.Enter },
+	{ id: VOID_REJECT_FILE_ACTION_ID, title: localize2('voidRejectFileAction', 'Orbit: Reject All Diffs in Current File'), behavior: 'reject', key: KeyCode.Backspace },
+] as const) {
+	registerReviewAction(id, title, { primary: Alt | Shift | key, when: FILE }, async accessor => {
+		const { activeURI: uri } = accessor.get(IVoidCommandBarService)
+		if (!uri) return
+		accessor.get(IMetricsService).capture(behavior === 'accept' ? 'Accept File' : 'Reject File', { keyboard: true })
+		await accessor.get(IEditCodeService).acceptOrRejectAllDiffAreas({ uri, behavior, removeCtrlKs: false })
+	})
+}
 
-		// After accepting the diff, navigate to the next diff
-		const nextDiffIdx = commandBarService.getNextDiffIdx(1);
-		if (nextDiffIdx !== null) {
-			commandBarService.goToDiffIdx(nextDiffIdx);
-		}
-	}
-});
-
-
-
-registerAction2(class extends Action2 {
-	constructor() {
-		super({
-			id: VOID_REJECT_DIFF_ACTION_ID,
-			f1: true,
-			title: localize2('voidRejectDiffAction', 'Orbit: Reject Diff'),
-			keybinding: {
-				primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyMod.Shift | KeyCode.Backspace,
-				mac: { primary: KeyMod.WinCtrl | KeyMod.Alt | KeyCode.Backspace },
-				weight: KeybindingWeight.VoidExtension,
-			}
-		});
-	}
-
-	async run(accessor: ServicesAccessor): Promise<void> {
-		const editCodeService = accessor.get(IEditCodeService);
-		const commandBarService = accessor.get(IVoidCommandBarService);
-		const metricsService = accessor.get(IMetricsService);
-
-		const activeURI = commandBarService.activeURI;
-		if (!activeURI) return;
-
-		const commandBarState = commandBarService.stateOfURI[activeURI.fsPath];
-		if (!commandBarState) return;
-		const diffIdx = commandBarState.diffIdx ?? 0;
-
-		const diffid = commandBarState.sortedDiffIds[diffIdx];
-		if (!diffid) return;
-
-		metricsService.capture('Reject Diff', { diffid, keyboard: true });
-		editCodeService.rejectDiff({ diffid: parseInt(diffid) });
-
-		// After rejecting the diff, navigate to the next diff
-		const nextDiffIdx = commandBarService.getNextDiffIdx(1);
-		if (nextDiffIdx !== null) {
-			commandBarService.goToDiffIdx(nextDiffIdx);
-		}
-	}
-});
-
-// Go to next diff action
-registerAction2(class extends Action2 {
-	constructor() {
-		super({
-			id: VOID_GOTO_NEXT_DIFF_ACTION_ID,
-			f1: true,
-			title: localize2('voidGoToNextDiffAction', 'Orbit: Go to Next Diff'),
-			keybinding: {
-				primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyMod.Shift | KeyCode.DownArrow,
-				mac: { primary: KeyMod.WinCtrl | KeyMod.Alt | KeyCode.DownArrow },
-				weight: KeybindingWeight.VoidExtension,
-			}
-		});
-	}
-
-	async run(accessor: ServicesAccessor): Promise<void> {
-		const commandBarService = accessor.get(IVoidCommandBarService);
-		const metricsService = accessor.get(IMetricsService);
-
-		const nextDiffIdx = commandBarService.getNextDiffIdx(1);
-		if (nextDiffIdx === null) return;
-
-		metricsService.capture('Navigate Diff', { direction: 'next', keyboard: true });
-		commandBarService.goToDiffIdx(nextDiffIdx);
-	}
-});
-
-// Go to previous diff action
-registerAction2(class extends Action2 {
-	constructor() {
-		super({
-			id: VOID_GOTO_PREV_DIFF_ACTION_ID,
-			f1: true,
-			title: localize2('voidGoToPrevDiffAction', 'Orbit: Go to Previous Diff'),
-			keybinding: {
-				primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyMod.Shift | KeyCode.UpArrow,
-				mac: { primary: KeyMod.WinCtrl | KeyMod.Alt | KeyCode.UpArrow },
-				weight: KeybindingWeight.VoidExtension,
-			}
-		});
-	}
-
-	async run(accessor: ServicesAccessor): Promise<void> {
-		const commandBarService = accessor.get(IVoidCommandBarService);
-		const metricsService = accessor.get(IMetricsService);
-
-		const prevDiffIdx = commandBarService.getNextDiffIdx(-1);
-		if (prevDiffIdx === null) return;
-
-		metricsService.capture('Navigate Diff', { direction: 'previous', keyboard: true });
-		commandBarService.goToDiffIdx(prevDiffIdx);
-	}
-});
-
-// Go to next URI action
-registerAction2(class extends Action2 {
-	constructor() {
-		super({
-			id: VOID_GOTO_NEXT_URI_ACTION_ID,
-			f1: true,
-			title: localize2('voidGoToNextUriAction', 'Orbit: Go to Next File with Diffs'),
-			keybinding: {
-				primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyMod.Shift | KeyCode.RightArrow,
-				mac: { primary: KeyMod.WinCtrl | KeyMod.Alt | KeyCode.RightArrow },
-				weight: KeybindingWeight.VoidExtension,
-			}
-		});
-	}
-
-	async run(accessor: ServicesAccessor): Promise<void> {
-		const commandBarService = accessor.get(IVoidCommandBarService);
-		const metricsService = accessor.get(IMetricsService);
-
-		const nextUriIdx = commandBarService.getNextUriIdx(1);
-		if (nextUriIdx === null) return;
-
-		metricsService.capture('Navigate URI', { direction: 'next', keyboard: true });
-		await commandBarService.goToURIIdx(nextUriIdx);
-	}
-});
-
-// Go to previous URI action
-registerAction2(class extends Action2 {
-	constructor() {
-		super({
-			id: VOID_GOTO_PREV_URI_ACTION_ID,
-			f1: true,
-			title: localize2('voidGoToPrevUriAction', 'Orbit: Go to Previous File with Diffs'),
-			keybinding: {
-				primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyMod.Shift | KeyCode.LeftArrow,
-				mac: { primary: KeyMod.WinCtrl | KeyMod.Alt | KeyCode.LeftArrow },
-				weight: KeybindingWeight.VoidExtension,
-			}
-		});
-	}
-
-	async run(accessor: ServicesAccessor): Promise<void> {
-		const commandBarService = accessor.get(IVoidCommandBarService);
-		const metricsService = accessor.get(IMetricsService);
-
-		const prevUriIdx = commandBarService.getNextUriIdx(-1);
-		if (prevUriIdx === null) return;
-
-		metricsService.capture('Navigate URI', { direction: 'previous', keyboard: true });
-		await commandBarService.goToURIIdx(prevUriIdx);
-	}
-});
-
-// Accept current file action
-registerAction2(class extends Action2 {
-	constructor() {
-		super({
-			id: VOID_ACCEPT_FILE_ACTION_ID,
-			f1: true,
-			title: localize2('voidAcceptFileAction', 'Orbit: Accept All Diffs in Current File'),
-			keybinding: {
-				primary: KeyMod.Alt | KeyMod.Shift | KeyCode.Enter,
-				weight: KeybindingWeight.VoidExtension,
-			}
-		});
-	}
-
-	async run(accessor: ServicesAccessor): Promise<void> {
-		const commandBarService = accessor.get(IVoidCommandBarService);
-		const editCodeService = accessor.get(IEditCodeService);
-		const metricsService = accessor.get(IMetricsService);
-
-		const activeURI = commandBarService.activeURI;
-		if (!activeURI) return;
-
-		metricsService.capture('Accept File', { keyboard: true });
-		editCodeService.acceptOrRejectAllDiffAreas({
-			uri: activeURI,
-			behavior: 'accept',
-			removeCtrlKs: true
-		});
-	}
-});
-
-// Reject current file action
-registerAction2(class extends Action2 {
-	constructor() {
-		super({
-			id: VOID_REJECT_FILE_ACTION_ID,
-			f1: true,
-			title: localize2('voidRejectFileAction', 'Orbit: Reject All Diffs in Current File'),
-			keybinding: {
-				primary: KeyMod.Alt | KeyMod.Shift | KeyCode.Backspace,
-				weight: KeybindingWeight.VoidExtension,
-			}
-		});
-	}
-
-	async run(accessor: ServicesAccessor): Promise<void> {
-		const commandBarService = accessor.get(IVoidCommandBarService);
-		const editCodeService = accessor.get(IEditCodeService);
-		const metricsService = accessor.get(IMetricsService);
-
-		const activeURI = commandBarService.activeURI;
-		if (!activeURI) return;
-
-		metricsService.capture('Reject File', { keyboard: true });
-		editCodeService.acceptOrRejectAllDiffAreas({
-			uri: activeURI,
-			behavior: 'reject',
-			removeCtrlKs: true
-		});
-	}
-});
-
-// Accept all diffs in all files action
-registerAction2(class extends Action2 {
-	constructor() {
-		super({
-			id: VOID_ACCEPT_ALL_DIFFS_ACTION_ID,
-			f1: true,
-			title: localize2('voidAcceptAllDiffsAction', 'Orbit: Accept All Diffs in All Files'),
-			keybinding: {
-				primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.Enter,
-				weight: KeybindingWeight.VoidExtension,
-			}
-		});
-	}
-
-	async run(accessor: ServicesAccessor): Promise<void> {
-		const commandBarService = accessor.get(IVoidCommandBarService);
-		const metricsService = accessor.get(IMetricsService);
-
-		if (commandBarService.anyFileIsStreaming()) return;
-
-		metricsService.capture('Accept All Files', { keyboard: true });
-		commandBarService.acceptOrRejectAllFiles({ behavior: 'accept' });
-	}
-});
-
-// Reject all diffs in all files action
-registerAction2(class extends Action2 {
-	constructor() {
-		super({
-			id: VOID_REJECT_ALL_DIFFS_ACTION_ID,
-			f1: true,
-			title: localize2('voidRejectAllDiffsAction', 'Orbit: Reject All Diffs in All Files'),
-			keybinding: {
-				primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.Backspace,
-				weight: KeybindingWeight.VoidExtension,
-			}
-		});
-	}
-
-	async run(accessor: ServicesAccessor): Promise<void> {
-		const commandBarService = accessor.get(IVoidCommandBarService);
-		const metricsService = accessor.get(IMetricsService);
-
-		if (commandBarService.anyFileIsStreaming()) return;
-
-		metricsService.capture('Reject All Files', { keyboard: true });
-		commandBarService.acceptOrRejectAllFiles({ behavior: 'reject' });
-	}
-});
+for (const { id, title, behavior, key } of [
+	{ id: VOID_ACCEPT_ALL_DIFFS_ACTION_ID, title: localize2('voidAcceptAllDiffsAction', 'Orbit: Accept All Diffs in All Files'), behavior: 'accept', key: KeyCode.Enter },
+	{ id: VOID_REJECT_ALL_DIFFS_ACTION_ID, title: localize2('voidRejectAllDiffsAction', 'Orbit: Reject All Diffs in All Files'), behavior: 'reject', key: KeyCode.Backspace },
+] as const) {
+	registerReviewAction(id, title, { primary: CtrlCmd | Shift | key, when: ANY_FILE }, accessor => {
+		accessor.get(IMetricsService).capture(behavior === 'accept' ? 'Accept All Files' : 'Reject All Files', { keyboard: true })
+		accessor.get(IVoidCommandBarService).acceptOrRejectAllFiles({ behavior })
+	})
+}

@@ -4,330 +4,152 @@
  *--------------------------------------------------------------------------------------*/
 
 import { VSBuffer } from '../../../../base/common/buffer.js';
-import { Disposable } from '../../../../base/common/lifecycle.js';
 import { env } from '../../../../base/common/process.js';
+import { basename, dirname, joinPath } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
+import { INativeEnvironmentService } from '../../../../platform/environment/common/environment.js';
 import { IFileService } from '../../../../platform/files/common/files.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
-import { TransferEditorType, TransferFilesInfo } from './extensionTransferTypes.js';
-
+import { INotificationService } from '../../../../platform/notification/common/notification.js';
+import { IUserDataProfileService } from '../../../services/userDataProfile/common/userDataProfile.js';
+import { extensionsToImport, folderNameOfExtension, InstalledExtension, parseInstalledExtensions } from '../common/extensionTransfer.js';
+import { TransferEditorType } from './extensionTransferTypes.js';
 
 export interface IExtensionTransferService {
-	readonly _serviceBrand: undefined; // services need this, just leave it undefined
-	transferExtensions(os: 'mac' | 'windows' | 'linux' | null, fromEditor: TransferEditorType): Promise<string | undefined>
-	deleteBlacklistExtensions(os: 'mac' | 'windows' | 'linux' | null): Promise<void>
-
+	readonly _serviceBrand: undefined;
+	/** Copies settings, keybindings and extensions from another editor. Returns what went wrong, if anything did. */
+	transferExtensions(os: 'mac' | 'windows' | 'linux' | null, fromEditor: TransferEditorType): Promise<string | undefined>;
+	/** Editors on this computer that have settings or extensions to import. */
+	findInstalledEditors(os: 'mac' | 'windows' | 'linux' | null): Promise<TransferEditorType[]>;
 }
 
 export const IExtensionTransferService = createDecorator<IExtensionTransferService>('ExtensionTransferService');
 
+const foldersOfEditor: Record<TransferEditorType, { userData: string; home: string }> = {
+	'VS Code': { userData: 'Code', home: '.vscode' },
+	'Cursor': { userData: 'Cursor', home: '.cursor' },
+	'Windsurf': { userData: 'Windsurf', home: '.windsurf' },
+};
 
+const readableError = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-
-// Define extensions to skip when transferring
-const extensionBlacklist = [
-	// ignore extensions
-	'ms-vscode-remote.remote', // ms-vscode-remote.remote-ssh, ms-vscode-remote.remote-wsl
-	'ms-vscode.remote', // ms-vscode.remote-explorer
-	// ignore other AI copilots that could conflict with Orbit keybindings
-	'sourcegraph.cody-ai',
-	'continue.continue',
-	'codeium.codeium',
-	'saoudrizwan.claude-dev', // cline
-	'rooveterinaryinc.roo-cline', // roo
-	'supermaven.supermaven' // supermaven
-	// 'github.copilot',
-];
-
-
-const isBlacklisted = (fsPath: string | undefined) => {
-	return extensionBlacklist.find(bItem => fsPath?.includes(bItem))
-}
-
-class ExtensionTransferService extends Disposable implements IExtensionTransferService {
-	_serviceBrand: undefined;
+class ExtensionTransferService implements IExtensionTransferService {
+	declare readonly _serviceBrand: undefined;
 
 	constructor(
-		@IFileService private readonly _fileService: IFileService,
-	) {
-		super()
-	}
+		@IFileService private readonly fileService: IFileService,
+		@INativeEnvironmentService private readonly environmentService: INativeEnvironmentService,
+		@IUserDataProfileService private readonly userDataProfileService: IUserDataProfileService,
+		@INotificationService private readonly notificationService: INotificationService,
+	) { }
 
-	async transferExtensions(os: 'mac' | 'windows' | 'linux' | null, fromEditor: TransferEditorType) {
-		const transferTheseFiles = transferTheseFilesOfOS(os, fromEditor)
-		const fileService = this._fileService
+	async transferExtensions(os: 'mac' | 'windows' | 'linux' | null, fromEditor: TransferEditorType): Promise<string | undefined> {
+		const source = this.locate(os, fromEditor);
+		if (!source || !(await Promise.all([source.user, source.extensions].map(f => this.fileService.exists(f)))).some(Boolean)) {
+			return `No ${fromEditor} settings were found on this computer.`;
+		}
 
-		let errAcc = ''
-
-		for (const { from, to, isExtensions } of transferTheseFiles) {
-			// Check if the source file exists before attempting to copy
+		const errors: string[] = [];
+		const backups: string[] = [];
+		const { settingsResource, keybindingsResource } = this.userDataProfileService.currentProfile;
+		for (const [from, to] of [[joinPath(source.user, 'settings.json'), settingsResource], [joinPath(source.user, 'keybindings.json'), keybindingsResource]]) {
 			try {
-				if (!isExtensions) {
-					console.log('transferring item', from, to)
-
-					const exists = await fileService.exists(from)
-					if (exists) {
-						// Ensure the destination directory exists
-						const toParent = URI.joinPath(to, '..')
-						const toParentExists = await fileService.exists(toParent)
-						if (!toParentExists) {
-							await fileService.createFolder(toParent)
-						}
-						await fileService.copy(from, to, true)
-					} else {
-						console.log(`Skipping file that doesn't exist: ${from.toString()}`)
-					}
-				}
-				// extensions folder
-				else {
-					console.log('transferring extensions...', from, to)
-					const exists = await fileService.exists(from)
-					if (exists) {
-						const stat = await fileService.resolve(from)
-						const toParent = URI.joinPath(to) // extensions/
-						const toParentExists = await fileService.exists(toParent)
-						if (!toParentExists) {
-							await fileService.createFolder(toParent)
-						}
-						for (const extensionFolder of stat.children ?? []) {
-							// Skip symlinks: a symlinked "extension" would copy its target (possibly
-							// outside the source tree) and load it as a real extension — ext-host RCE.
-							if (extensionFolder.isSymbolicLink) {
-								continue
-							}
-							const from = extensionFolder.resource
-							const to = URI.joinPath(toParent, extensionFolder.name)
-							const toStat = await fileService.resolve(from)
-
-							if (toStat.isDirectory) {
-								if (!isBlacklisted(extensionFolder.resource.fsPath)) {
-									await fileService.copy(from, to, true)
-								}
-							}
-							else if (toStat.isFile) {
-								if (extensionFolder.name === 'extensions.json') {
-									try {
-										const contentsStr = await fileService.readFile(from)
-										const json: any = JSON.parse(contentsStr.value.toString())
-										const j2 = json.filter((entry: { identifier?: { id?: string } }) => !isBlacklisted(entry?.identifier?.id))
-										const jsonStr = JSON.stringify(j2)
-										await fileService.writeFile(to, VSBuffer.fromString(jsonStr))
-									}
-									catch {
-										console.log('Error copying extensions.json, skipping')
-									}
-								}
-							}
-						}
-
-					} else {
-						console.log(`Skipping file that doesn't exist: ${from.toString()}`)
-					}
-					console.log('done transferring extensions.')
-				}
-			}
-			catch (e) {
-				console.error('Error copying file:', e)
-				errAcc += `Error copying ${from.toString()}: ${e}\n`
+				const backup = await this.replaceFile(from, to);
+				if (backup) { backups.push(backup); }
+			} catch (error) {
+				errors.push(`Could not copy ${basename(from)}: ${readableError(error)}`);
 			}
 		}
+		try {
+			errors.push(...await this.importExtensions(source.extensions));
+		} catch (error) {
+			errors.push(`Could not import extensions: ${readableError(error)}`);
+		}
 
-		if (errAcc) return errAcc
-		return undefined
+		if (backups.length > 0) {
+			this.notificationService.info(`Your previous Orbit settings were kept in ${backups.join(' and ')}.`);
+		}
+		return errors.length > 0 ? errors.join('\n') : undefined;
 	}
 
-	async deleteBlacklistExtensions(os: 'mac' | 'windows' | 'linux' | null) {
-		const fileService = this._fileService
-		const extensionsURI = getExtensionsFolder(os)
-		if (!extensionsURI) return
-		const eURI = await fileService.resolve(extensionsURI)
-		for (const child of eURI.children ?? []) {
+	async findInstalledEditors(os: 'mac' | 'windows' | 'linux' | null): Promise<TransferEditorType[]> {
+		const editors = Object.keys(foldersOfEditor) as TransferEditorType[];
+		const found = await Promise.all(editors.map(async editor => {
+			const source = this.locate(os, editor);
+			const paths = source ? [joinPath(source.user, 'settings.json'), joinPath(source.user, 'keybindings.json'), source.extensions] : [];
+			return (await Promise.all(paths.map(p => this.fileService.exists(p).catch(() => false)))).some(Boolean);
+		}));
+		return editors.filter((_, i) => found[i]);
+	}
 
+	private locate(os: 'mac' | 'windows' | 'linux' | null, fromEditor: TransferEditorType): { user: URI; extensions: URI } | undefined {
+		const { userHome } = this.environmentService;
+		const { userData, home } = foldersOfEditor[fromEditor];
+		const appData = os === 'mac' ? joinPath(userHome, 'Library', 'Application Support')
+			: os === 'linux' ? (env['XDG_CONFIG_HOME'] ? URI.file(env['XDG_CONFIG_HOME']) : joinPath(userHome, '.config'))
+				: os === 'windows' && env['APPDATA'] ? URI.file(env['APPDATA'])
+					: undefined;
+		return appData && { user: joinPath(appData, userData, 'User'), extensions: joinPath(userHome, home, 'extensions') };
+	}
 
+	/** Returns the name of the copy it kept when it replaced a file with different content. */
+	private async replaceFile(from: URI, to: URI): Promise<string | undefined> {
+		if (!await this.fileService.exists(from)) {
+			return undefined;
+		}
+		const content = (await this.fileService.readFile(from)).value;
+		let backup: URI | undefined;
+		if (await this.fileService.exists(to)) {
+			const current = (await this.fileService.readFile(to)).value;
+			if (current.equals(content)) {
+				return undefined;
+			}
+			if (current.toString().trim()) {
+				backup = joinPath(dirname(to), `${basename(to)}.${new Date().toISOString().replace(/[:.]/g, '-')}.bak`);
+				await this.fileService.writeFile(backup, current);
+			}
+		}
+		await this.fileService.writeFile(to, content);
+		return backup && basename(backup);
+	}
+
+	private async importExtensions(from: URI): Promise<string[]> {
+		const sourceList = joinPath(from, 'extensions.json');
+		if (!await this.fileService.exists(sourceList)) {
+			return [];
+		}
+		const to = URI.file(this.environmentService.extensionsPath);
+		const targetList = this.userDataProfileService.currentProfile.extensionsResource;
+		const existing = await this.fileService.exists(targetList)
+			? parseInstalledExtensions((await this.fileService.readFile(targetList)).value.toString())
+			: [];
+		const incoming = extensionsToImport(existing, parseInstalledExtensions((await this.fileService.readFile(sourceList)).value.toString()));
+
+		const errors: string[] = [];
+		const copied: InstalledExtension[] = [];
+		for (const extension of incoming) {
+			const folder = folderNameOfExtension(extension)!;
+			const source = joinPath(from, folder);
+			const target = joinPath(to, folder);
 			try {
-				if (child.isDirectory) {
-					// if is blacklisted
-					if (isBlacklisted(child.resource.fsPath)) {
-						console.log('Deleting extension', child.resource.fsPath)
-						await fileService.del(child.resource, { recursive: true, useTrash: true })
-					}
+				// A symlinked extension would bring in code from outside the other editor's folder.
+				if ((await this.fileService.resolve(source)).isSymbolicLink) {
+					continue;
 				}
-				else if (child.isFile) {
-					// if is extensions.json
-
-					if (child.name === 'extensions.json') {
-						console.log('Updating extensions.json', child.resource.fsPath)
-						try {
-							const contentsStr = await fileService.readFile(child.resource)
-							const json: any = JSON.parse(contentsStr.value.toString())
-							const j2 = json.filter((entry: { identifier?: { id?: string } }) => !isBlacklisted(entry?.identifier?.id))
-							const jsonStr = JSON.stringify(j2)
-							await fileService.writeFile(child.resource, VSBuffer.fromString(jsonStr))
-						}
-						catch {
-							console.log('Error copying extensions.json, skipping')
-						}
-					}
+				if (!await this.fileService.exists(target)) {
+					await this.fileService.copy(source, target);
 				}
-			}
-			catch (e) {
-				console.error('Could not delete extension', child.resource.fsPath, e)
+				copied.push({ ...extension, location: target.toJSON(), relativeLocation: folder });
+			} catch (error) {
+				errors.push(`Could not import ${extension.identifier.id}: ${readableError(error)}`);
 			}
 		}
+		if (copied.length > 0) {
+			await this.fileService.writeFile(targetList, VSBuffer.fromString(JSON.stringify([...existing, ...copied])));
+		}
+		return errors;
 	}
 }
 
-
-registerSingleton(IExtensionTransferService, ExtensionTransferService, InstantiationType.Eager); // lazily loaded, even if Eager
-
-
-
-
-
-
-
-
-
-const transferTheseFilesOfOS = (os: 'mac' | 'windows' | 'linux' | null, fromEditor: TransferEditorType = 'VS Code'): TransferFilesInfo => {
-	if (os === null)
-		throw new Error(`One-click switch is not possible in this environment.`)
-	if (os === 'mac') {
-		const homeDir = env['HOME']
-		if (!homeDir) throw new Error(`$HOME not found`)
-
-		if (fromEditor === 'VS Code') {
-			return [{
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, 'Library', 'Application Support', 'Code', 'User', 'settings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, 'Library', 'Application Support', 'Orbit', 'User', 'settings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, 'Library', 'Application Support', 'Code', 'User', 'keybindings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, 'Library', 'Application Support', 'Orbit', 'User', 'keybindings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.vscode', 'extensions'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.orbit-editor', 'extensions'),
-				isExtensions: true,
-			}]
-		} else if (fromEditor === 'Cursor') {
-			return [{
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, 'Library', 'Application Support', 'Cursor', 'User', 'settings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, 'Library', 'Application Support', 'Orbit', 'User', 'settings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, 'Library', 'Application Support', 'Cursor', 'User', 'keybindings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, 'Library', 'Application Support', 'Orbit', 'User', 'keybindings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.cursor', 'extensions'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.orbit-editor', 'extensions'),
-				isExtensions: true,
-			}]
-		} else if (fromEditor === 'Windsurf') {
-			return [{
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, 'Library', 'Application Support', 'Windsurf', 'User', 'settings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, 'Library', 'Application Support', 'Orbit', 'User', 'settings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, 'Library', 'Application Support', 'Windsurf', 'User', 'keybindings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, 'Library', 'Application Support', 'Orbit', 'User', 'keybindings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.windsurf', 'extensions'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.orbit-editor', 'extensions'),
-				isExtensions: true,
-			}]
-		}
-	}
-
-	if (os === 'linux') {
-		const homeDir = env['HOME']
-		if (!homeDir) throw new Error(`variable for $HOME location not found`)
-
-		if (fromEditor === 'VS Code') {
-			return [{
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.config', 'Code', 'User', 'settings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.config', 'Orbit', 'User', 'settings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.config', 'Code', 'User', 'keybindings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.config', 'Orbit', 'User', 'keybindings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.vscode', 'extensions'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.orbit-editor', 'extensions'),
-				isExtensions: true,
-			}]
-		} else if (fromEditor === 'Cursor') {
-			return [{
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.config', 'Cursor', 'User', 'settings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.config', 'Orbit', 'User', 'settings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.config', 'Cursor', 'User', 'keybindings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.config', 'Orbit', 'User', 'keybindings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.cursor', 'extensions'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.orbit-editor', 'extensions'),
-				isExtensions: true,
-			}]
-		} else if (fromEditor === 'Windsurf') {
-			return [{
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.config', 'Windsurf', 'User', 'settings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.config', 'Orbit', 'User', 'settings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.config', 'Windsurf', 'User', 'keybindings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.config', 'Orbit', 'User', 'keybindings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.windsurf', 'extensions'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), homeDir, '.orbit-editor', 'extensions'),
-				isExtensions: true,
-			}]
-		}
-	}
-
-	if (os === 'windows') {
-		const appdata = env['APPDATA']
-		if (!appdata) throw new Error(`variable for %APPDATA% location not found`)
-		const userprofile = env['USERPROFILE']
-		if (!userprofile) throw new Error(`variable for %USERPROFILE% location not found`)
-
-		if (fromEditor === 'VS Code') {
-			return [{
-				from: URI.joinPath(URI.from({ scheme: 'file' }), appdata, 'Code', 'User', 'settings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), appdata, 'Orbit', 'User', 'settings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), appdata, 'Code', 'User', 'keybindings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), appdata, 'Orbit', 'User', 'keybindings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), userprofile, '.vscode', 'extensions'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), userprofile, '.orbit-editor', 'extensions'),
-				isExtensions: true,
-			}]
-		} else if (fromEditor === 'Cursor') {
-			return [{
-				from: URI.joinPath(URI.from({ scheme: 'file' }), appdata, 'Cursor', 'User', 'settings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), appdata, 'Orbit', 'User', 'settings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), appdata, 'Cursor', 'User', 'keybindings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), appdata, 'Orbit', 'User', 'keybindings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), userprofile, '.cursor', 'extensions'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), userprofile, '.orbit-editor', 'extensions'),
-				isExtensions: true,
-			}]
-		} else if (fromEditor === 'Windsurf') {
-			return [{
-				from: URI.joinPath(URI.from({ scheme: 'file' }), appdata, 'Windsurf', 'User', 'settings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), appdata, 'Orbit', 'User', 'settings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), appdata, 'Windsurf', 'User', 'keybindings.json'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), appdata, 'Orbit', 'User', 'keybindings.json'),
-			}, {
-				from: URI.joinPath(URI.from({ scheme: 'file' }), userprofile, '.windsurf', 'extensions'),
-				to: URI.joinPath(URI.from({ scheme: 'file' }), userprofile, '.orbit-editor', 'extensions'),
-				isExtensions: true,
-			}]
-		}
-	}
-
-	throw new Error(`os '${os}' not recognized or editor type '${fromEditor}' not supported for this OS`)
-}
-
-
-const getExtensionsFolder = (os: 'mac' | 'windows' | 'linux' | null) => {
-	const t = transferTheseFilesOfOS(os, 'VS Code') // from editor doesnt matter
-	return t.find(f => f.isExtensions)?.to
-}
+registerSingleton(IExtensionTransferService, ExtensionTransferService, InstantiationType.Delayed);

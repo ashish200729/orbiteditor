@@ -6,11 +6,10 @@
 import { Disposable, toDisposable } from '../../../../base/common/lifecycle.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../common/contributions.js';
-import { ServicesAccessor } from '../../../../editor/browser/editorExtensions.js';
 import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { ChatHistoryVisibleContext } from '../../../common/contextkeys.js';
 import { IWorkbenchLayoutService, Parts } from '../../../services/layout/browser/layoutService.js';
-import { mountHistoryDropdown } from './react/out/history-dropdown-tsx/index.js';
+import { mountReactLazily } from './helpers/mountReactLazily.js';
 
 export const HISTORY_DROPDOWN_TOGGLE_EVENT = 'void-toggle-history-dropdown';
 
@@ -34,6 +33,12 @@ function setDropdownVisible(visible: boolean) {
 function toggleDropdown() {
 	if (!dropdownContainer) { return; }
 	const isVisible = dropdownContainer.style.display !== 'none';
+	// hang below the title bar buttons of the chat panel
+	const buttons = document.querySelector('.part.auxiliarybar > .composite.title > .title-actions')?.getBoundingClientRect();
+	if (!isVisible && buttons?.width) {
+		dropdownContainer.style.top = `${buttons.bottom}px`;
+		dropdownContainer.style.right = `${Math.max(8, Math.min(window.innerWidth - buttons.right, window.innerWidth - 328))}px`;
+	}
 	setDropdownVisible(!isVisible);
 }
 
@@ -78,17 +83,15 @@ export class HistoryDropdownContribution extends Disposable implements IWorkbenc
 		dropdownContainer.style.cssText = 'display:none;position:fixed;z-index:99999;top:35px;right:80px;';
 		workbench.appendChild(dropdownContainer);
 
-		this.instantiationService.invokeFunction((accessor: ServicesAccessor) => {
-			const result = mountHistoryDropdown(dropdownContainer!, accessor, {
-				onClose: hideDropdown,
-			});
-			if (result && typeof result.dispose === 'function') {
-				this._register(toDisposable(result.dispose));
-			}
-		});
-
 		// Listen for toggle events dispatched by sidebarActions
-		const toggleHandler = () => { toggleDropdown(); };
+		let mounted = false;
+		const toggleHandler = () => {
+			if (!mounted) {
+				mounted = true;
+				this._register(mountReactLazily(this.instantiationService, dropdownContainer!, async () => (await import('./react/out/history-dropdown-tsx/index.js')).mountHistoryDropdown, { onClose: hideDropdown }));
+			}
+			toggleDropdown();
+		};
 		document.addEventListener(HISTORY_DROPDOWN_TOGGLE_EVENT, toggleHandler);
 
 		// Listen for ChatHistory panel visibility changes and keep the global context key in sync
@@ -97,13 +100,13 @@ export class HistoryDropdownContribution extends Disposable implements IWorkbenc
 			this.chatHistoryVisibleKey.set(isVisible);
 		};
 
-		// Poll periodically for visibility changes (layout service fires internal events but
-		// they're not easily accessible from here; polling is lightweight and catches all changes)
-		const visibilityInterval = setInterval(checkVisibility, 500);
+		// The part does not announce every change (a reload restores it silently), but each one ends in a layout.
+		this._register(this.layoutService.onDidChangePartVisibility(checkVisibility));
+		this._register(this.layoutService.onDidLayoutMainContainer(checkVisibility));
+		checkVisibility();
 
 		this._register(toDisposable(() => {
 			document.removeEventListener(HISTORY_DROPDOWN_TOGGLE_EVENT, toggleHandler);
-			clearInterval(visibilityInterval);
 			if (dropdownContainer?.parentElement) {
 				dropdownContainer.parentElement.removeChild(dropdownContainer);
 			}

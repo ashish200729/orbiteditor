@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { ToolMessage } from '../../../../../../common/chatThreadServiceTypes.js';
+import { ToolMessage } from '../../../../../common/chatThreadServiceTypes.js';
 import { useAccessor, useChatThreadsState, useChatThreadsStreamState, useSubAgentConversation } from '../../util/services.js';
 import { SubAgentPopup } from '../components/subAgent/SubAgentPopup.js';
 import { getTaskToolPopupStatus, isTaskToolRunning, stopTaskTool } from '../components/subAgent/taskToolRuntime.js';
@@ -56,6 +56,10 @@ const SubAgentPopupHost = ({ target, onClose }: { target: SubAgentPopupTarget; o
 		if (!toolMessage) onClose();
 	}, [toolMessage, onClose]);
 
+	const handleStop = useCallback(() => {
+		stopTaskTool(accessor, target.threadId, target.toolId);
+	}, [accessor, target.toolId, target.threadId]);
+
 	if (!toolMessage) return null;
 
 	const agentType = (toolMessage.rawParams?.subagent_type as string | undefined) || '';
@@ -64,10 +68,6 @@ const SubAgentPopupHost = ({ target, onClose }: { target: SubAgentPopupTarget; o
 
 	const isRunning = isTaskToolRunning(toolMessage);
 	const popupStatus = getTaskToolPopupStatus(toolMessage);
-
-	const handleStop = useCallback(() => {
-		stopTaskTool(accessor, toolMessage, target.threadId, target.toolId);
-	}, [accessor, toolMessage, target.toolId, target.threadId]);
 
 	return (
 		<SubAgentPopup

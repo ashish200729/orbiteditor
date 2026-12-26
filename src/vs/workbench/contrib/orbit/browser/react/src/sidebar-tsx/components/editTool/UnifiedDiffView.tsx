@@ -1,137 +1,61 @@
-/*---------------------------------------------------------------------------------------------
- *  Copyright 2025 Glass Devtools, Inc. All rights reserved.
+/*--------------------------------------------------------------------------------------
+ *  Copyright 2025 Orbit Editor. All rights reserved.
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
- *--------------------------------------------------------------------------------------------*/
+ *--------------------------------------------------------------------------------------*/
 
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useMemo, useState } from 'react';
 import { URI } from '../../../../../../../../../base/common/uri.js';
+import { CodeSpans, HighlightedLine, useHighlightedLines, useLanguageOf } from '../../../markdown/codeHighlight.js';
 import { computeStreamingDiffLines, computeUnifiedDiffLines, UnifiedDiffLine } from './unifiedDiffUtils.js';
-import { EDIT_TOOL_MIN_VIEWPORT_PX } from './editToolSizing.js';
 import { editToolStrings } from './editToolStrings.js';
 
+/** A bigger diff draws this much until the user asks for the rest. */
+const MAX_INITIAL_LINES = 300;
+
+const DiffRow = React.memo(({ type, line }: { type: UnifiedDiffLine['type']; line: HighlightedLine }) => (
+	<div className='@@ot-diff-line' data-type={type}><CodeSpans line={line} /></div>
+));
+
 /**
- * Pure-React unified diff renderer.
- *
- * This intentionally does NOT use Monaco (CodeEditorWidget): a per-card editor
- * instance is expensive to mount, flickers, and — most importantly — bootstraps
- * into a 0px container when the card mounts at the very bottom of the chat
- * viewport, which produced the "card shows only the header" bug. Rendering the
- * already-computed diff lines as plain DOM is deterministic, cheap, and never
- * collapses.
- *
- * Height/scrolling is owned by the parent (EditToolExpandableContent), which
- * caps the viewport and scrolls. This component just renders its natural height
- * and lets that container clip/scroll — so there is exactly one scroll owner.
+ * A diff as plain rows, colored by the editor's grammar for the file. It is not a Monaco editor: one
+ * per card is slow to create, flickers, and measures 0px at the end of the chat.
  */
-
-const DIFF_GUTTER_WIDTH_PX = 20;
-
-const DiffRow = React.memo(({ type, content, wrap }: { type: UnifiedDiffLine['type']; content: string; wrap: boolean }) => {
-	const rowClass = type === 'added'
-		? 'unified-diff-line-added'
-		: type === 'removed'
-			? 'unified-diff-line-removed'
-			: '';
-	const marker = type === 'added' ? '+' : type === 'removed' ? '-' : '';
-	const markerColor = type === 'added'
-		? 'rgba(34, 197, 94, 0.75)'
-		: type === 'removed'
-			? 'rgba(239, 68, 68, 0.75)'
-			: 'rgba(var(--vscode-void-fg-4-rgb, 128, 128, 128), 0.3)';
-
-	return (
-		<div className={`flex items-start ${rowClass}`}>
-			<span
-				className="select-none flex-shrink-0 text-center font-semibold"
-				style={{ width: `${DIFF_GUTTER_WIDTH_PX}px`, color: markerColor }}
-				aria-hidden="true"
-			>
-				{marker}
-			</span>
-			<span className={`pr-3 flex-1 ${wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'}`}>{content === '' ? ' ' : content}</span>
-		</div>
-	);
-});
-
-export const UnifiedDiffView = ({
-	oldString,
-	newString,
-	maxHeight,
-	onOverflowChange,
-	isComplete,
-}: {
+export const UnifiedDiffView = ({ uri, oldString, newString, isComplete }: {
 	uri?: URI;
 	oldString: string;
 	newString: string;
 	language?: string;
-	maxHeight?: number;
-	onOverflowChange?: (overflow: boolean) => void;
-	/** When the edit has finished but produced no diff, show "No changes" instead of a perpetual "Preparing preview…". */
+	/** False while text still arrives. The exact diff is quadratic over a stream, so it runs once at the end. */
 	isComplete?: boolean;
 }) => {
-	// While streaming (isComplete === false) the LCS diff would re-run on every chunk over the
-	// whole growing string — quadratic across the stream. Render the cheap removed/added shape
-	// instead; the exact diff is computed once when the edit completes.
+	const [isWhole, setIsWhole] = useState(false);
 	const diffLines = useMemo(
-		() => isComplete === false
-			? computeStreamingDiffLines(oldString, newString)
-			: computeUnifiedDiffLines(oldString, newString),
+		() => isComplete === false ? computeStreamingDiffLines(oldString, newString) : computeUnifiedDiffLines(oldString, newString),
 		[oldString, newString, isComplete],
 	);
-	const hasDiffContent = diffLines.length > 0;
+	const language = useLanguageOf(uri, newString || oldString);
+	const oldLines = useHighlightedLines(oldString, language);
+	const newLines = useHighlightedLines(newString, language);
 
-	const innerRef = useRef<HTMLDivElement | null>(null);
-	const onOverflowChangeRef = useRef(onOverflowChange);
-	onOverflowChangeRef.current = onOverflowChange;
-
-	// Report whether the rendered content exceeds the provided cap so the parent
-	// can offer a "show more" affordance. The parent also measures its own scroll
-	// overflow, so this is best-effort and never required for correctness.
-	useEffect(() => {
-		const cb = onOverflowChangeRef.current;
-		if (!cb) {
-			return;
-		}
-		const el = innerRef.current;
-		if (!el || maxHeight === undefined) {
-			cb(false);
-			return;
-		}
-		const measure = () => cb(el.scrollHeight > maxHeight + 1);
-		measure();
-		const ro = new ResizeObserver(measure);
-		ro.observe(el);
-		return () => ro.disconnect();
-	}, [maxHeight, diffLines]);
-
-	if (!hasDiffContent) {
-		return (
-			<div
-				className="edit-tool-diff-view px-2.5 py-2 text-void-fg-4/50 text-[10px] flex items-center"
-				style={{
-					minHeight: `${EDIT_TOOL_MIN_VIEWPORT_PX}px`,
-					background: 'var(--vscode-editor-background)',
-				}}
-			>
-				{isComplete ? editToolStrings.noChanges : editToolStrings.preparingPreview}
-			</div>
-		);
+	if (diffLines.length === 0) {
+		return <div className='@@ot-card-empty'>{isComplete === false ? editToolStrings.preparingPreview : editToolStrings.noChanges}</div>;
 	}
 
+	const hiddenCount = isWhole ? 0 : Math.max(0, diffLines.length - MAX_INITIAL_LINES);
+	let oldIndex = 0;
+	let newIndex = 0;
+
 	return (
-		<div
-			className="edit-tool-diff-view font-mono text-[10px] leading-[1.5]"
-			style={{
-				color: 'var(--vscode-editor-foreground)',
-				fontFamily: 'var(--vscode-editor-font-family, var(--monaco-monospace-font, monospace))',
-				background: 'var(--vscode-editor-background)',
-			}}
-		>
-			<div ref={innerRef} className="py-0.5">
-				{diffLines.map((line, index) => (
-					<DiffRow key={index} type={line.type} content={line.content} wrap={!isComplete} />
-				))}
-			</div>
+		<div className='@@ot-diff'>
+			{diffLines.slice(0, diffLines.length - hiddenCount).map((line, i) => {
+				const highlighted = line.type === 'removed' ? oldLines[oldIndex] : newLines[newIndex];
+				if (line.type !== 'added') { oldIndex++; }
+				if (line.type !== 'removed') { newIndex++; }
+				return <DiffRow key={i} type={line.type} line={highlighted ?? [{ text: line.content, className: '' }]} />;
+			})}
+			{hiddenCount > 0 && (
+				<button type='button' className='@@ot-text-action' onClick={() => setIsWhole(true)} aria-expanded={false}>Show {hiddenCount} more lines</button>
+			)}
 		</div>
 	);
 };

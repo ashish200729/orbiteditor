@@ -3,25 +3,29 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
+import { DeferredPromise, raceTimeout, timeout } from '../../../../base/common/async.js';
 import { Disposable, IDisposable, toDisposable } from '../../../../base/common/lifecycle.js';
-import { removeAnsiEscapeCodes } from '../../../../base/common/strings.js';
-import { mainWindow } from '../../../../base/browser/window.js';
-import { ITerminalCapabilityImplMap, TerminalCapability } from '../../../../platform/terminal/common/capabilities/capabilities.js';
+import { isEqual } from '../../../../base/common/extpath.js';
+import { isLinux, isWindows } from '../../../../base/common/platform.js';
 import { URI } from '../../../../base/common/uri.js';
 import { registerSingleton, InstantiationType } from '../../../../platform/instantiation/common/extensions.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
-import { TerminalLocation } from '../../../../platform/terminal/common/terminal.js';
-import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
 import { IFileService } from '../../../../platform/files/common/files.js';
-import { ITerminalService, ITerminalInstance, ICreateTerminalOptions } from '../../terminal/browser/terminal.js';
+import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js';
+import { TerminalCapability } from '../../../../platform/terminal/common/capabilities/capabilities.js';
+import { ITerminalEnvironment, TerminalLocation } from '../../../../platform/terminal/common/terminal.js';
+import { IWorkspaceContextService } from '../../../../platform/workspace/common/workspace.js';
+import { IWorkbenchEnvironmentService } from '../../../services/environment/common/environmentService.js';
+import { ITerminalService, ITerminalInstance } from '../../terminal/browser/terminal.js';
 import { MAX_TERMINAL_CHARS } from '../common/prompt/prompts.js';
-import { timeout } from '../../../../base/common/async.js';
-import { validateShellRegexPattern } from '../common/shellToolHelpers.js';
+import { HeadTailBuffer, looksLikeInteractivePrompt, renderTerminalOutput, ShellMark, ShellMarkParser, toSingleLineCommand } from '../common/shellOutput.js';
+import { PROCESS_TREE_CHANNEL, validateShellRegexPattern } from '../common/shellToolHelpers.js';
 import { assertNoWorkspaceSymlinkTraversal } from '../common/agentPathSecurity.js';
 
 export type ShellRunResult = {
 	kind: 'done' | 'timeout' | 'backgrounded';
 	result?: string;
+	/** Undefined when the shell does not report exit codes. */
 	exitCode?: number;
 	shellId: string;
 	durationMs?: number;
@@ -41,70 +45,69 @@ export type AwaitShellResult = {
 type NotifyWatcher = {
 	pattern: RegExp;
 	debounceMs: number;
-	reason: string;
 	onMatch: (matchedText: string) => void;
 	lastFiredAt: number;
 	timer: ReturnType<typeof setTimeout> | null;
 	lastMatchedText: string;
 };
 
-export type ShellInstance = {
-	id: string;
-	terminal: ITerminalInstance;
-	workingDirectory: string | null;
+/** One visible terminal. It runs one command at a time and is reused when idle. */
+type AgentTerminal = {
+	instance: ITerminalInstance;
 	threadId: string | null;
-	createdAt: number;
-	lastCommand: string | null;
-	lastExitCode: number | null;
-	pid: number | null;
-	commandInFlight: boolean;
-	notifyWatchers: NotifyWatcher[];
-	commandFinishedDisposable: IDisposable | null;
-	outputBuffer: string;
-	onDataDisposable: IDisposable | null;
-	onExitDisposable: IDisposable | null;
-	/** Resolves an in-flight runShell/awaitShell wait without interrupting the shell. */
-	waitRelease?: () => void;
-	/**
-	 * Aborts an in-flight runShell/awaitShell wait as 'done'. Invoked by
-	 * `_disposeShellListeners` when the terminal exits or is killed mid-wait so
-	 * the caller does not hang until the block_until_ms timeout (M3 fix).
-	 */
-	abortWait?: (() => void) | null;
+	/** Where the shell is now, as far as it reports it. */
+	cwd: string | null;
+	/** Commands without a working_directory share this terminal, so that `cd` lasts. */
+	isDefault: boolean;
+	parser: ShellMarkParser;
+	/** Settles when the shell shows its first prompt, or when it turns out not to report prompts. */
+	ready: DeferredPromise<void>;
+	reportsCommands: boolean;
+	run: ShellRun | undefined;
+	lastUsedAt: number;
+	disposed: boolean;
+};
+
+/** One command. Its id is what the model and the chat UI call `shell_id`. */
+type ShellRun = {
+	id: string;
+	terminal: AgentTerminal;
+	state: 'pending' | 'running' | 'finished';
+	exitCode: number | undefined;
+	output: HeadTailBuffer;
+	/** Text between dispatch and execution: normally the echoed command, but also syntax errors. */
+	preamble: string;
+	/** Marks of the shell are ignored until the command has been sent. */
+	dispatched: boolean;
+	continuationTimer: ReturnType<typeof setTimeout> | undefined;
+	finished: DeferredPromise<void>;
+	/** Ends a blocking wait early while the command keeps running. */
+	release: DeferredPromise<void>;
+	canceled: boolean;
+	lastDataAt: number;
+	watchers: NotifyWatcher[];
+	onData: Set<() => void>;
 };
 
 export interface ITerminalToolService {
 	readonly _serviceBrand: undefined;
 
+	/** Open a terminal for one command that is not tied to an idle terminal of a thread. */
 	createShell(opts: { shellId: string; workingDirectory: string | null; threadId?: string | null }): Promise<{ shellId: string; pid: number | null }>;
-	getOrCreateShellForThread(opts: { threadId: string; proposedShellId: string; workingDirectory: string | null }): Promise<{ shellId: string; pid: number | null; created: boolean }>;
+	/** Reserve a terminal for one command of a thread. `workingDirectory: null` continues where the thread's last such command left off. */
+	getOrCreateShellForThread(opts: { threadId: string; proposedShellId: string; workingDirectory: string | null; defaultDirectory: string | null }): Promise<{ shellId: string; pid: number | null }>;
 	killShell(shellId: string): Promise<void>;
 	killShellsForThread(threadId: string): Promise<void>;
+	/** Stop the command: Ctrl+C first, then end its whole process tree if it does not react. */
 	interruptShell(shellId: string): void;
+	/** Commands that are still running. */
 	listShellIds(): string[];
 	listShellIdsForThread(threadId: string): string[];
-	shellExists(shellId: string): boolean;
-	shellBelongsToThread(shellId: string, threadId: string): boolean;
-	getShell(shellId: string): ShellInstance | undefined;
 
-	runShell(
-		shellId: string,
-		command: string,
-		/**
-		 * `onDispatched` fires once the command has been written to the terminal,
-		 * i.e. after the actual mutation but before the (potentially long) block
-		 * wait. Callers use it to release a serialization lock so the block window
-		 * does not block unrelated tools.
-		 */
-		opts: { blockUntilMs: number; workingDirectory?: string | null; onDispatched?: () => void }
-	): Promise<ShellRunResult>;
+	runShell(shellId: string, command: string, opts: { blockUntilMs: number }): Promise<ShellRunResult>;
+	awaitShell(shellId: string | null, threadId: string | null, opts: { blockUntilMs: number; pattern: string | null; kill?: boolean }): Promise<AwaitShellResult>;
 
-	awaitShell(
-		shellId: string | null,
-		threadId: string | null,
-		opts: { blockUntilMs: number; pattern: string | null }
-	): Promise<AwaitShellResult>;
-
+	/** Output of the command so far. */
 	readShell(shellId: string): Promise<string>;
 	focusShell(shellId: string): Promise<void>;
 	/** Release a blocking runShell/awaitShell wait early (command keeps running). */
@@ -115,253 +118,468 @@ export interface ITerminalToolService {
 
 export const ITerminalToolService = createDecorator<ITerminalToolService>('TerminalToolService');
 
-const shellDisplayName = (id: string) => `Orbit Shell (${id.slice(0, 8)})`;
+const TERMINAL_NAME = 'Orbit Agent';
+const MAX_IDLE_TERMINALS_PER_THREAD = 2;
+const MAX_REMEMBERED_RUNS = 50;
+const HALF_BUFFER_CHARS = 200_000;
+const PATTERN_WINDOW_CHARS = 32_768;
+/** A shell that has not reported anything by then has no shell integration. */
+const INTEGRATION_WAIT_MS = 5_000;
+const FIRST_PROMPT_WAIT_MS = 15_000;
+const INTERRUPT_GRACE_MS = 2_500;
+/** A command that asked a question and then stayed silent this long is waiting for an answer that nobody can give. */
+const QUESTION_QUIET_MS = 8_000;
+
+/** Nobody can page or answer questions in these terminals. */
+const NON_INTERACTIVE_ENV: ITerminalEnvironment = {
+	PAGER: 'cat',
+	GIT_PAGER: 'cat',
+	GH_PAGER: 'cat',
+	MANPAGER: 'cat',
+	SYSTEMD_PAGER: 'cat',
+	AWS_PAGER: '',
+	GIT_EDITOR: 'true',
+	GIT_TERMINAL_PROMPT: '0',
+	DEBIAN_FRONTEND: 'noninteractive',
+	PIP_NO_INPUT: '1',
+};
 
 export class TerminalToolService extends Disposable implements ITerminalToolService {
 	readonly _serviceBrand: undefined;
 
-	private shellInstanceOfId: Record<string, ShellInstance> = {};
-	private defaultShellIdByThread: Record<string, string> = {};
-	private _sleepWaitRelease: (() => void) | undefined;
+	private readonly terminals = new Set<AgentTerminal>();
+	private readonly runs = new Map<string, ShellRun>();
+	private sleepRelease: (() => void) | undefined;
 
 	constructor(
 		@ITerminalService private readonly terminalService: ITerminalService,
 		@IWorkspaceContextService private readonly workspaceContextService: IWorkspaceContextService,
 		@IFileService private readonly fileService: IFileService,
+		@IMainProcessService private readonly mainProcessService: IMainProcessService,
+		@IWorkbenchEnvironmentService private readonly environmentService: IWorkbenchEnvironmentService,
 	) {
 		super();
 		const folder = this._defaultCwdUri();
 		if (folder) void this._cleanupLegacyShellOutputFiles(folder);
 	}
 
-	listShellIds(): string[] {
-		return Object.keys(this.shellInstanceOfId);
-	}
+	// ---- lookup --------------------------------------------------------------------------
 
-	listShellIdsForThread(threadId: string): string[] {
-		return this._listShellsForThread(threadId).map(shell => shell.id);
+	private _runningIds(filter: (run: ShellRun) => boolean): string[] {
+		return [...this.runs.values()].filter(run => run.state !== 'finished' && filter(run)).map(run => run.id);
 	}
-
-	shellExists(shellId: string): boolean {
-		return shellId in this.shellInstanceOfId;
-	}
-
-	shellBelongsToThread(shellId: string, threadId: string): boolean {
-		return this.shellInstanceOfId[shellId]?.threadId === threadId;
-	}
-
-	getShell(shellId: string): ShellInstance | undefined {
-		return this.shellInstanceOfId[shellId];
-	}
-
-	private _listShellsForThread(threadId: string): ShellInstance[] {
-		return Object.values(this.shellInstanceOfId).filter(shell => shell.threadId === threadId);
-	}
-
-	private _refreshShellPid(shell: ShellInstance): void {
-		shell.pid = shell.terminal.processId ?? shell.pid;
-	}
-
-	async killShell(shellId: string): Promise<void> {
-		const shell = this.shellInstanceOfId[shellId];
-		if (!shell) return;
-		this._disposeShellListeners(shell);
-		shell.terminal.dispose();
-		delete this.shellInstanceOfId[shellId];
-		for (const [threadId, defaultId] of Object.entries(this.defaultShellIdByThread)) {
-			if (defaultId === shellId) {
-				delete this.defaultShellIdByThread[threadId];
-			}
-		}
-	}
-
-	async killShellsForThread(threadId: string): Promise<void> {
-		const shellIds = this._listShellsForThread(threadId).map(shell => shell.id);
-		delete this.defaultShellIdByThread[threadId];
-		for (const shellId of shellIds) {
-			await this.killShell(shellId);
-		}
-	}
-
-	interruptShell(shellId: string): void {
-		const shell = this.shellInstanceOfId[shellId];
-		if (!shell) return;
-		// Phase 2.13 (H16) fix: bail if no command is currently running. Sending
-		// \x03 to an idle shell either is a no-op (Unix) or breaks the idle prompt
-		// (Windows). When `commandInFlight` is false, there is nothing to interrupt.
-		if (!shell.commandInFlight) {
-			return;
-		}
-		// ETX (Ctrl+C). On Windows the equivalent is also \x03 (the terminal
-		// emulator handles the platform difference).
-		void shell.terminal.sendText('\x03', false);
-	}
-
-	releaseShellWait(shellId: string | null | undefined): void {
-		if (shellId) {
-			this.shellInstanceOfId[shellId]?.waitRelease?.();
-			return;
-		}
-		this._sleepWaitRelease?.();
-	}
-
-	private _disposeShellListeners(shell: ShellInstance): void {
-		// M3 fix: if a runShell/awaitShell wait is currently blocked on this
-		// shell, resolve it as 'done' so the caller does not hang until its
-		// block_until_ms timeout. This covers both "terminal process exited"
-		// and explicit killShell() while a wait is in flight.
-		shell.abortWait?.();
-		shell.abortWait = null;
-		shell.waitRelease = undefined;
-		shell.commandFinishedDisposable?.dispose();
-		shell.commandFinishedDisposable = null;
-		shell.onDataDisposable?.dispose();
-		shell.onDataDisposable = null;
-		shell.onExitDisposable?.dispose();
-		shell.onExitDisposable = null;
-		for (const watcher of shell.notifyWatchers) {
-			if (watcher.timer) clearTimeout(watcher.timer);
-		}
-		shell.notifyWatchers = [];
-	}
+	listShellIds(): string[] { return this._runningIds(() => true); }
+	listShellIdsForThread(threadId: string): string[] { return this._runningIds(run => run.terminal.threadId === threadId); }
 
 	/**
-	 * Default cwd for shells that did not pass an explicit working directory.
-	 * Uses the IDE workspace only — agent/thread-scoped shells must resolve cwd
-	 * via ToolsService (`getEffectiveWorkspaceFolders`) before createShell.
-	 * Preferring the Agents active project here leaked agent cwd into main-IDE
-	 * "Run in terminal" actions and overflow file writes.
+	 * Uses the IDE workspace only: agent and thread shells get their directory from ToolsService. Preferring
+	 * the Agents window's project here would leak its directory into the main window's "Run in terminal".
 	 */
 	private _defaultCwdUri(): URI | undefined {
 		return this.workspaceContextService.getWorkspace().folders[0]?.uri;
 	}
 
-	private async _createTerminal(props: { cwd: string | null, config: ICreateTerminalOptions['config'] }) {
-		const { cwd: override_cwd, config } = props;
+	// ---- terminals -----------------------------------------------------------------------
 
-		const cwd: URI | string | undefined = (override_cwd ?? undefined) ?? this._defaultCwdUri();
-		if (!cwd && !override_cwd) {
+	private async _createTerminal(opts: { threadId: string | null; cwd: string | null; isDefault: boolean }): Promise<AgentTerminal> {
+		await this.terminalService.whenConnected;
+		const cwd = opts.cwd ?? this._defaultCwdUri();
+		if (!cwd) {
 			throw new Error('Select a workspace to run shell commands. Use the workspace picker in the Agents window, or open a folder in the IDE.');
 		}
-
-		const options: ICreateTerminalOptions = {
+		const instance = await this.terminalService.createTerminal({
 			cwd,
 			location: TerminalLocation.Panel,
-			config: {
-				name: config && 'name' in config ? config.name : undefined,
-				forceShellIntegration: true,
-				...config,
-			},
+			// Transient: a window reload must not bring back terminals that no chat knows about.
+			config: { name: TERMINAL_NAME, forceShellIntegration: true, isTransient: true, env: NON_INTERACTIVE_ENV },
 			skipContributedProfileCheck: true,
+		});
+		const terminal: AgentTerminal = {
+			instance,
+			threadId: opts.threadId,
+			cwd: opts.cwd ?? this._defaultCwdUri()?.fsPath ?? null,
+			isDefault: opts.isDefault,
+			parser: new ShellMarkParser(),
+			ready: new DeferredPromise(),
+			reportsCommands: false,
+			run: undefined,
+			lastUsedAt: Date.now(),
+			disposed: false,
 		};
+		this.terminals.add(terminal);
 
-		return this.terminalService.createTerminal(options);
+		const onData = instance.onData(data => {
+			for (const mark of terminal.parser.push(data)) { this._onMark(terminal, mark); }
+		});
+		const onExit = instance.onExit(exit => this._onTerminalGone(terminal, typeof exit === 'number' ? exit : undefined));
+		const onDisposed = instance.onDisposed(() => {
+			onData.dispose(); onExit.dispose(); onDisposed.dispose();
+			this._onTerminalGone(terminal, instance.exitCode);
+		});
+
+		setTimeout(() => {
+			if (!terminal.parser.hasIntegration) { terminal.ready.complete(); }
+		}, INTEGRATION_WAIT_MS);
+		setTimeout(() => terminal.ready.complete(), FIRST_PROMPT_WAIT_MS);
+		return terminal;
+	}
+
+	private _onTerminalGone(terminal: AgentTerminal, exitCode: number | undefined): void {
+		if (terminal.disposed) { return; }
+		terminal.disposed = true;
+		this.terminals.delete(terminal);
+		terminal.ready.complete();
+		if (terminal.run) { this._finish(terminal.run, exitCode); }
+	}
+
+	private _onMark(terminal: AgentTerminal, mark: ShellMark): void {
+		const run = terminal.run;
+		switch (mark.type) {
+			case 'cwd':
+				terminal.cwd = mark.cwd;
+				return;
+			case 'promptReady':
+				terminal.reportsCommands = true;
+				terminal.ready.complete();
+				return;
+		}
+		if (!run?.dispatched) { return; }
+		switch (mark.type) {
+			case 'data':
+				run.lastDataAt = Date.now();
+				if (run.state === 'running') {
+					run.output.push(mark.data);
+				} else {
+					run.preamble = (run.preamble + mark.data).slice(-8_000);
+				}
+				this._runNotifyWatchers(run);
+				run.onData.forEach(listener => listener());
+				return;
+			case 'executed':
+				clearTimeout(run.continuationTimer);
+				run.state = 'running';
+				return;
+			case 'finished':
+				if (!run.canceled && mark.exitCode === undefined) {
+					// Nothing ran. The shell printed a syntax error, or the command was only a comment.
+					const message = renderTerminalOutput(run.preamble.slice(run.preamble.lastIndexOf('\x1b[?2004l') + 1).replace(/^\[\?2004l/, ''));
+					run.output.push(message);
+					this._finish(run, message ? 2 : 0);
+					return;
+				}
+				this._finish(run, mark.exitCode);
+				return;
+			case 'continuation':
+				run.continuationTimer ??= setTimeout(() => {
+					if (run.state !== 'pending') { return; }
+					run.canceled = true;
+					run.output.push('The command was not run: the shell is waiting for the rest of it. A quote, bracket or heredoc is not closed.');
+					void terminal.instance.sendText('\x03', false);
+					this._finish(run, 2);
+				}, 1_000);
+				return;
+		}
+	}
+
+	private _isIdle(terminal: AgentTerminal): boolean {
+		return !terminal.disposed && !terminal.run;
+	}
+
+	private _disposeTerminal(terminal: AgentTerminal): void {
+		const pid = terminal.instance.processId;
+		const wasBusy = !!terminal.run;
+		this._onTerminalGone(terminal, undefined);
+		if (!wasBusy || !pid || this.environmentService.remoteAuthority) { // remote processes are not ours to list
+			terminal.instance.dispose();
+			return;
+		}
+		// A busy terminal may run programs, or be a shell, that ignores the hang-up signal. End its children while
+		// they can still be found through it, close it, then make sure that the shell itself is gone.
+		const processes = this.mainProcessService.getChannel(PROCESS_TREE_CHANNEL);
+		void (async () => {
+			await raceTimeout(processes.call('killChildren', pid), 5_000).catch(() => { /* closing the terminal is the fallback */ });
+			terminal.instance.dispose();
+			await timeout(500);
+			await processes.call('kill', pid).catch(() => { /* already gone */ });
+		})();
+	}
+
+	private _pruneIdleTerminals(threadId: string | null): void {
+		if (threadId === null) { return; } // opened by the user from a code block
+		const idle = [...this.terminals].filter(terminal => terminal.threadId === threadId && this._isIdle(terminal)).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+		for (const terminal of idle.slice(MAX_IDLE_TERMINALS_PER_THREAD)) { this._disposeTerminal(terminal); }
+	}
+
+	// ---- runs ----------------------------------------------------------------------------
+
+	private _reserve(terminal: AgentTerminal, id: string): ShellRun {
+		const run: ShellRun = {
+			id, terminal, state: 'pending', exitCode: undefined, output: new HeadTailBuffer(HALF_BUFFER_CHARS), preamble: '', dispatched: false, continuationTimer: undefined,
+			finished: new DeferredPromise(), release: new DeferredPromise(), canceled: false, lastDataAt: Date.now(), watchers: [], onData: new Set(),
+		};
+		terminal.run = run;
+		terminal.lastUsedAt = Date.now();
+		this.runs.set(id, run);
+		for (const [oldId, old] of this.runs) {
+			if (this.runs.size <= MAX_REMEMBERED_RUNS) { break; }
+			if (old.state === 'finished') { this.runs.delete(oldId); }
+		}
+		return run;
+	}
+
+	private _finish(run: ShellRun, exitCode: number | undefined): void {
+		if (run.state === 'finished') { return; }
+		run.state = 'finished';
+		run.exitCode = exitCode;
+		clearTimeout(run.continuationTimer);
+		for (const watcher of run.watchers) {
+			if (watcher.timer) { this._checkWatcher(run, watcher); } // output that arrived just before the end
+		}
+		run.watchers = [];
+		if (run.terminal.run === run) {
+			run.terminal.run = undefined;
+			run.terminal.lastUsedAt = Date.now();
+		}
+		run.finished.complete();
+		this._pruneIdleTerminals(run.terminal.threadId);
 	}
 
 	createShell: ITerminalToolService['createShell'] = async ({ shellId, workingDirectory, threadId }) => {
-		await this.terminalService.whenConnected;
-		if (workingDirectory) void this._cleanupLegacyShellOutputFiles(URI.file(workingDirectory));
-		const config = { name: shellDisplayName(shellId), title: shellDisplayName(shellId) };
-		const terminal = await this._createTerminal({ cwd: workingDirectory, config });
+		const terminal = await this._createTerminal({ threadId: threadId ?? null, cwd: workingDirectory, isDefault: false });
+		this._reserve(terminal, shellId);
+		return { shellId, pid: terminal.instance.processId ?? null };
+	};
 
-		const shell: ShellInstance = {
-			id: shellId,
-			terminal,
-			workingDirectory,
-			threadId: threadId ?? null,
-			createdAt: Date.now(),
-			lastCommand: null,
-			lastExitCode: null,
-			pid: terminal.processId ?? null,
-			commandInFlight: false,
-			notifyWatchers: [],
-			commandFinishedDisposable: null,
-			outputBuffer: '',
-			onDataDisposable: null,
-			onExitDisposable: null,
-			abortWait: null,
-		};
+	getOrCreateShellForThread: ITerminalToolService['getOrCreateShellForThread'] = async ({ threadId, proposedShellId, workingDirectory, defaultDirectory }) => {
+		// The directory of a running shell cannot be changed from outside, and `cd <model path> && ...` would
+		// put untrusted text into the command. So reuse a shell that is already there, or open a new one there.
+		const idle = [...this.terminals].filter(terminal => terminal.threadId === threadId && this._isIdle(terminal));
+		const reusable = workingDirectory === null
+			? idle.find(terminal => terminal.isDefault)
+			: idle.find(terminal => terminal.cwd !== null && isEqual(terminal.cwd, workingDirectory, !isLinux));
+		if (reusable) {
+			this._reserve(reusable, proposedShellId);
+			return { shellId: proposedShellId, pid: reusable.instance.processId ?? null };
+		}
+		const terminal = await this._createTerminal({ threadId, cwd: workingDirectory ?? defaultDirectory, isDefault: workingDirectory === null });
+		this._reserve(terminal, proposedShellId);
+		return { shellId: proposedShellId, pid: terminal.instance.processId ?? null };
+	};
 
-		this.shellInstanceOfId[shellId] = shell;
-		this._ensureDataListener(shell);
+	private async _dispatch(run: ShellRun, command: string): Promise<void> {
+		const { terminal } = run;
+		await terminal.ready.p;
+		if (terminal.disposed || run.state === 'finished') { return; }
+		const supportsPaste = !!terminal.instance.xterm?.raw.modes.bracketedPasteMode;
+		const text = command.trimEnd();
+		run.dispatched = true;
+		run.lastDataAt = Date.now();
+		if (!terminal.reportsCommands) { run.state = 'running'; }
+		// Pasting keeps a multi-line command in one piece and stops tabs from triggering completion.
+		await terminal.instance.sendText(supportsPaste ? text : toSingleLineCommand(text, terminal.instance.shellType), true, supportsPaste);
+		if (!terminal.reportsCommands) { this._finishWhenPromptReturns(run); }
+	}
 
-		shell.onExitDisposable = terminal.onExit(() => {
-			if (shellId in this.shellInstanceOfId) {
-				this._disposeShellListeners(shell);
-				delete this.shellInstanceOfId[shellId];
-				for (const [tid, defaultId] of Object.entries(this.defaultShellIdByThread)) {
-					if (defaultId === shellId) {
-						delete this.defaultShellIdByThread[tid];
-					}
-				}
+	/** For shells without shell integration: the command is over when output stops at something that looks like a prompt. */
+	private _finishWhenPromptReturns(run: ShellRun): void {
+		const interval = setInterval(() => {
+			if (run.state === 'finished') {
+				clearInterval(interval);
+				return;
 			}
+			if (Date.now() - run.lastDataAt < 600) { return; }
+			const lines = run.output.render(MAX_TERMINAL_CHARS).split('\n');
+			const lastLine = lines[lines.length - 1];
+			if (lines.length > 1 && lastLine.length < 120 && /[$#%>❯]\s*$/.test(lastLine)) {
+				clearInterval(interval);
+				this._finish(run, undefined);
+			}
+		}, 200);
+	}
+
+	runShell: ITerminalToolService['runShell'] = async (shellId, command, { blockUntilMs }) => {
+		const run = this.runs.get(shellId);
+		if (!run) { throw new Error(`Shell with ID ${shellId} does not exist.`); }
+		const startedAt = Date.now();
+		const dispatched = this._dispatch(run, command);
+		if (blockUntilMs === 0) {
+			await dispatched;
+			return { kind: 'backgrounded', shellId, pid: run.terminal.instance.processId };
+		}
+		dispatched.catch(() => this._finish(run, undefined));
+
+		const outcome = await this._wait(run, blockUntilMs);
+		const durationMs = Date.now() - startedAt;
+		const result = await this.readShell(shellId);
+		const pid = run.terminal.instance.processId;
+		switch (outcome) {
+			case 'finished': return { kind: 'done', result, exitCode: run.exitCode, shellId, durationMs, pid };
+			case 'released': return { kind: 'backgrounded', result, shellId, durationMs, pid };
+			default: return { kind: 'timeout', result, shellId, durationMs, elapsedMs: durationMs, pid };
+		}
+	};
+
+	/** Wait for the command to finish, for `pattern`, for the user to release it, or for the deadline. */
+	private async _wait(run: ShellRun, blockUntilMs: number, pattern?: RegExp): Promise<'finished' | 'released' | 'matched' | 'timeout'> {
+		if (run.state === 'finished') { return 'finished'; }
+		if (run.release.isSettled) { run.release = new DeferredPromise(); }
+		return new Promise(resolve => {
+			const done = (outcome: 'finished' | 'released' | 'matched' | 'timeout') => {
+				clearTimeout(deadline);
+				clearInterval(question);
+				run.onData.delete(check);
+				resolve(outcome);
+			};
+			const check = () => {
+				if (pattern && this._match(run, pattern)) { done('matched'); }
+			};
+			const deadline = setTimeout(() => done('timeout'), blockUntilMs);
+			const question = setInterval(() => {
+				if (run.state === 'running' && Date.now() - run.lastDataAt > QUESTION_QUIET_MS && looksLikeInteractivePrompt(renderTerminalOutput(run.output.recent(2_000)))) { done('timeout'); }
+			}, 1_000);
+			run.finished.p.then(() => done('finished'));
+			run.release.p.then(() => done('released'));
+			run.onData.add(check);
+			check();
 		});
+	}
 
-		return { shellId, pid: shell.pid };
-	};
-
-	getOrCreateShellForThread: ITerminalToolService['getOrCreateShellForThread'] = async ({ threadId, proposedShellId, workingDirectory }) => {
-		// A PTY's cwd cannot be changed safely from outside the shell. Reuse only a
-		// shell that was created in the requested directory; otherwise create a new
-		// PTY rooted there. This avoids synthesizing `cd <model path> && ...`.
-		const idleShell = this._listShellsForThread(threadId).find(shell =>
-			!shell.commandInFlight && shell.workingDirectory === workingDirectory);
-		if (idleShell) {
-			this._refreshShellPid(idleShell);
-			return { shellId: idleShell.id, pid: idleShell.pid, created: false };
+	awaitShell: ITerminalToolService['awaitShell'] = async (shellId, threadId, { blockUntilMs, pattern, kill }) => {
+		const start = Date.now();
+		if (!shellId) {
+			// Sleep-only mode (matches Cursor's Await contract).
+			await new Promise<void>(resolve => {
+				const timer = setTimeout(resolve, blockUntilMs);
+				this.sleepRelease = () => { clearTimeout(timer); resolve(); };
+			});
+			this.sleepRelease = undefined;
+			return { kind: 'timeout', result: '', runningForMs: Date.now() - start, matchedPattern: false };
 		}
 
-		const created = await this.createShell({ shellId: proposedShellId, workingDirectory, threadId });
-		if (!this.defaultShellIdByThread[threadId]) {
-			this.defaultShellIdByThread[threadId] = proposedShellId;
+		const run = this.runs.get(shellId);
+		if (!run || !threadId || run.terminal.threadId !== threadId) {
+			return { kind: 'notfound', error: `Shell with id "${shellId}" does not exist.`, runningForMs: 0 };
 		}
-		return { shellId: created.shellId, pid: created.pid, created: true };
-	};
+		let regex: RegExp | undefined;
+		if (pattern) {
+			validateShellRegexPattern('pattern', pattern);
+			regex = new RegExp(pattern, 'm');
+		}
+		if (kill) {
+			this.interruptShell(shellId);
+			await raceTimeout(run.finished.p, INTERRUPT_GRACE_MS + 6_000);
+		}
 
-	focusShell: ITerminalToolService['focusShell'] = async (shellId) => {
-		const shell = this.shellInstanceOfId[shellId];
-		if (!shell) return;
-		this.terminalService.setActiveInstance(shell.terminal);
-		await this.terminalService.focusActiveInstance();
+		const outcome = await this._wait(run, blockUntilMs, regex);
+		const result = await this.readShell(shellId);
+		const runningForMs = Date.now() - start;
+		switch (outcome) {
+			case 'finished': return { kind: 'done', result, exitCode: run.exitCode, runningForMs, matchedPattern: !!regex && !!this._match(run, regex) };
+			case 'released': return { kind: 'backgrounded', result, runningForMs };
+			default: return { kind: 'timeout', result, runningForMs, matchedPattern: outcome === 'matched' };
+		}
 	};
 
 	readShell: ITerminalToolService['readShell'] = async (shellId) => {
-		const shell = this.shellInstanceOfId[shellId];
-		if (!shell) {
-			throw new Error(`Read Shell: Shell with ID ${shellId} does not exist.`);
+		const run = this.runs.get(shellId);
+		if (!run) { throw new Error(`Read Shell: Shell with ID ${shellId} does not exist.`); }
+		// Never write raw output into the repository: commands often print credentials.
+		if (isWindows && run.state === 'finished' && !run.terminal.disposed) {
+			// ConPTY repaints the screen with absolute cursor moves, which only a real terminal can follow.
+			const command = run.terminal.instance.capabilities.get(TerminalCapability.CommandDetection)?.commands.at(-1);
+			const text = run.terminal.run === undefined ? command?.getOutput() : undefined;
+			if (text) { return text.length <= MAX_TERMINAL_CHARS ? text.trimEnd() : run.output.render(MAX_TERMINAL_CHARS); }
 		}
-
-		if (!shell.terminal.xterm) {
-			return this._capOutput(removeAnsiEscapeCodes(shell.outputBuffer), shell.workingDirectory);
-		}
-
-		const lines: string[] = [];
-		for (const line of shell.terminal.xterm.getBufferReverseIterator()) {
-			lines.unshift(line);
-		}
-
-		const result = removeAnsiEscapeCodes(lines.join('\n'));
-		shell.outputBuffer = result;
-		return this._capOutput(result, shell.workingDirectory);
+		return run.output.render(MAX_TERMINAL_CHARS);
 	};
 
-	private async _capOutput(result: string, _workingDirectory?: string | null): Promise<string> {
-		if (result.length <= MAX_TERMINAL_CHARS) return result;
+	// ---- control -------------------------------------------------------------------------
 
-		const fullLen = result.length;
-		const half = MAX_TERMINAL_CHARS / 2;
-		const head = result.slice(0, half);
-		const tail = result.slice(result.length - half);
-
-		// Never spill raw terminal output into the repository: commands frequently
-		// print credentials and environment values. Keep a bounded in-memory view;
-		// users can redirect deliberately when they need a durable full log.
-		const note = `\n\n...[truncated ${fullLen - MAX_TERMINAL_CHARS} chars; full output was not persisted for security]...\n\n`;
-		return head + note + tail;
+	releaseShellWait(shellId: string | null | undefined): void {
+		if (shellId) {
+			this.runs.get(shellId)?.release.complete();
+		} else {
+			this.sleepRelease?.();
+		}
 	}
+
+	interruptShell(shellId: string): void {
+		const run = this.runs.get(shellId);
+		if (!run || run.state === 'finished' || run.canceled) { return; }
+		run.canceled = true;
+		if (!run.dispatched) {
+			this._finish(run, undefined); // the command has not been sent and never will be
+			return;
+		}
+		void (async () => {
+			for (let attempt = 0; attempt < 2 && run.state !== 'finished'; attempt++) {
+				await run.terminal.instance.sendText('\x03', false);
+				await raceTimeout(run.finished.p, INTERRUPT_GRACE_MS / 2);
+			}
+			if (run.state !== 'finished') { this._disposeTerminal(run.terminal); }
+		})();
+	}
+
+	async killShell(shellId: string): Promise<void> {
+		const run = this.runs.get(shellId);
+		if (run && !run.terminal.disposed) { this._disposeTerminal(run.terminal); }
+	}
+
+	async killShellsForThread(threadId: string): Promise<void> {
+		for (const terminal of [...this.terminals]) {
+			if (terminal.threadId === threadId) { this._disposeTerminal(terminal); }
+		}
+		for (const [id, run] of this.runs) {
+			if (run.terminal.threadId === threadId) { this.runs.delete(id); }
+		}
+	}
+
+	focusShell: ITerminalToolService['focusShell'] = async (shellId) => {
+		const terminal = this.runs.get(shellId)?.terminal;
+		if (!terminal || terminal.disposed) { return; }
+		this.terminalService.setActiveInstance(terminal.instance);
+		await this.terminalService.focusActiveInstance();
+	};
+
+	// ---- pattern matching ----------------------------------------------------------------
+
+	private _match(run: ShellRun, pattern: RegExp): RegExpExecArray | null {
+		// Validation admits only linear-time patterns. The window bounds the work for chatty commands.
+		return pattern.exec(renderTerminalOutput(run.output.recent(PATTERN_WINDOW_CHARS)));
+	}
+
+	private _runNotifyWatchers(run: ShellRun): void {
+		for (const watcher of run.watchers) {
+			// One check per 250ms, not one per chunk.
+			watcher.timer ??= setTimeout(() => this._checkWatcher(run, watcher), 250);
+		}
+	}
+
+	private _checkWatcher(run: ShellRun, watcher: NotifyWatcher): void {
+		if (watcher.timer) { clearTimeout(watcher.timer); }
+		watcher.timer = null;
+		const match = this._match(run, watcher.pattern);
+		if (!match || Date.now() - watcher.lastFiredAt < watcher.debounceMs || match[0] === watcher.lastMatchedText) { return; }
+		watcher.lastFiredAt = Date.now();
+		watcher.lastMatchedText = match[0];
+		watcher.onMatch(match[0]);
+	}
+
+	addNotifyWatcher: ITerminalToolService['addNotifyWatcher'] = (shellId, w) => {
+		const run = this.runs.get(shellId);
+		if (!run) { return Disposable.None; }
+		validateShellRegexPattern('notify_on_output.pattern', w.pattern);
+		const watcher: NotifyWatcher = { pattern: new RegExp(w.pattern, 'm'), debounceMs: w.debounceMs, onMatch: w.onMatch, lastFiredAt: 0, timer: null, lastMatchedText: '' };
+		run.watchers.push(watcher);
+		return toDisposable(() => {
+			if (watcher.timer) { clearTimeout(watcher.timer); }
+			run.watchers = run.watchers.filter(other => other !== watcher);
+		});
+	};
 
 	/** Best-effort migration cleanup for plaintext files written by older builds. */
 	private async _cleanupLegacyShellOutputFiles(folder: URI): Promise<void> {
+		await timeout(5_000); // not worth slowing down startup
 		const historyDir = URI.joinPath(folder, '.orbit', 'history');
 		try {
 			await assertNoWorkspaceSymlinkTraversal(historyDir, [folder], uri => this.fileService.stat(uri));
@@ -375,579 +593,10 @@ export class TerminalToolService extends Disposable implements ITerminalToolServ
 		} catch { /* directory is normally absent */ }
 	}
 
-	private _ensureDataListener(shell: ShellInstance): void {
-		if (shell.onDataDisposable) return;
-
-		shell.onDataDisposable = shell.terminal.onData((chunk) => {
-			shell.outputBuffer += chunk;
-			if (shell.outputBuffer.length > MAX_TERMINAL_CHARS * 2) {
-				shell.outputBuffer = shell.outputBuffer.slice(-MAX_TERMINAL_CHARS);
-			}
-			this._runNotifyWatchers(shell);
-		});
+	override dispose(): void {
+		for (const terminal of [...this.terminals]) { this._onTerminalGone(terminal, undefined); }
+		super.dispose();
 	}
-
-	private _getBufferText(shell: ShellInstance): string {
-		return removeAnsiEscapeCodes(shell.outputBuffer);
-	}
-
-	private _matchPatternInBuffer(text: string, regex: RegExp): RegExpMatchArray | null {
-		// Validation admits only a bounded linear-time subset. Capping the searched
-		// suffix is an additional fixed upper bound for high-volume terminals.
-		return text.slice(-32_768).match(regex);
-	}
-
-	/** Returns the last non-empty line of `text` (trailing whitespace trimmed). */
-	private _lastNonEmptyLine(text: string): string {
-		const lines = text.split('\n');
-		for (let i = lines.length - 1; i >= 0; i--) {
-			const line = lines[i].replace(/\s+$/, '');
-			if (line.trim().length > 0) {
-				return line;
-			}
-		}
-		return '';
-	}
-
-	/**
-	 * Best-effort idle-prompt detector used when shell-integration command
-	 * detection is unavailable (cmdCap === null). Polls the output buffer and
-	 * invokes `onIdle` once when the terminal appears to have returned to an
-	 * idle prompt: the buffer has grown past `preSendLen` (so the command was
-	 * actually sent), output has been stable for a short quiescence window, and
-	 * the last non-empty line is a short prompt ending in `$`, `#`, `%`, or `>`.
-	 * Returns a stop function. This is a fallback only — the common path uses
-	 * `onCommandFinished` from the command-detection capability.
-	 */
-	private _pollForIdle(shell: ShellInstance, preSendLen: number, onIdle: () => void): () => void {
-		let lastLen = shell.outputBuffer.length;
-		let lastChangeAt = Date.now();
-		const interval = mainWindow.setInterval(() => {
-			const len = shell.outputBuffer.length;
-			if (len !== lastLen) {
-				lastLen = len;
-				lastChangeAt = Date.now();
-				return;
-			}
-			if (Date.now() - lastChangeAt < 400) {
-				return;
-			}
-			const text = this._getBufferText(shell);
-			if (text.length <= preSendLen) {
-				return;
-			}
-			const lastLine = this._lastNonEmptyLine(text);
-			if (!lastLine || lastLine.length >= 60) {
-				return;
-			}
-			if (!/[\$#%>]\s*$/.test(lastLine)) {
-				return;
-			}
-			mainWindow.clearInterval(interval);
-			onIdle();
-		}, 200);
-		return () => mainWindow.clearInterval(interval);
-	}
-
-	/**
-	 * Arm a one-shot listener that resets `commandInFlight` to false when the
-	 * command that started at/after `commandSentAt` finishes. Used after a
-	 * runShell timeout / release-to-background and after a backgrounded send, so
-	 * the shell becomes reusable again instead of being permanently stuck "in
-	 * flight" — which would force a brand-new terminal to be created for every
-	 * subsequent command (C2/C4 fix). Replaces any previously armed reset
-	 * listener on the same shell.
-	 */
-	private _armCommandInFlightReset(
-		shell: ShellInstance,
-		commandSentAt: number,
-		cmdCap: ITerminalCapabilityImplMap[TerminalCapability.CommandDetection] | undefined,
-	): void {
-		shell.commandFinishedDisposable?.dispose();
-		shell.commandFinishedDisposable = null;
-
-		if (cmdCap) {
-			// M2 fix: if our command already finished (e.g. during the capability
-			// wait in the backgrounded path), reset immediately instead of
-			// waiting for an event that will never fire.
-			const alreadyFinished = cmdCap.commands.some(c => c.timestamp >= commandSentAt);
-			if (alreadyFinished) {
-				shell.commandInFlight = false;
-				return;
-			}
-			const l = cmdCap.onCommandFinished(cmd => {
-				// Only reset for the command we sent (timestamp >= commandSentAt);
-				// ignore stale commands from prior backgrounded runs.
-				if (cmd.timestamp < commandSentAt) {
-					return;
-				}
-				shell.commandInFlight = false;
-				l.dispose();
-				shell.commandFinishedDisposable = null;
-			});
-			shell.commandFinishedDisposable = l;
-		} else {
-			// No command detection: fall back to idle-prompt polling. Add a
-			// safety cap so the shell is never permanently stuck "in flight" in
-			// environments where the prompt is not echoed into the buffer.
-			let settled = false;
-			const stop = this._pollForIdle(shell, 0, () => {
-				settled = true;
-				shell.commandInFlight = false;
-			});
-			const safety = setTimeout(() => {
-				if (settled) {
-					return;
-				}
-				stop();
-				shell.commandInFlight = false;
-			}, 30_000);
-			shell.commandFinishedDisposable = {
-				dispose: () => {
-					stop();
-					clearTimeout(safety);
-				},
-			};
-		}
-	}
-
-	private _runNotifyWatchers(shell: ShellInstance): void {
-		const text = this._getBufferText(shell);
-		for (const watcher of shell.notifyWatchers) {
-			const match = this._matchPatternInBuffer(text, watcher.pattern);
-			if (!match) continue;
-
-			watcher.lastMatchedText = match[0];
-
-			if (watcher.timer) {
-				clearTimeout(watcher.timer);
-			}
-
-			watcher.timer = setTimeout(() => {
-				watcher.timer = null;
-				const now = Date.now();
-				if (now - watcher.lastFiredAt < watcher.debounceMs) return;
-				watcher.lastFiredAt = now;
-				watcher.onMatch(watcher.lastMatchedText);
-			}, watcher.debounceMs);
-		}
-	}
-
-	addNotifyWatcher(shellId: string, w: { pattern: string; debounceMs: number; reason: string; onMatch: (m: string) => void }): IDisposable {
-		const shell = this.shellInstanceOfId[shellId];
-		if (!shell) {
-			return Disposable.None;
-		}
-
-		validateShellRegexPattern('notify_on_output.pattern', w.pattern);
-		const watcher: NotifyWatcher = {
-			pattern: new RegExp(w.pattern, 'm'),
-			debounceMs: w.debounceMs,
-			reason: w.reason,
-			onMatch: w.onMatch,
-			lastFiredAt: 0,
-			timer: null,
-			lastMatchedText: '',
-		};
-		shell.notifyWatchers.push(watcher);
-		this._runNotifyWatchers(shell);
-
-		return toDisposable(() => {
-			const idx = shell.notifyWatchers.indexOf(watcher);
-			if (idx >= 0) {
-				if (watcher.timer) clearTimeout(watcher.timer);
-				shell.notifyWatchers.splice(idx, 1);
-			}
-		});
-	}
-
-	private async _waitForCommandDetectionCapability(terminal: ITerminalInstance) {
-		const cmdCap = terminal.capabilities.get(TerminalCapability.CommandDetection);
-		if (cmdCap) return cmdCap;
-
-		const disposables: IDisposable[] = [];
-
-		const waitTimeout = timeout(10_000);
-		const waitForCapability = new Promise<ITerminalCapabilityImplMap[TerminalCapability.CommandDetection]>((res) => {
-			disposables.push(
-				terminal.capabilities.onDidAddCapability((e) => {
-					if (e.id === TerminalCapability.CommandDetection) res(e.capability);
-				})
-			);
-		});
-
-		const capability = await Promise.any([waitTimeout, waitForCapability])
-			.finally(() => { disposables.forEach((d) => d.dispose()); });
-
-		return capability ?? undefined;
-	}
-
-	runShell: ITerminalToolService['runShell'] = async (shellId, command, opts) => {
-		await this.terminalService.whenConnected;
-
-		const shell = this.shellInstanceOfId[shellId];
-		if (!shell) {
-			throw new Error(`Shell with ID ${shellId} does not exist.`);
-		}
-
-		this._ensureDataListener(shell);
-		shell.lastCommand = command;
-		// Each shell is created directly in its immutable working directory, so the
-		// model command never needs a synthesized `cd` prefix.
-		shell.commandInFlight = true;
-		this._refreshShellPid(shell);
-		const startedAt = Date.now();
-
-		// Backgrounded fire-and-forget path (block_until_ms === 0).
-		if (opts.blockUntilMs === 0) {
-			const commandSentAt = Date.now();
-			await shell.terminal.sendText(command, true);
-			opts.onDispatched?.();
-			// Arm a persistent listener that resets commandInFlight when the
-			// backgrounded command eventually completes. Without this, the shell
-			// stays permanently marked "in flight" and a brand-new terminal is
-			// created for every subsequent command. _armCommandInFlightReset also
-			// handles the M2 race where the command already finished during the
-			// capability wait (it checks cmdCap.commands for an already-finished
-			// entry instead of waiting for an event that will never fire).
-			void (async () => {
-				try {
-					const cap = await this._waitForCommandDetectionCapability(shell.terminal);
-					this._armCommandInFlightReset(shell, commandSentAt, cap ?? undefined);
-				} catch {
-					this._armCommandInFlightReset(shell, commandSentAt, undefined);
-				}
-			})();
-			return {
-				kind: 'backgrounded',
-				shellId,
-				pid: shell.pid ?? undefined,
-			};
-		}
-
-		const disposables: IDisposable[] = [];
-		let resolveReason: 'done' | 'timeout' | 'background' | undefined;
-		let exitCode = 0;
-		let cmdOutput = '';
-		let shellExited = false;
-		let commandSentAt = 0;
-
-		const cmdCap = await this._waitForCommandDetectionCapability(shell.terminal);
-
-		// If the terminal exited or was killed during the capability wait, abort
-		// early instead of sending text into a dead terminal.
-		if (!(shellId in this.shellInstanceOfId)) {
-			return {
-				kind: 'done',
-				result: await this._capOutput(this._getBufferText(shell), shell.workingDirectory),
-				exitCode: shell.lastExitCode ?? 0,
-				shellId,
-				durationMs: Date.now() - startedAt,
-			};
-		}
-
-		const waitUntilDone = new Promise<void>((resolve) => {
-			if (cmdCap) {
-				// M1 fix: only resolve for the command we actually sent
-				// (timestamp >= commandSentAt). Without this guard, a stale or
-				// prior backgrounded command finishing on the same terminal would
-				// resolve this promise with the wrong exit code and output.
-				const l = cmdCap.onCommandFinished(cmd => {
-					if (commandSentAt === 0 || cmd.timestamp < commandSentAt) return;
-					if (resolveReason) return;
-					resolveReason = 'done';
-					exitCode = cmd.exitCode ?? 0;
-					cmdOutput = cmd.getOutput() ?? '';
-					shell.lastExitCode = exitCode;
-					shell.commandInFlight = false;
-					l.dispose();
-					resolve();
-				});
-				disposables.push(l);
-			} else {
-				// C1 fix: no command detection available. Poll the buffer for a
-				// returned shell prompt so a fast command does not always wait
-				// the full block_until_ms timeout.
-				const preSendLen = shell.outputBuffer.length;
-				const stop = this._pollForIdle(shell, preSendLen, () => {
-					if (resolveReason) return;
-					resolveReason = 'done';
-					exitCode = shell.lastExitCode ?? 0;
-					shell.lastExitCode = exitCode;
-					shell.commandInFlight = false;
-					resolve();
-				});
-				disposables.push({ dispose: stop });
-			}
-		});
-
-		const waitUntilTimeout = new Promise<void>((resolve) => {
-			const timer = setTimeout(() => {
-				if (resolveReason) return;
-				resolveReason = 'timeout';
-				resolve();
-			}, opts.blockUntilMs);
-			shell.waitRelease = () => {
-				if (resolveReason) return;
-				resolveReason = 'background';
-				clearTimeout(timer);
-				resolve();
-			};
-		});
-
-		// M3 fix: if the terminal exits or is killed mid-wait, resolve as 'done'
-		// instead of hanging until the block_until_ms timeout. `abortWait` is
-		// also invoked by `_disposeShellListeners` (covers explicit killShell).
-		let resolveExit: () => void = () => {};
-		const exitPromise = new Promise<void>((resolve) => { resolveExit = resolve; });
-		shell.abortWait = () => {
-			if (resolveReason) return;
-			resolveReason = 'done';
-			exitCode = shell.lastExitCode ?? 0;
-			shellExited = true;
-			shell.commandInFlight = false;
-			resolveExit();
-		};
-
-		commandSentAt = Date.now();
-		await shell.terminal.sendText(command, true);
-		opts.onDispatched?.();
-		this.terminalService.setActiveInstance(shell.terminal);
-
-		const readResult = async (): Promise<string> => {
-			if (shellExited || !(shellId in this.shellInstanceOfId)) {
-				return this._getBufferText(shell);
-			}
-			try {
-				return await this.readShell(shellId);
-			} catch {
-				return this._getBufferText(shell);
-			}
-		};
-
-		try {
-			await Promise.race([waitUntilDone, waitUntilTimeout, exitPromise]);
-		} finally {
-			disposables.forEach(d => d.dispose());
-			shell.waitRelease = undefined;
-			shell.abortWait = null;
-		}
-
-		const durationMs = Date.now() - startedAt;
-
-		if (resolveReason === 'done') {
-			const result = removeAnsiEscapeCodes(cmdOutput ? cmdOutput : await readResult());
-			return { kind: 'done', result: await this._capOutput(result, shell.workingDirectory), exitCode, shellId, durationMs };
-		}
-
-		// C2 fix: the command is still running (timeout or released to
-		// background). Arm a persistent listener that resets commandInFlight
-		// when the command eventually completes, so the shell becomes reusable
-		// again instead of being permanently stuck "in flight".
-		this._armCommandInFlightReset(shell, commandSentAt, cmdCap);
-
-		const result = removeAnsiEscapeCodes(await readResult());
-
-		if (resolveReason === 'background') {
-			return {
-				kind: 'backgrounded',
-				result: await this._capOutput(result, shell.workingDirectory),
-				shellId,
-				durationMs,
-				pid: shell.pid ?? undefined,
-			};
-		}
-
-		return {
-			kind: 'timeout',
-			result: await this._capOutput(result, shell.workingDirectory),
-			shellId,
-			durationMs,
-			elapsedMs: opts.blockUntilMs,
-		};
-	};
-
-	awaitShell: ITerminalToolService['awaitShell'] = async (shellId, threadId, opts) => {
-		const start = Date.now();
-
-		// Sleep-only mode when no shell_id (matches Cursor Await contract)
-		if (!shellId) {
-			if (opts.blockUntilMs === 0) {
-				return { kind: 'timeout', result: '', runningForMs: 0, matchedPattern: false };
-			}
-			await new Promise<void>((resolve) => {
-				const timer = setTimeout(() => resolve(), opts.blockUntilMs);
-				this._sleepWaitRelease = () => {
-					clearTimeout(timer);
-					resolve();
-				};
-			}).finally(() => {
-				this._sleepWaitRelease = undefined;
-			});
-			return { kind: 'timeout', result: '', runningForMs: Date.now() - start, matchedPattern: false };
-		}
-
-		const shell = this.shellInstanceOfId[shellId];
-		if (!shell || !threadId || shell.threadId !== threadId) {
-			return {
-				kind: 'notfound',
-				error: `Shell with id "${shellId}" does not exist.`,
-				runningForMs: 0,
-			};
-		}
-
-		if (opts.blockUntilMs === 0) {
-			const result = await this.readShell(shellId);
-			return {
-				kind: 'timeout',
-				result,
-				runningForMs: 0,
-				matchedPattern: false,
-			};
-		}
-
-		let patternMatched = false;
-		let exitCode: number | undefined;
-		let resolveReason: 'done' | 'timeout' | 'background' | 'pattern' | undefined;
-		let shellExited = false;
-		// The pattern is validated (ReDoS + compile check) in validateAwaitShellParams
-		// before reaching here; this try/catch is defense-in-depth so any residual
-		// invalid pattern surfaces as a clean tool error rather than a raw throw.
-		let regex: RegExp | undefined;
-		if (opts.pattern) {
-			try {
-				validateShellRegexPattern('pattern', opts.pattern);
-				regex = new RegExp(opts.pattern, 'm');
-			} catch (e) {
-				throw new Error(`AwaitShell: invalid pattern regular expression. ${e instanceof Error ? e.message : String(e)}`);
-			}
-		}
-
-		const checkBufferForPattern = (): boolean => {
-			if (!regex) return false;
-			const text = this._getBufferText(shell);
-			const m = this._matchPatternInBuffer(text, regex);
-			if (m) {
-				patternMatched = true;
-				return true;
-			}
-			return false;
-		};
-
-		if (checkBufferForPattern()) {
-			const result = await this.readShell(shellId);
-			return { kind: 'timeout', result, runningForMs: Date.now() - start, matchedPattern: true };
-		}
-
-		const disposables: IDisposable[] = [];
-
-		const patternPromise = new Promise<void>((resolve) => {
-			if (!regex) {
-				return;
-			}
-			const onData = shell.terminal.onData(() => {
-				if (checkBufferForPattern()) {
-					resolveReason = 'pattern';
-					onData.dispose();
-					resolve();
-				}
-			});
-			disposables.push(onData);
-		});
-
-		const cmdCap = await this._waitForCommandDetectionCapability(shell.terminal);
-		const donePromise = new Promise<void>((resolve) => {
-			if (cmdCap) {
-				const l = cmdCap.onCommandFinished(cmd => {
-					if (resolveReason) return;
-					resolveReason = 'done';
-					exitCode = cmd.exitCode ?? 0;
-					shell.lastExitCode = exitCode;
-					shell.commandInFlight = false;
-					l.dispose();
-					resolve();
-				});
-				disposables.push(l);
-			} else if (shell.commandInFlight) {
-				// C3 fix: no command detection, but a command is in flight. Poll
-				// for a returned prompt so a command that finishes before the
-				// timeout does not force a full block_until_ms wait.
-				const preSendLen = shell.outputBuffer.length;
-				const stop = this._pollForIdle(shell, preSendLen, () => {
-					if (resolveReason) return;
-					resolveReason = 'done';
-					exitCode = shell.lastExitCode ?? 0;
-					shell.commandInFlight = false;
-					resolve();
-				});
-				disposables.push({ dispose: stop });
-			}
-			// else: no command detection and no command in flight — there is
-			// nothing to await for completion; let pattern/timeout resolve.
-		});
-
-		const timeoutPromise = new Promise<void>((resolve) => {
-			const timer = setTimeout(() => {
-				if (resolveReason) return;
-				resolveReason = 'timeout';
-				resolve();
-			}, opts.blockUntilMs);
-			shell.waitRelease = () => {
-				if (resolveReason) return;
-				// C5 fix: this is an intentional release to background (via
-				// releaseShellWait), not a genuine timeout. Distinguish it so the
-				// caller/UI can tell the two apart.
-				resolveReason = 'background';
-				clearTimeout(timer);
-				resolve();
-			};
-		});
-
-		// M3 fix: resolve as 'done' if the terminal exits or is killed mid-wait.
-		let resolveExit: () => void = () => {};
-		const exitPromise = new Promise<void>((resolve) => { resolveExit = resolve; });
-		shell.abortWait = () => {
-			if (resolveReason) return;
-			resolveReason = 'done';
-			exitCode = shell.lastExitCode ?? 0;
-			shellExited = true;
-			shell.commandInFlight = false;
-			resolveExit();
-		};
-
-		try {
-			await Promise.race([patternPromise, donePromise, timeoutPromise, exitPromise]);
-		} finally {
-			disposables.forEach(d => d.dispose());
-			shell.waitRelease = undefined;
-			shell.abortWait = null;
-		}
-
-		const readResult = async (): Promise<string> => {
-			if (shellExited || !(shellId in this.shellInstanceOfId)) {
-				return this._getBufferText(shell);
-			}
-			try {
-				return await this.readShell(shellId);
-			} catch {
-				return this._getBufferText(shell);
-			}
-		};
-
-		const runningForMs = Date.now() - start;
-		const result = await readResult();
-
-		if (patternMatched) {
-			return { kind: 'timeout', result, runningForMs, matchedPattern: true };
-		}
-		if (resolveReason === 'done') {
-			return { kind: 'done', result, exitCode: exitCode ?? 0, runningForMs };
-		}
-		if (resolveReason === 'background') {
-			return { kind: 'backgrounded', result, runningForMs };
-		}
-		return { kind: 'timeout', result, runningForMs, matchedPattern: false };
-	};
 }
 
 registerSingleton(ITerminalToolService, TerminalToolService, InstantiationType.Delayed);

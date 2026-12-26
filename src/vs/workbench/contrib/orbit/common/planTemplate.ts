@@ -10,11 +10,10 @@
  * stored as Markdown with YAML frontmatter in .void/plans/
  */
 
-import { PlanTodoItem as TodoItem } from './toolsServiceTypes.js';
-import { generateUuid } from '../../../../base/common/uuid.js';
+import type { PlanTodoItem as TodoItem } from './toolsServiceTypes.js';
 
 // Re-export TodoItem for convenience
-export { TodoItem };
+export type { TodoItem };
 
 /** Completed checklist marker (U+2713). Escaped in source for production minify ASCII checks. */
 const COMPLETED_TODO_MARKER = '\u2713';
@@ -161,7 +160,7 @@ export function unescapeYamlString(value: string): string {
 /**
  * Returns the start/end indices of a section's content within the full plan file.
  */
-function getSectionContentBounds(content: string, sectionName: PlanSection): { start: number; end: number } | null {
+export function getSectionContentBounds(content: string, sectionName: PlanSection): { start: number; end: number } | null {
 	const marker = PLAN_SECTION_MARKERS[sectionName];
 	const markerIndex = content.indexOf(marker);
 	if (markerIndex === -1) {
@@ -358,7 +357,7 @@ export function updatePlanSection(currentContent: string, sectionName: PlanSecti
 /**
  * Updates the 'updated' timestamp in the frontmatter
  */
-function updateFrontmatterTimestamp(content: string): string {
+export function updateFrontmatterTimestamp(content: string): string {
 	const newTimestamp = new Date().toISOString();
 	const re = /^(---\n[\s\S]*?)updated:\s*[^\n]*(\n[\s\S]*?---)/;
 	if (re.test(content)) {
@@ -849,57 +848,6 @@ export function todosToNumberedMarkdown(todos: { id: string; content: string; st
 	}).join('\n');
 }
 
-type PlanChecklistTodo = { id: string; content: string; status: 'pending' | 'in_progress' | 'completed' | 'cancelled' };
-
-function parseChecklistTodosFromContent(content: string): PlanChecklistTodo[] {
-	const parsed = parsePlanFile(content);
-	const checklistContent = parsed.sections.checklist;
-	let todos = parseNumberedTodoMarkdown(checklistContent);
-	if (todos.length === 0) {
-		todos = parseTodosFromMarkdown(checklistContent || content).map(t => ({
-			id: t.id,
-			content: t.content,
-			status: 'pending' as const,
-		}));
-	}
-	return todos;
-}
-
-/** Replaces the checklist section with an updated numbered todo list. */
-export function updatePlanChecklistInContent(
-	content: string,
-	todos: PlanChecklistTodo[],
-): string {
-	const todosMarkdown = todosToNumberedMarkdown(todos);
-	return updatePlanSection(content, 'checklist', todosMarkdown);
-}
-
-/** Toggles a checklist item between pending and completed. */
-export function togglePlanChecklistTodoStatus(content: string, todoId: string): string {
-	const todos = parseChecklistTodosFromContent(content);
-	const idx = todos.findIndex(t => t.id === todoId);
-	if (idx === -1) {
-		return content;
-	}
-	const current = todos[idx];
-	todos[idx] = {
-		...current,
-		status: current.status === 'completed' ? 'pending' : 'completed',
-	};
-	return updatePlanChecklistInContent(content, todos);
-}
-
-/** Appends a new pending todo to the checklist. */
-export function addPlanChecklistTodo(content: string, todoContent: string, id?: string): string {
-	const todos = parseChecklistTodosFromContent(content);
-	todos.push({
-		id: id || generateUuid(),
-		content: todoContent.trim(),
-		status: 'pending',
-	});
-	return updatePlanChecklistInContent(content, todos);
-}
-
 /**
  * Builds a stable, content-derived todo id for checklist entries that lack an
  * explicit `<!-- id: -->` comment. The id is `todo-` + a slug of the content +
@@ -909,7 +857,7 @@ export function addPlanChecklistTodo(content: string, todoContent: string, id?: 
  * Duplicate contents are disambiguated with a `-{n}` suffix so each todo still
  * gets a unique id (validated downstream by {@link validateTodos}).
  */
-function deriveStableTodoId(content: string, usedIds: Set<string>): string {
+export function deriveStableTodoId(content: string, usedIds: Set<string>): string {
 	const slug = content
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, '-')

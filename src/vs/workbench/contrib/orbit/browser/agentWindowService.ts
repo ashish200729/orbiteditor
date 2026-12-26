@@ -13,6 +13,8 @@ import { ThemeIcon } from '../../../../base/common/themables.js';
 import { IRectangle, hasNativeTitlebar, getTitleBarStyle } from '../../../../platform/window/common/window.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+import { ServiceCollection } from '../../../../platform/instantiation/common/serviceCollection.js';
+import { IEditorProgressService, IProgressRunner } from '../../../../platform/progress/common/progress.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { INativeHostService } from '../../../../platform/native/common/native.js';
@@ -26,16 +28,22 @@ import { AuxiliaryWindowMode, IAuxiliaryWindow, IAuxiliaryWindowService } from '
 import { ILifecycleService } from '../../../services/lifecycle/common/lifecycle.js';
 import { ServicesAccessor } from '../../../../editor/browser/editorExtensions.js';
 import { isMacintosh, isWindows, isLinux } from '../../../../base/common/platform.js';
+import { getThreadTitle } from '../common/agentHistoryListHelpers.js';
 import { IChatThreadService } from './chatThreadService.js';
 import { IAgentWindowTerminalStore } from './agentWindowTerminalStore.js';
 import { IAgentProjectWorkspaceService } from './agentProjectWorkspaceService.js';
 import { ipcRenderer } from '../../../../base/parts/sandbox/electron-sandbox/globals.js';
-import { BROWSER_AUTOMATION_IPC_CHANNELS, IBrowserViewService } from '../../../../platform/browserView/common/browserView.js';
-import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js';
-import { ProxyChannel } from '../../../../base/parts/ipc/common/ipc.js';
-import { IAgentWindowService, type WorkspacePanelKind, type WorkspacePanelRequest } from './agentWindowService.interface.js';
+import { BROWSER_AUTOMATION_IPC_CHANNELS } from '../../../../platform/browserView/common/browserView.js';
+import { AgentWindowCommand, AgentWindowFocusedContext, IAgentWindowService, type WorkspacePanelKind, type WorkspacePanelRequest } from './agentWindowService.interface.js';
+import { IContextKey, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
+import { ICommandService } from '../../../../platform/commands/common/commands.js';
+import { showNotificationsInAgentWindow } from './agentWindowNotifications.js';
+import { agentWindowTitle } from '../common/agentAttention.js';
+import { compareThreadsByOrdering, groupThreads, parseAgentHistoryListPrefs } from '../common/agentHistoryListHelpers.js';
+import { filterThreadsByWorkspaceId, getProjectId } from '../common/agentWorkspaceHelpers.js';
+import { AGENT_HISTORY_LIST_PREFS_STORAGE_KEY } from '../common/storageKeys.js';
 
-export { IAgentWindowService, type WorkspacePanelKind, type WorkspacePanelRequest } from './agentWindowService.interface.js';
+export { AgentWindowCommand, AgentWindowFocusedContext, IAgentWindowService, type WorkspacePanelKind, type WorkspacePanelRequest } from './agentWindowService.interface.js';
 
 // ---------------------------------------------------------------------------
 // Storage keys
@@ -151,7 +159,21 @@ function shouldBlockCommandInAgentWindow(commandId: string | null | undefined): 
 	return false;
 }
 
-const DEFAULT_BOUNDS: Partial<IRectangle> = { width: 1100, height: 760 };
+/**
+ * Code editors get IEditorProgressService from the editor group or view pane that hosts them; there is
+ * no global one. This window has neither, so without this every chat code block and diff logs
+ * "CodeActionController depends on UNKNOWN service editorProgressService" and loses its code actions.
+ */
+const NO_PROGRESS: IProgressRunner = { total() { }, worked() { }, done() { } };
+const noEditorProgressService: IEditorProgressService = {
+	_serviceBrand: undefined,
+	show: () => NO_PROGRESS,
+	showWhile: async promise => { await promise; },
+};
+
+const DEFAULT_BOUNDS = { width: 1200, height: 800 };
+/** The chat keeps at least this much; the side columns give way first. */
+const MAIN_MIN = 420;
 const SIDEBAR_MIN = 200;
 const SIDEBAR_MAX = 460;
 const SIDEBAR_DEFAULT = 280;
@@ -224,6 +246,9 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 	private sidebarToggleAltEl: HTMLButtonElement | undefined;
 	private workspaceToggleEl: HTMLButtonElement | undefined;
 	private chatTitleEl: HTMLElement | undefined;
+	private worktreeEl: HTMLButtonElement | undefined;
+	private attentionCount = 0;
+	private readonly focusedContext: IContextKey<boolean>;
 
 	constructor(
 		@IAuxiliaryWindowService private readonly auxiliaryWindowService: IAuxiliaryWindowService,
@@ -235,12 +260,14 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 		@IKeybindingService private readonly keybindingService: IKeybindingService,
 		@ILogService private readonly logService: ILogService,
 		@IChatThreadService private readonly chatThreadService: IChatThreadService,
-		@IMainProcessService private readonly mainProcessService: IMainProcessService,
 		@IAgentWindowTerminalStore private readonly terminalStore: IAgentWindowTerminalStore,
 		@IAgentProjectWorkspaceService private readonly agentProjectWorkspaceService: IAgentProjectWorkspaceService,
 		@IFileService private readonly fileService: IFileService,
+		@ICommandService private readonly commandService: ICommandService,
+		@IContextKeyService contextKeyService: IContextKeyService,
 	) {
 		super();
+		this.focusedContext = AgentWindowFocusedContext.bindTo(contextKeyService);
 
 		this._register(this.lifecycleService.onWillShutdown(() => this.closeWindow()));
 	}
@@ -382,7 +409,10 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 			}
 
 			this.updateWindowTitle();
-			disposables.add(this.agentProjectWorkspaceService.onDidChangeState(() => this.updateWindowTitle()));
+			disposables.add(this.agentProjectWorkspaceService.onDidChangeState(() => {
+				this.updateWindowTitle();
+				this.updateWorktreeBadge();
+			}));
 
 			// CRITICAL: delegate the aux window's node factories to the MAIN window.
 			// `BrowserAuxiliaryWindowService.createContainer` overrides
@@ -402,6 +432,7 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 			try { aux.layout(); } catch { /* prime dimensions before shell mount */ }
 
 			await this.buildShellAndMount(aux, disposables);
+			disposables.add(this.instantiationService.invokeFunction(showNotificationsInAgentWindow, aux, () => void this.chatThreadService.focusSelectedChat(true)));
 
 			// Debounced: onDidLayout fires on every resize tick; a storage write per
 			// tick is wasteful. 500ms after the last layout is plenty.
@@ -437,6 +468,73 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 		} catch (err) {
 			this.logService.error('[AgentWindow] focus main window failed', err);
 		}
+	}
+
+	// ----- agents -----------------------------------------------------------
+
+	async showThread(threadId: string): Promise<void> {
+		const thread = this.chatThreadService.getThread(threadId);
+		if (!thread) {
+			return;
+		}
+		if (thread.agentWorkspaceId === undefined) {
+			await this.focusMainWindow();
+			this.chatThreadService.switchToThread(threadId);
+			await this.commandService.executeCommand('void.sidebar.open');
+			return;
+		}
+		await this.open();
+		this.selectThread(threadId);
+	}
+
+	selectThread(threadId: string): void {
+		const thread = this.chatThreadService.getThread(threadId);
+		if (!thread) {
+			return;
+		}
+		const { activeWorkspaceId, workspaces } = this.agentProjectWorkspaceService.getState();
+		const target = thread.agentWorkspaceId;
+		if (typeof target === 'string' && !workspaces[target]) {
+			// Its project was removed from Orbit: continue it in the one that is open.
+			this.chatThreadService.moveThreadToAgentWorkspace(threadId, activeWorkspaceId);
+		} else if (target !== undefined) {
+			this.agentProjectWorkspaceService.setActiveWorkspace(target);
+		}
+		this.chatThreadService.switchToThread(threadId, {
+			inAgentWindow: true,
+			adoptWorkspaceId: this.agentProjectWorkspaceService.getState().activeWorkspaceId,
+		});
+	}
+
+	newAgent(): void {
+		const { activeWorkspaceId, workspaces } = this.agentProjectWorkspaceService.getState();
+		const projectId = getProjectId(activeWorkspaceId, workspaces) ?? null;
+		if (projectId !== activeWorkspaceId) {
+			this.agentProjectWorkspaceService.setActiveWorkspace(projectId);
+		}
+		this.chatThreadService.openNewThread({
+			agentWorkspaceId: this.agentProjectWorkspaceService.getState().activeWorkspaceId,
+			forceNew: true,
+		});
+	}
+
+	selectAdjacentAgent(delta: 1 | -1): void {
+		const prefs = parseAgentHistoryListPrefs(this.storageService.get(AGENT_HISTORY_LIST_PREFS_STORAGE_KEY, StorageScope.APPLICATION));
+		const { activeWorkspaceId, workspaces } = this.agentProjectWorkspaceService.getState();
+		const threads = Object.values(this.chatThreadService.state.allThreads)
+			.filter(thread => !!thread && thread.sessionKind !== 'side-chat' && thread.messages.length > 0)
+			.map(thread => thread!);
+		const listed = filterThreadsByWorkspaceId(threads, activeWorkspaceId, prefs.filterMode, workspaces)
+			.sort((a, b) => compareThreadsByOrdering(a, b, prefs.ordering));
+		const { order, groups } = groupThreads(listed, prefs.grouping, workspaces);
+		const ids = order.flatMap(key => groups[key].map(thread => thread.id));
+		if (ids.length === 0) {
+			return;
+		}
+		// From an unsent chat, "next" is the top of the list.
+		const current = ids.indexOf(this.chatThreadService.getSelectedThreadId(true) ?? '');
+		const next = current === -1 ? (delta === 1 ? 0 : ids.length - 1) : (current + delta + ids.length) % ids.length;
+		this.selectThread(ids[next]);
 	}
 
 	// ----- shell + mounts ---------------------------------------------------
@@ -521,16 +619,28 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 		disposables.add(this.onClick(sidebarToggleAlt, () => this.toggleSidebar()));
 		this.sidebarToggleAltEl = sidebarToggleAlt;
 		mainHeader.appendChild(sidebarToggleAlt);
+		// New Agent, for the same reason: its usual place is in the list.
+		const newAgent = $('button.agent-window-titlebar-icon.agent-window-sidebar-toggle-alt') as HTMLButtonElement;
+		newAgent.type = 'button';
+		newAgent.classList.add(...ThemeIcon.asClassNameArray(Codicon.add));
+		this.setTooltip(newAgent, 'New Agent', AgentWindowCommand.NewAgent);
+		disposables.add(this.onClick(newAgent, () => void this.commandService.executeCommand(AgentWindowCommand.NewAgent)));
+		mainHeader.appendChild(newAgent);
 		// Live thread title.
 		const chatTitle = $('span.agent-window-chat-title');
 		this.chatTitleEl = chatTitle;
 		mainHeader.appendChild(chatTitle);
+		const worktree = $('button.agent-window-worktree', undefined,
+			$(`span${ThemeIcon.asCSSSelector(Codicon.gitBranch)}`), $('span.agent-window-worktree-name')) as HTMLButtonElement;
+		worktree.type = 'button';
+		disposables.add(this.onClick(worktree, () => this.requestWorkspacePanel('changes')));
+		this.worktreeEl = worktree;
+		mainHeader.appendChild(worktree);
 		mainHeader.appendChild($('.agent-window-header-spacer'));
 		// IDE button (return focus to the main IDE window).
 		const ideBtn = $('button.agent-window-ide-btn') as HTMLButtonElement;
 		ideBtn.type = 'button';
-		ideBtn.title = 'Focus IDE window';
-		ideBtn.setAttribute('aria-label', 'Focus IDE window');
+		this.setTooltip(ideBtn, 'Go to the IDE Window');
 		ideBtn.appendChild($('span.agent-window-ide-label', undefined, 'IDE'));
 		ideBtn.appendChild($('span.codicon.codicon-link-external'));
 		disposables.add(this.onClick(ideBtn, () => this.focusMainWindow()));
@@ -575,6 +685,7 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 		this.updateSidebarToggleState();
 		this.updateWorkspaceToggleState();
 		this.updateChatTitle();
+		this.updateWorktreeBadge();
 		disposables.add(this.chatThreadService.onDidChangeCurrentThread(() => this.updateChatTitle()));
 		disposables.add(this.chatThreadService.onDidChangeStreamState(() => this.updateChatTitle()));
 
@@ -617,7 +728,6 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 			// widens (we never persist the clamped values). Skipped mid-drag so it
 			// can't fight the user's pointer.
 			if (this._dividerDragActive === 0) {
-				const MAIN_MIN = 320;
 				const sidebarCollapsed = shell.classList.contains('sidebar-collapsed');
 				const workspaceCollapsed = shell.classList.contains('workspace-collapsed');
 				let sidebarW = sidebarCollapsed ? 0 : this.readSidebarWidth();
@@ -648,8 +758,8 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 		{
 			const rect = container.getBoundingClientRect();
 			const fallback = this.readBounds();
-			const w = rect.width || auxWin.innerWidth || fallback.width || DEFAULT_BOUNDS.width || 1100;
-			const h = rect.height || auxWin.innerHeight || fallback.height || DEFAULT_BOUNDS.height || 760;
+			const w = rect.width || auxWin.innerWidth || fallback.width || DEFAULT_BOUNDS.width;
+			const h = rect.height || auxWin.innerHeight || fallback.height || DEFAULT_BOUNDS.height;
 			if (w > 0 && h > 0) {
 				sizeShell(w, h);
 			}
@@ -696,8 +806,14 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 
 		// Track focus/blur of the auxiliary window so the headers can render in an
 		// "inactive" style when the window is not focused.
-		disposables.add(addDisposableListener(auxWin, 'blur', () => shell.classList.add('inactive')));
-		disposables.add(addDisposableListener(auxWin, 'focus', () => shell.classList.remove('inactive')));
+		const setFocused = (focused: boolean) => {
+			shell.classList.toggle('inactive', !focused);
+			this.focusedContext.set(focused);
+		};
+		setFocused(auxWin.document.hasFocus());
+		disposables.add(addDisposableListener(auxWin, 'blur', () => setFocused(false)));
+		disposables.add(addDisposableListener(auxWin, 'focus', () => setFocused(true)));
+		disposables.add(toDisposable(() => this.focusedContext.set(false)));
 
 		// Remove the shell from the container when the window closes.
 		disposables.add(toDisposable(() => {
@@ -732,12 +848,16 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 		let watchedKey: string | undefined;
 		const apply = () => {
 			const folders = this.agentProjectWorkspaceService.getActiveFolders().filter(folder => folder.scheme === Schemas.file);
-			const key = folders.map(folder => folder.toString()).sort().join('\n');
+			const worktreeGitDir = this.agentProjectWorkspaceService.getActiveWorktreeGitDir();
+			const key = [...folders, ...worktreeGitDir ? [worktreeGitDir] : []].map(folder => folder.toString()).sort().join('\n');
 			if (key === watchedKey) {
 				return;
 			}
 			watchedKey = key;
 			watchers.clear();
+			if (worktreeGitDir) {
+				watchers.add(this.fileService.watch(worktreeGitDir));
+			}
 			for (const folder of folders) {
 				try {
 					watchers.add(this.fileService.watch(folder, { recursive: true, excludes: this.getWatcherExcludes(folder) }));
@@ -924,7 +1044,10 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 
 		// _registerServices must be called with a ServicesAccessor so the
 		// agent-window-tsx bundle's module-level accessor/state get bound.
-		const mountDisposeFn = this.instantiationService.invokeFunction((accessor: ServicesAccessor) => {
+		const scopedInstantiationService = disposables.add(this.instantiationService.createChild(
+			new ServiceCollection([IEditorProgressService, noEditorProgressService]),
+		));
+		const mountDisposeFn = scopedInstantiationService.invokeFunction((accessor: ServicesAccessor) => {
 			try {
 				const mount = agentWindowMod.mountAgentWindow(
 					{
@@ -1497,7 +1620,6 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 			return;
 		}
 
-		void this.teardownAuxBrowserViews();
 		for (const threadId of this.chatThreadService.getSessionSideThreadIds()) {
 			void this.chatThreadService.disposeSessionSideThread(threadId);
 		}
@@ -1508,6 +1630,7 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 			this._pendingOpenTab.reject(new Error('Agents window closed.'));
 			this._pendingOpenTab = undefined;
 		}
+		// The main process closes the native browser views together with the window.
 		this._browserViews.clear();
 		this._pendingPanelRequests = [];
 		this._openTabChain = Promise.resolve();
@@ -1546,30 +1669,9 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 		this.sidebarToggleAltEl = undefined;
 		this.workspaceToggleEl = undefined;
 		this.chatTitleEl = undefined;
+		this.worktreeEl = undefined;
 
 		this._onDidChangeState.fire();
-	}
-
-	/** Close native browser views owned by the agents pop-out so they cannot leak. */
-	private async teardownAuxBrowserViews(): Promise<void> {
-		const auxId = this.getAuxiliaryWindowId();
-		if (auxId === undefined || this._browserViews.size === 0) {
-			return;
-		}
-		const bv = ProxyChannel.toService<IBrowserViewService>(
-			this.mainProcessService.getChannel('browserView'),
-			{ context: auxId },
-		);
-		const count = this._browserViews.size;
-		for (const id of [...this._browserViews.keys()]) {
-			try {
-				await bv.setVisible(id, false);
-				await bv.close(id);
-			} catch (err) {
-				this.logService.warn(`[AgentWindow] failed to close browser view ${id}`, err);
-			}
-		}
-		this.logService.trace(`[AgentWindow] teardownAuxBrowserViews closed ${count} browser view(s).`);
 	}
 
 	override dispose(): void {
@@ -1593,8 +1695,7 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 				continue;
 			}
 			el.setAttribute('aria-pressed', String(!collapsed));
-			el.title = collapsed ? 'Show chat history' : 'Hide chat history';
-			el.setAttribute('aria-label', el.title);
+			this.setTooltip(el, collapsed ? 'Show Agents' : 'Hide Agents', AgentWindowCommand.ToggleList);
 		}
 	}
 
@@ -1607,13 +1708,8 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 		try {
 			const threadId = this.chatThreadService.getSelectedThreadId(true);
 			const thread = threadId ? this.chatThreadService.getThread(threadId) : undefined;
-			const firstUser = thread?.messages?.find(m => m.role === 'user');
-			const content = firstUser && firstUser.role === 'user' ? firstUser.displayContent : undefined;
-			// Collapse newlines/runs of whitespace so a multi-line prompt reads as one tidy line
-			// (the history list truncates the same text with CSS).
-			const singleLine = content?.replace(/\s+/g, ' ').trim();
-			if (singleLine) {
-				title = singleLine;
+			if (thread) {
+				title = getThreadTitle(thread);
 			}
 		} catch { /* best-effort */ }
 		// This runs on every stream tick (the stream-state event fires per token); skip the
@@ -1625,14 +1721,37 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 	}
 
 
+	setAttentionCount(count: number): void {
+		this.attentionCount = count;
+		this.updateWindowTitle();
+	}
+
+	/** Name the worktree the current agent works in; nothing for a chat in the local checkout. */
+	private updateWorktreeBadge(): void {
+		if (!this.worktreeEl) {
+			return;
+		}
+		const worktree = this.agentProjectWorkspaceService.getActiveWorkspace()?.worktree;
+		this.worktreeEl.style.display = worktree ? '' : 'none';
+		if (worktree) {
+			this.worktreeEl.querySelector('.agent-window-worktree-name')!.textContent = worktree.branch.replace(/^orbit\//, '');
+			this.setTooltip(this.worktreeEl, `This agent works in the worktree ${worktree.branch}. Open its changes`, AgentWindowCommand.OpenChanges);
+		}
+	}
+
+	private setTooltip(el: HTMLElement, label: string, command?: AgentWindowCommand): void {
+		const shortcut = command && this.keybindingService.lookupKeybinding(command)?.getLabel();
+		el.title = shortcut ? `${label} (${shortcut})` : label;
+		el.setAttribute('aria-label', label);
+	}
+
 	/** "<workspace> — Agents": distinguishes this window in the OS window switcher / Mission Control. */
 	private updateWindowTitle(): void {
 		const doc = this.auxWindow?.window.document;
 		if (!doc) {
 			return;
 		}
-		const workspaceName = this.agentProjectWorkspaceService.getActiveWorkspace()?.name;
-		const title = workspaceName ? `${workspaceName} — Agents` : 'Agents';
+		const title = agentWindowTitle(this.agentProjectWorkspaceService.getActiveWorkspace()?.name, this.attentionCount);
 		if (doc.title !== title) {
 			doc.title = title;
 		}
@@ -1642,8 +1761,7 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 		const collapsed = this.shellEl?.classList.contains('workspace-collapsed') ?? false;
 		this.workspaceToggleEl?.setAttribute('aria-pressed', String(!collapsed));
 		if (this.workspaceToggleEl) {
-			this.workspaceToggleEl.title = collapsed ? 'Show workspace' : 'Hide workspace';
-			this.workspaceToggleEl.setAttribute('aria-label', this.workspaceToggleEl.title);
+			this.setTooltip(this.workspaceToggleEl, collapsed ? 'Show Workspace' : 'Hide Workspace', AgentWindowCommand.ToggleWorkspace);
 		}
 	}
 
@@ -1714,9 +1832,8 @@ export class AgentWindowService extends Disposable implements IAgentWindowServic
 	}
 
 	private readWorkspaceCollapsed(): boolean {
-		// Default: workspace visible (shows the empty-state launcher) so the pop-out
-		// reads as a full agent workspace, matching the reference design.
-		return this.storageService.getBoolean(STORAGE_WORKSPACE_COLLAPSED, StorageScope.APPLICATION, false);
+		// The chat is the main thing: the column stays closed until the user or an agent needs it.
+		return this.storageService.getBoolean(STORAGE_WORKSPACE_COLLAPSED, StorageScope.APPLICATION, true);
 	}
 }
 

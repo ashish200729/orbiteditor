@@ -110,13 +110,13 @@ export const ToolHoverPreview = ({
 		>
 			<div
 				className="
-					rounded-md border border-void-border-3/40
+					rounded-md border border-void-border-2
 					bg-[var(--vscode-editor-background)]
-					shadow-lg shadow-black/25
+					shadow-[0_2px_8px_var(--vscode-widget-shadow)]
 					py-1.5 px-0 min-w-[180px] max-w-[280px]
 				"
 			>
-				<div className="px-2.5 pb-1 text-[10px] font-medium text-void-fg-4/60 uppercase tracking-wide">
+				<div className="px-2.5 pb-1 text-xs text-void-fg-4">
 					{count}{hasMore ? '+' : ''} result{count !== 1 ? 's' : ''}
 				</div>
 				<div className="flex flex-col gap-0 max-h-[160px] overflow-y-auto void-custom-scrollable">
@@ -125,8 +125,8 @@ export const ToolHoverPreview = ({
 							key={i}
 							type="button"
 							className="
-								w-full text-left px-2.5 py-1 text-[11px] text-void-fg-3
-								hover:bg-void-bg-2-alt/50 transition-colors truncate
+								w-full text-left px-2.5 py-1 text-sm text-void-fg-2
+								hover:bg-[var(--vscode-list-hoverBackground)] transition-colors truncate
 								bg-transparent border-none cursor-pointer
 							"
 							onClick={(e) => {
@@ -139,7 +139,7 @@ export const ToolHoverPreview = ({
 					))}
 				</div>
 				{(remaining > 0 || hasMore) && (
-					<div className="px-2.5 pt-1 pb-0.5 text-[10px] text-void-fg-4/50 italic border-t border-void-border-3/20 mt-1">
+					<div className="px-2.5 pt-1 pb-0.5 text-xs text-void-fg-4 border-t border-void-border-3 mt-1">
 						{remaining > 0 ? `+ ${remaining} more` : ''}{remaining > 0 && hasMore ? ' · ' : ''}{hasMore ? 'truncated' : ''}
 					</div>
 				)}
@@ -153,9 +153,8 @@ export const ToolHoverPreview = ({
 			<span
 				ref={anchorRef}
 				className={`
-					inline max-w-full truncate text-void-fg-4 opacity-60 truncate text-[12px]
-					cursor-default hover:opacity-90 transition-opacity duration-150
-					border-b border-dotted border-void-fg-4/30
+					inline max-w-full truncate
+					cursor-default underline decoration-dotted underline-offset-2
 					${className}
 				`}
 				onMouseEnter={open}

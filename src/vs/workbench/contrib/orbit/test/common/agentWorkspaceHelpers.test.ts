@@ -165,7 +165,7 @@ suite('agentWorkspaceHelpers', () => {
 			filterThreadsByWorkspaceId(threads, 'ws-a', 'unassigned').map(t => t.id),
 			['4'],
 		);
-		assert.strictEqual(filterThreadsByWorkspaceId(threads, 'ws-a', 'all').length, 4);
+		assert.strictEqual(filterThreadsByWorkspaceId(threads, 'ws-a', 'all').length, 3);
 	});
 
 	test('findNewestThreadIdInExactScope never crosses IDE, No Repo, or workspace scopes', () => {

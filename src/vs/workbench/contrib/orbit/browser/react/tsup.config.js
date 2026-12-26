@@ -71,11 +71,11 @@ const externalizeOutsideSrc2 = {
 	}
 }
 
-export default defineConfig({
+export default defineConfig(({ watch }) => ({
 	entry: entryPoints,
 	outDir: './out',
 	format: ['esm'],
-	splitting: false,
+	splitting: true, // React, lucide, marked and the shared Orbit components go into chunks instead of 13 copies
 
 	// dts: true,
 	// sourcemap: true,
@@ -83,6 +83,8 @@ export default defineConfig({
 	clean: false,
 	platform: 'browser', // 'node'
 	target: 'esnext',
+	// Without this esbuild picks React's development build, which is several times slower.
+	define: { 'process.env.NODE_ENV': JSON.stringify(watch ? 'development' : 'production') },
 	injectStyle: true, // bundle css into the output file
 	outExtension: () => ({ js: '.js' }),
 	// default behavior is to take local files and make them internal (bundle them) and take imports like 'react' and leave them external (don't bundle them), we want the opposite in many ways
@@ -93,5 +95,8 @@ export default defineConfig({
 	esbuildPlugins: [externalizeOutsideSrc2],
 	esbuildOptions(options) {
 		options.outbase = 'src2'  // tries copying the folder hierarchy starting at src2
+		// Chunks must sit exactly one folder deep, like the entries: externalizeOutsideSrc2 writes
+		// imports of workbench modules as paths relative to out/<entry>/.
+		options.chunkNames = '_shared/[name]-[hash]'
 	}
-})
+}))

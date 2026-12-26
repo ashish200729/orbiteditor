@@ -12,11 +12,16 @@ import { IFileService } from '../../../../platform/files/common/files.js';
 import { IPathService } from '../../../services/path/common/pathService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { IProductService } from '../../../../platform/product/common/productService.js';
+import { Sequencer, ThrottledDelayer } from '../../../../base/common/async.js';
+import { equals } from '../../../../base/common/objects.js';
+import { parse } from '../../../../base/common/json.js';
+import { sep } from '../../../../base/common/path.js';
 import { VSBuffer } from '../../../../base/common/buffer.js';
 import { IChannel } from '../../../../base/parts/ipc/common/ipc.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { IMainProcessService } from '../../../../platform/ipc/common/mainProcessService.js';
-import { MCPServerOfName, MCPConfigFileJSON, MCPConfigFileEntryJSON, MCPServer, MCPToolCallParams, RawMCPToolCall, MCPServerEventResponse, fingerprintProjectMcpServer, mergeMcpConfigsForProjects, projectMcpApprovalKey } from './mcpServiceTypes.js';
+import { MCPServerOfName, MCPConfigFileJSON, MCPConfigFileEntryJSON, MCPServer, MCPServersOfWindow, MCPToolCallParams, RawMCPToolCall, MCPServerEventResponse, fingerprintProjectMcpServer, mergeMcpConfigsForProjects, projectMcpApprovalKey, removeMCPToolNamePrefix } from './mcpServiceTypes.js';
+import { coerceMcpArguments, expandMcpVariables, mcpShortHash, parseMcpConfig, toProviderSchema } from './mcpProtocolHelpers.js';
 import { Event, Emitter } from '../../../../base/common/event.js';
 import { InternalToolInfo } from './prompt/prompts.js';
 import { IVoidSettingsService } from './orbitSettingsService.js';
@@ -44,14 +49,21 @@ type MCPServiceState = {
 	projectFolderOfName: { [serverName: string]: string | undefined },
 	// merged enable state: user servers read from settings, project servers from workspace storage.
 	isOnOfName: { [serverName: string]: boolean },
-	error: string | undefined, // global parsing error
+	/** Tools the user turned off, by server name. The names are as the server reports them. */
+	disabledToolsOfName: { [serverName: string]: string[] },
+	/** Problems in mcp.json files, one per line. The other servers keep working. */
+	error: string | undefined,
 }
 
 export interface IMCPService {
 	readonly _serviceBrand: undefined;
 	/** Opens the mcp.json for the given scope (defaults to user) in the editor. */
 	revealMCPConfigFile(scope?: MCPScope, projectFolderUri?: string): Promise<void>;
+	/** Turning on a server that is on but has failed starts it again. */
 	toggleServerIsOn(serverName: string, isOn: boolean): Promise<void>;
+	/** Offer or withhold one tool. `toolName` may be the prefixed or the plain name. */
+	setToolEnabled(serverName: string, toolName: string, enabled: boolean): void;
+	isToolEnabled(serverName: string, toolName: string): boolean;
 	/** Run the OAuth login for a remote server that reported 'needs-auth'. */
 	authenticateMCPServer(serverName: string): Promise<{ ok: boolean; error?: string }>;
 
@@ -60,8 +72,8 @@ export interface IMCPService {
 
 	/** Add a server to the given scope's mcp.json (creating the file if needed). */
 	addMCPServer(name: string, entry: MCPConfigFileEntryJSON, scope: MCPScope, projectFolderUri?: string): Promise<void>;
-	/** Remove a server from the given scope's mcp.json. */
-	removeMCPServer(name: string, scope: MCPScope, projectFolderUri?: string): Promise<void>;
+	/** Remove a server from the given scope's mcp.json. Returns the removed entry, so that the removal can be undone. */
+	removeMCPServer(name: string, scope: MCPScope, projectFolderUri?: string): Promise<MCPConfigFileEntryJSON | undefined>;
 	/** Update an existing server's entry in the given scope's mcp.json. */
 	updateMCPServer(name: string, entry: MCPConfigFileEntryJSON, scope: MCPScope, projectFolderUri?: string): Promise<void>;
 	/** True when a server with this name already exists in the given scope. */
@@ -96,11 +108,14 @@ const IDE_MCP_CONTEXT = 'ide';
 const PROJECT_RUNTIME_PREFIX = 'orbit-project:';
 
 const agentMcpContext = (workspaceId: string | null): string => `agent:${workspaceId ?? 'no-repo'}`;
-// Preserve historical user server ids so OAuth tokens and cached auth sessions
-// continue to resolve after the context-isolation upgrade.
+// User servers keep their plain name, so that OAuth tokens saved under it continue to resolve.
 const runtimeUserName = (name: string): string => name;
-const runtimeProjectName = (context: string, name: string): string => `${PROJECT_RUNTIME_PREFIX}${encodeURIComponent(context)}:${encodeURIComponent(name)}`;
+// Windows share the main process: the folder keeps two projects' servers of the same name apart.
+const runtimeProjectName = (folderUri: string, name: string): string => `${PROJECT_RUNTIME_PREFIX}${mcpShortHash(folderUri)}:${encodeURIComponent(name)}`;
 
+const DISABLED_TOOLS_KEY = 'orbit.mcp.disabledTools.v1';
+/** Per folder, later files win. `.cursor/mcp.json` is read so that a repository set up for Cursor works, but new servers never go there. */
+const PROJECT_CONFIG_DIRS = ['.cursor', '.orbit'];
 
 class MCPService extends Disposable implements IMCPService {
 	_serviceBrand: undefined;
@@ -114,11 +129,18 @@ class MCPService extends Disposable implements IMCPService {
 		scopeOfName: {},
 		projectFolderOfName: {},
 		isOnOfName: {},
+		disabledToolsOfName: {},
 		error: undefined,
 	}
 	private readonly runtimeServerOfName: MCPServerOfName = {};
-	private configuredRuntimeNames = new Set<string>();
-	private readonly knownExternalRuntimeNames = new Set<string>();
+	private readonly builtinNames = new Set<string>();
+	private sentServers: MCPServersOfWindow = {};
+	private readonly refreshQueue = new Sequencer();
+	private readonly refreshDelayer = this._register(new ThrottledDelayer<void>(150));
+	/** A file that is broken while the user edits it must not stop servers that work. */
+	private readonly lastGoodConfig = new Map<string, MCPConfigFileJSON>();
+	private configProblems: string[] = [];
+	private runtimeProblem: string | undefined;
 	private readonly logicalRuntimeNameByContext = new Map<string, Record<string, string>>();
 	private readonly scopeOfNameByContext = new Map<string, Record<string, MCPScope>>();
 	private readonly projectFolderOfNameByContext = new Map<string, Record<string, string | undefined>>();
@@ -144,28 +166,29 @@ class MCPService extends Disposable implements IMCPService {
 		this.channel = this.mainProcessService.getChannel('void-channel-mcp')
 
 
-		const onEvent = (e: MCPServerEventResponse) => {
-			this._setRuntimeMCPServerState(e.response.name, e.response.newServer)
-		}
-		this._register((this.channel.listen('onAdd_server') satisfies Event<MCPServerEventResponse>)(onEvent));
-		this._register((this.channel.listen('onUpdate_server') satisfies Event<MCPServerEventResponse>)(onEvent));
-		this._register((this.channel.listen('onDelete_server') satisfies Event<MCPServerEventResponse>)(onEvent));
+		this._register((this.channel.listen('onServer') satisfies Event<MCPServerEventResponse>)(({ response: { name, newServer, isBuiltin } }) => {
+			if (isBuiltin) { this.builtinNames.add(name); }
+			// Servers of other windows are announced too.
+			else if (!(name in this.sentServers)) { return; }
+			this._setRuntimeMCPServerState(name, newServer);
+		}));
 
+		let browserAutomationEnabled: boolean | undefined;
 		// Sync the Browser Automation setting to the main-process MCP channel so
 		// the built-in `orbit-ide-browser` server enables/disables live.
 		this._register(voidSettingsService.onDidChangeState(() => {
 			const enabled = voidSettingsService.state.globalSettings.browserAutomationEnabled;
+			if (enabled === browserAutomationEnabled) { return; }
+			browserAutomationEnabled = enabled;
 			this.channel.call('setBrowserAutomationEnabled', { enabled }).then(
 				() => {
 					// Clear a prior sync error once the toggle succeeds again.
-					if (this.state.error?.includes('Browser Automation')) {
-						void this._setHasError(undefined);
-					}
+					if (this.runtimeProblem) { this._setHasError(undefined); }
 				},
 				(err: unknown) => {
 					const message = err instanceof Error ? err.message : String(err);
 					console.error('Error syncing browser automation enabled flag:', err);
-					void this._setHasError(
+					this._setHasError(
 						`Browser Automation could not be ${enabled ? 'enabled' : 'disabled'}: ${message}. Check MCP / main-process logs, then toggle again.`,
 					);
 				},
@@ -177,19 +200,19 @@ class MCPService extends Disposable implements IMCPService {
 		// new project config file is observed for live edits.
 		this._register(this.workspaceContextService.onDidChangeWorkspaceFolders(() => {
 			this._refreshMCPConfigFileWatchers();
-			this._refreshMCPServers().catch(err => console.error('Error refreshing MCP after workspace change:', err));
+			this._scheduleRefresh();
 		}));
 		this._register(this.workspaceTrustService.onDidChangeTrust(() => {
-			this._refreshMCPServers().catch(err => console.error('Error refreshing MCP after workspace trust change:', err));
+			this._scheduleRefresh();
 		}));
 		this._register(this.workspaceTrustService.onDidChangeTrustedFolders(() => {
-			this._refreshMCPServers().catch(err => console.error('Error refreshing MCP after trusted folders change:', err));
+			this._scheduleRefresh();
 		}));
 
 		// Agent-window workspace switches persist to APPLICATION storage — re-merge MCP.
 		this._register(this.storageService.onDidChangeValue(StorageScope.APPLICATION, AGENT_PROJECT_WORKSPACES_STORAGE_KEY, this._store)(() => {
 			this._refreshMCPConfigFileWatchers();
-			this._refreshMCPServers().catch(err => console.error('Error refreshing MCP after agent workspace change:', err));
+			this._scheduleRefresh();
 		}));
 
 		this._initialize();
@@ -217,7 +240,7 @@ class MCPService extends Disposable implements IMCPService {
 			} catch (error) {
 				console.error('Error syncing browser automation enabled flag:', error);
 				const message = error instanceof Error ? error.message : String(error);
-				await this._setHasError(
+				this._setHasError(
 					`Browser Automation could not be synced on startup: ${message}. Toggle it in Settings to retry.`,
 				);
 			}
@@ -226,14 +249,14 @@ class MCPService extends Disposable implements IMCPService {
 			} catch (error) {
 				console.error('Error emitting built-in MCP servers:', error);
 				const message = error instanceof Error ? error.message : String(error);
-				await this._setHasError(
+				this._setHasError(
 					`Built-in MCP servers failed to start: ${message}. Open Settings → MCP and refresh, or restart Orbit.`,
 				);
 			}
 		} catch (error) {
 			console.error('Error initializing MCPService:', error);
 			const message = error instanceof Error ? error.message : String(error);
-			await this._setHasError(`MCP failed to initialize: ${message}`);
+			this._setHasError(`MCP failed to initialize: ${message}`);
 		}
 	}
 
@@ -244,9 +267,15 @@ class MCPService extends Disposable implements IMCPService {
 			const server = this.runtimeServerOfName[runtimeName];
 			if (server) mcpServerOfName[logicalName] = server;
 		}
-		// Built-ins are global and are not part of a config context.
-		for (const [name, server] of Object.entries(this.runtimeServerOfName)) {
-			if (!this.knownExternalRuntimeNames.has(name)) mcpServerOfName[name] = server;
+		for (const name of this.builtinNames) {
+			const server = this.runtimeServerOfName[name];
+			if (server) mcpServerOfName[name] = server;
+		}
+		const disabledTools = this._readDisabledTools();
+		const disabledToolsOfName: Record<string, string[]> = {};
+		for (const logicalName of Object.keys(mcpServerOfName)) {
+			const disabled = disabledTools[mapping[logicalName] ?? logicalName];
+			if (disabled?.length) disabledToolsOfName[logicalName] = disabled;
 		}
 		this.state = {
 			...this.state,
@@ -254,6 +283,7 @@ class MCPService extends Disposable implements IMCPService {
 			scopeOfName: { ...(this.scopeOfNameByContext.get(IDE_MCP_CONTEXT) ?? {}) },
 			projectFolderOfName: { ...(this.projectFolderOfNameByContext.get(IDE_MCP_CONTEXT) ?? {}) },
 			isOnOfName: { ...(this.isOnOfNameByContext.get(IDE_MCP_CONTEXT) ?? {}) },
+			disabledToolsOfName,
 		};
 		this._onDidChangeState.fire();
 	}
@@ -267,12 +297,20 @@ class MCPService extends Disposable implements IMCPService {
 		this._publishIDEState();
 	}
 
-	private readonly _setHasError = async (errMsg: string | undefined) => {
-		this.state = {
-			...this.state,
-			error: errMsg,
-		}
+	private _setHasError(problem: string | undefined): void {
+		this.runtimeProblem = problem;
+		this._publishProblems();
+	}
+
+	private _publishProblems(): void {
+		const error = [...this.configProblems, ...(this.runtimeProblem ? [this.runtimeProblem] : [])].join('\n') || undefined;
+		if (error === this.state.error) { return; }
+		this.state = { ...this.state, error };
 		this._onDidChangeState.fire();
+	}
+
+	private _scheduleRefresh(): void {
+		this.refreshDelayer.trigger(() => this._refreshMCPServers()).catch(err => console.error('Error refreshing MCP servers:', err));
 	}
 
 	// Create the file/directory if it doesn't exist
@@ -301,10 +339,9 @@ class MCPService extends Disposable implements IMCPService {
 			this._configWatcherStore.add(this.fileService.watch(uri));
 		}
 
-		this._configWatcherStore.add(this.fileService.onDidFilesChange(async e => {
+		this._configWatcherStore.add(this.fileService.onDidFilesChange(e => {
 			const changed = watched.some(uri => e.contains(uri));
-			if (!changed) return;
-			await this._refreshMCPServers();
+			if (changed) { this._scheduleRefresh(); }
 		}));
 	}
 
@@ -316,7 +353,7 @@ class MCPService extends Disposable implements IMCPService {
 		for (const [workspaceId, workspace] of Object.entries(state.workspaces)) {
 			const uris: URI[] = [];
 			for (const folder of workspace.folders) {
-				try { uris.push(URI.joinPath(URI.parse(folder.uri), '.orbit', MCP_CONFIG_FILE_NAME)); } catch { /* skip */ }
+				try { uris.push(...PROJECT_CONFIG_DIRS.map(dir => URI.joinPath(URI.parse(folder.uri), dir, MCP_CONFIG_FILE_NAME))); } catch { /* skip */ }
 			}
 			result.set(agentMcpContext(workspaceId), uris);
 		}
@@ -365,47 +402,58 @@ class MCPService extends Disposable implements IMCPService {
 		const allTools: InternalToolInfo[] = []
 		const context = agentWorkspaceId === undefined ? IDE_MCP_CONTEXT : agentMcpContext(agentWorkspaceId);
 		const mapping = this.logicalRuntimeNameByContext.get(context) ?? {};
-		const servers = new Map<string, MCPServer>();
-		for (const [logicalName, runtimeName] of Object.entries(mapping)) {
-			const server = this.runtimeServerOfName[runtimeName];
-			if (server) servers.set(logicalName, server);
-		}
-		for (const [name, server] of Object.entries(this.runtimeServerOfName)) {
-			if (!this.knownExternalRuntimeNames.has(name)) servers.set(name, server);
-		}
-		for (const [serverName, server] of servers) {
-			server.tools?.forEach(tool => {
+		const servers: [logicalName: string, runtimeName: string][] = [...Object.entries(mapping), ...[...this.builtinNames].map((name): [string, string] => [name, name])];
+		const disabledTools = this._readDisabledTools();
+		for (const [serverName, runtimeName] of servers) {
+			for (const tool of this.runtimeServerOfName[runtimeName]?.tools ?? []) {
+				if (disabledTools[runtimeName]?.includes(removeMCPToolNamePrefix(tool.name))) continue;
+				const inputSchema = toProviderSchema(tool.inputSchema);
 				allTools.push({
 					description: tool.description || '',
-					params: this._transformInputSchemaToParams(tool.inputSchema),
+					params: Object.fromEntries(Object.entries(inputSchema.properties ?? {}).map(([name, property]) => [name, { description: property.description ?? '' }])),
+					inputSchema,
 					name: tool.name,
 					mcpServerName: serverName,
 					annotations: tool.annotations,
 				})
-			})
+			}
 		}
 		if (allTools.length === 0) return undefined
 		return allTools
 	}
 
-	private _transformInputSchemaToParams(inputSchema?: Record<string, any>): { [paramName: string]: { description: string } } {
+	// ---- tools turned off by the user ---------------------------------------------------
 
-		if (!inputSchema || !inputSchema.properties) return {};
+	private _readDisabledTools(): Record<string, string[] | undefined> {
+		try {
+			return JSON.parse(this.storageService.get(DISABLED_TOOLS_KEY, StorageScope.APPLICATION) ?? '{}');
+		} catch {
+			return {};
+		}
+	}
 
-		const params: { [paramName: string]: { description: string } } = {};
-		Object.keys(inputSchema.properties).forEach(paramName => {
-			const propertyValues = inputSchema.properties[paramName];
+	private _runtimeNameOf(serverName: string): string {
+		return this.logicalRuntimeNameByContext.get(IDE_MCP_CONTEXT)?.[serverName] ?? serverName;
+	}
 
-			if (typeof propertyValues !== 'object') {
-				console.warn(`Invalid property value for ${paramName}: expected object, got ${typeof propertyValues}`);
-				return;
-			}
+	private _plainToolName(serverName: string, toolName: string): string {
+		const isPrefixed = this.runtimeServerOfName[this._runtimeNameOf(serverName)]?.tools?.some(tool => tool.name === toolName);
+		return isPrefixed ? removeMCPToolNamePrefix(toolName) : toolName;
+	}
 
-			params[paramName] = {
-				description: JSON.stringify(propertyValues.description || '', null, 2) || '',
-			}
-		});
-		return params;
+	isToolEnabled(serverName: string, toolName: string): boolean {
+		return !this._readDisabledTools()[this._runtimeNameOf(serverName)]?.includes(this._plainToolName(serverName, toolName));
+	}
+
+	setToolEnabled(serverName: string, toolName: string, enabled: boolean): void {
+		const all = this._readDisabledTools();
+		const runtimeName = this._runtimeNameOf(serverName);
+		const plainName = this._plainToolName(serverName, toolName);
+		const others = (all[runtimeName] ?? []).filter(name => name !== plainName);
+		const next = enabled ? others : [...others, plainName];
+		if (next.length > 0) { all[runtimeName] = next; } else { delete all[runtimeName]; }
+		this.storageService.store(DISABLED_TOOLS_KEY, JSON.stringify(all), StorageScope.APPLICATION, StorageTarget.MACHINE);
+		this._publishIDEState();
 	}
 
 	// Returns the config file URI for the given scope, or undefined if unavailable
@@ -435,45 +483,29 @@ class MCPService extends Disposable implements IMCPService {
 	}
 
 
-	// Parse a single scope's config file. Returns null if the file doesn't exist
-	// (project scope commonly has none) and sets the global error only for user scope
-	// parse failures — a malformed project file shouldn't wipe the user's servers.
-	private async _parseMCPConfigFileForScope(scope: MCPScope, projectFolderUri?: string): Promise<MCPConfigFileJSON | null> {
-		const mcpConfigUri = await this._getMCPConfigFilePath(scope, projectFolderUri);
-		if (!mcpConfigUri) return null;
-		if (!(await this._configFileExists(mcpConfigUri))) return null;
-		try {
-			const fileContent = await this.fileService.readFile(mcpConfigUri);
-			const contentString = fileContent.value.toString();
-			const configFileJson = JSON.parse(contentString);
-			if (!configFileJson.mcpServers) {
-				throw new Error('Missing mcpServers property');
-			}
-			return configFileJson as MCPConfigFileJSON;
-		} catch (error) {
-			const fullError = `Error parsing ${scope} MCP config file: ${error}`;
-			this._setHasError(fullError)
-			return null;
-		}
+	/** Reads one file for an edit by the user interface. Throws rather than letting a broken file be overwritten. */
+	private async _readConfigForEdit(uri: URI): Promise<MCPConfigFileJSON> {
+		if (!(await this._configFileExists(uri))) return { mcpServers: {} };
+		const contents = (await this.fileService.readFile(uri)).value.toString();
+		const { config, problems } = parseMcpConfig(contents);
+		if (!config) throw new Error(`${uri.fsPath} cannot be changed because it is not valid: ${problems[0]} Fix the file first.`);
+		// Keep entries and keys that Orbit does not understand.
+		const raw = contents.trim() ? parse(contents, undefined, { allowTrailingComma: true }) : {};
+		return { ...raw, mcpServers: { ...raw.mcpServers } };
 	}
 
-	private async _parseMCPConfigFileAtUri(mcpConfigUri: URI, scopeLabel: string): Promise<MCPConfigFileJSON | null> {
+	private async _parseMCPConfigFileAtUri(uri: URI, problems: string[]): Promise<MCPConfigFileJSON | null> {
+		let contents: string;
 		try {
-			const exists = await this._configFileExists(mcpConfigUri);
-			if (!exists) {
-				return null;
-			}
-			const fileContent = await this.fileService.readFile(mcpConfigUri);
-			const configFileJson = JSON.parse(fileContent.value.toString());
-			if (!configFileJson.mcpServers) {
-				throw new Error('Missing mcpServers property');
-			}
-			return configFileJson as MCPConfigFileJSON;
-		} catch (error) {
-			// Only surface parse errors for the primary project path / user via caller.
-			console.warn(`[mcp] Error parsing ${scopeLabel} MCP config at ${mcpConfigUri.fsPath}:`, error);
-			return null;
+			contents = (await this.fileService.readFile(uri)).value.toString();
+		} catch {
+			this.lastGoodConfig.delete(uri.toString());
+			return null; // no such file
 		}
+		const { config, problems: found } = parseMcpConfig(contents);
+		problems.push(...found.map(problem => `${uri.fsPath}: ${problem}`));
+		if (config) this.lastGoodConfig.set(uri.toString(), config);
+		return config ?? this.lastGoodConfig.get(uri.toString()) ?? null;
 	}
 
 	/** All IDE project-scope mcp.json URIs. Agent contexts are loaded separately. */
@@ -490,7 +522,7 @@ class MCPService extends Disposable implements IMCPService {
 		};
 
 		for (const folder of this.workspaceContextService.getWorkspace().folders) {
-			push(URI.joinPath(folder.uri, '.orbit', MCP_CONFIG_FILE_NAME));
+			for (const dir of PROJECT_CONFIG_DIRS) push(URI.joinPath(folder.uri, dir, MCP_CONFIG_FILE_NAME));
 		}
 		return uris;
 	}
@@ -498,22 +530,21 @@ class MCPService extends Disposable implements IMCPService {
 	// Merge user + all project mcp.json files (agent multi-root). Later project files win on name collision.
 	// Tracks which workspace-folder URI contributed each project server so the UI
 	// can attribute a server to its source folder in a multi-root workspace. #9.
-	private async _loadMergedConfig(projectUris: URI[]): Promise<{
+	private async _loadMergedConfig(projectUris: URI[], problems: string[]): Promise<{
 		merged: MCPConfigFileJSON,
 		scopeOfName: { [name: string]: MCPScope },
 		projectFolderOfName: { [name: string]: string | undefined },
 	}> {
-		const userConfig = await this._parseMCPConfigFileForScope('user');
-		// Derive each project URI's workspace-folder URI (parent of `.orbit/mcp.json`).
-		const folderOfProjectUri = (mcpUri: URI): string => dirname(dirname(mcpUri)).toString();
+		const userUri = await this._getMCPConfigFilePath('user');
+		const userConfig = userUri ? await this._parseMCPConfigFileAtUri(userUri, problems) : null;
 		const projects: Array<{ config: MCPConfigFileJSON | null; folderUri: string }> = [];
 		for (const uri of projectUris) {
 			const folderUri = dirname(dirname(uri));
 			const trust = await this.workspaceTrustService.getUriTrustInfo(folderUri);
 			// Project MCP configuration is executable. Never even merge it into the
 			// agent-visible registry unless its exact source folder is trusted.
-			const projectConfig = trust.trusted ? await this._parseMCPConfigFileAtUri(uri, 'project') : null;
-			projects.push({ config: projectConfig, folderUri: folderOfProjectUri(uri) });
+			const projectConfig = trust.trusted ? await this._parseMCPConfigFileAtUri(uri, problems) : null;
+			projects.push({ config: projectConfig, folderUri: folderUri.toString() });
 		}
 		const { mcpServers, scopeOfName, projectFolderOfName } = mergeMcpConfigsForProjects(userConfig, projects);
 		return { merged: { mcpServers }, scopeOfName, projectFolderOfName };
@@ -564,32 +595,48 @@ class MCPService extends Disposable implements IMCPService {
 		return { enabled: isOnOfName, projectFingerprints };
 	}
 
-	// Handle server state changes
-	private async _refreshMCPServers(): Promise<void> {
+	/** Reads every configuration file and tells the main process which servers this window wants. */
+	private _refreshMCPServers(): Promise<void> {
+		return this.refreshQueue.queue(() => this._doRefreshMCPServers());
+	}
 
-		this._setHasError(undefined)
+	private async _doRefreshMCPServers(): Promise<void> {
+		const problems: string[] = [];
+		const userHome = (await this.pathService.userHome()).fsPath;
 		const contexts = new Map<string, URI[]>();
 		contexts.set(IDE_MCP_CONTEXT, await this._getAllProjectMCPConfigUris());
 		for (const [context, uris] of this._getAgentProjectUrisByContext()) contexts.set(context, uris);
 
-		const runtimeServers: Record<string, MCPConfigFileEntryJSON> = {};
-		const runtimeIsOn: Record<string, boolean> = {};
+		const servers: MCPServersOfWindow = {};
 		const nextMappings = new Map<string, Record<string, string>>();
 		const nextScopes = new Map<string, Record<string, MCPScope>>();
 		const nextFolders = new Map<string, Record<string, string | undefined>>();
 		const nextEnabled = new Map<string, Record<string, boolean>>();
 		const nextProjectFingerprints = new Map<string, Record<string, string>>();
 		for (const [context, projectUris] of contexts) {
-			const { merged, scopeOfName, projectFolderOfName } = await this._loadMergedConfig(projectUris);
+			const { merged, scopeOfName, projectFolderOfName } = await this._loadMergedConfig(projectUris, problems);
 			const logicalToRuntime: Record<string, string> = {};
 			const { enabled: logicalEnabled, projectFingerprints } = await this._buildIsOnOfName(merged, scopeOfName, projectFolderOfName);
 			for (const [logicalName, entry] of Object.entries(merged.mcpServers)) {
-				const runtimeName = scopeOfName[logicalName] === 'project'
-					? runtimeProjectName(context, logicalName)
-					: runtimeUserName(logicalName);
+				// `${workspaceFolder}` in a user entry means the project that is open, so such a server runs per project.
+				const usesFolder = JSON.stringify(entry).includes('${workspaceFolder');
+				const folderUri = projectFolderOfName[logicalName] ?? (usesFolder && projectUris.length ? dirname(dirname(projectUris[0])).toString() : undefined);
+				const runtimeName = folderUri ? runtimeProjectName(folderUri, logicalName) : runtimeUserName(logicalName);
+				const folderPath = folderUri ? URI.parse(folderUri).fsPath : undefined;
+				const { entry: expanded } = expandMcpVariables(entry, name => {
+					switch (name) {
+						case 'workspaceFolder': return folderPath;
+						case 'workspaceFolderBasename': return folderPath?.split(/[\\/]/).filter(Boolean).pop();
+						case 'userHome': return userHome;
+						case 'pathSeparator': case '/': return sep;
+						default: return undefined; // `${env:NAME}` is filled in by the main process
+					}
+				});
 				logicalToRuntime[logicalName] = runtimeName;
-				runtimeServers[runtimeName] = entry;
-				runtimeIsOn[runtimeName] = logicalEnabled[logicalName] ?? true;
+				servers[runtimeName] = {
+					entry: scopeOfName[logicalName] === 'project' && !expanded.url && folderPath ? { ...expanded, cwd: expanded.cwd ?? folderPath } : expanded,
+					isOn: logicalEnabled[logicalName] ?? true,
+				};
 			}
 			nextMappings.set(context, logicalToRuntime);
 			nextScopes.set(context, scopeOfName);
@@ -597,11 +644,6 @@ class MCPService extends Disposable implements IMCPService {
 			nextEnabled.set(context, logicalEnabled);
 			nextProjectFingerprints.set(context, projectFingerprints);
 		}
-
-		const oldConfigFileNames = [...this.configuredRuntimeNames];
-		const newConfigFileNames = Object.keys(runtimeServers);
-		this.configuredRuntimeNames = new Set(newConfigFileNames);
-		for (const name of newConfigFileNames) this.knownExternalRuntimeNames.add(name);
 
 		const oldUserNames = Object.entries(this.state.scopeOfName).filter(([, scope]) => scope === 'user').map(([name]) => name);
 		const ideScopes = nextScopes.get(IDE_MCP_CONTEXT) ?? {};
@@ -621,9 +663,6 @@ class MCPService extends Disposable implements IMCPService {
 		for (const [key, value] of nextProjectFingerprints) this.projectFingerprintOfNameByContext.set(key, value);
 		this._publishIDEState();
 
-		const addedServerNames = newConfigFileNames.filter(serverName => !oldConfigFileNames.includes(serverName));
-		const removedServerNames = oldConfigFileNames.filter(serverName => !newConfigFileNames.includes(serverName));
-
 		// set isOn to any new USER servers in the config (project enable lives in workspace storage)
 		const addedUserStateOfName: MCPUserStateOfName = {}
 		for (const name of addedLogicalUserNames) {
@@ -634,25 +673,17 @@ class MCPService extends Disposable implements IMCPService {
 		// delete isOn for any user servers that no longer show up in the config
 		await this.voidSettingsService.removeMCPUserStateOfNames(removedLogicalUserNames);
 
-		// set all servers to loading
-		for (const serverName of newConfigFileNames) {
-			this._setRuntimeMCPServerState(serverName, runtimeIsOn[serverName]
-				? { status: 'loading', tools: [] }
-				: { status: 'offline', tools: [] })
+		for (const [name, { entry }] of Object.entries(this.sentServers)) {
+			if (entry.url && String(servers[name]?.entry.url ?? '') !== String(entry.url)) {
+				void this.channel.call('forgetSignIn', { serverName: name, url: String(entry.url) });
+			}
+			if (!(name in servers)) delete this.runtimeServerOfName[name];
 		}
-		const updatedServerNames = newConfigFileNames.filter(serverName => !addedServerNames.includes(serverName) && !removedServerNames.includes(serverName))
-
-		// combined userStateOfName for the channel (unique names across scopes)
-		const combinedUserStateOfName: MCPUserStateOfName = {}
-		for (const [name, isOn] of Object.entries(runtimeIsOn)) { combinedUserStateOfName[name] = { isOn } }
-
-		this.channel.call('refreshMCPServers', {
-			mcpConfigFileJSON: { mcpServers: runtimeServers },
-			addedServerNames,
-			removedServerNames,
-			updatedServerNames,
-			userStateOfName: combinedUserStateOfName,
-		})
+		this.configProblems = problems.filter((problem, i) => problems.indexOf(problem) === i);
+		this._publishProblems();
+		if (equals(servers, this.sentServers)) { return; }
+		this.sentServers = servers;
+		await this.channel.call('setServers', servers);
 	}
 
 	stringifyResult(result: RawMCPToolCall): string {
@@ -675,8 +706,6 @@ class MCPService extends Disposable implements IMCPService {
 
 	// toggle MCP server and persist isOn in the right store for its scope
 	public async toggleServerIsOn(serverName: string, isOn: boolean): Promise<void> {
-		const runtimeName = this.logicalRuntimeNameByContext.get(IDE_MCP_CONTEXT)?.[serverName] ?? serverName;
-
 		const scope = this.state.scopeOfName[serverName] ?? 'user';
 		if (scope === 'project') {
 			const folderUri = this.state.projectFolderOfName[serverName];
@@ -692,55 +721,57 @@ class MCPService extends Disposable implements IMCPService {
 		} else {
 			await this.voidSettingsService.setMCPServerState(serverName, { isOn });
 		}
-		const enabled = { ...(this.isOnOfNameByContext.get(IDE_MCP_CONTEXT) ?? {}), [serverName]: isOn };
-		this.isOnOfNameByContext.set(IDE_MCP_CONTEXT, enabled);
-		this._setRuntimeMCPServerState(runtimeName, isOn ? { status: 'loading', tools: [] } : { status: 'offline', tools: [] })
-		await this.channel.call('toggleMCPServer', { serverName: runtimeName, isOn })
+		const hadFailed = this.state.mcpServerOfName[serverName]?.status === 'error';
+		await this._refreshMCPServers();
+		if (isOn && hadFailed) await this.channel.call('restartServer', { serverName: this._runtimeNameOf(serverName) });
 	}
 
 	// ---- config file mutation (marketplace + Add dialog) ------------------------------
 
-	private async _readOrInitConfig(scope: MCPScope, projectFolderUri?: string): Promise<{ uri: URI, json: MCPConfigFileJSON }> {
-		const uri = await this._getMCPConfigFilePath(scope, projectFolderUri);
-		if (!uri) throw new Error(`No ${scope} MCP config path available (open a workspace folder first).`);
-		if (!(await this._configFileExists(uri))) {
-			await this._createMCPConfigFile(uri);
+	/** The file that defines a server. New project servers go to `.orbit/mcp.json`. */
+	private async _configFileOf(name: string, scope: MCPScope, projectFolderUri?: string): Promise<URI> {
+		const preferred = await this._getMCPConfigFilePath(scope, projectFolderUri);
+		if (!preferred) throw new Error(`No ${scope} MCP config path available (open a workspace folder first).`);
+		if (scope === 'project' && !(await this._readConfigForEdit(preferred)).mcpServers[name]) {
+			const cursorFile = URI.joinPath(dirname(dirname(preferred)), '.cursor', MCP_CONFIG_FILE_NAME);
+			const cursorConfig = await this._parseMCPConfigFileAtUri(cursorFile, []);
+			if (cursorConfig?.mcpServers[name]) return cursorFile;
 		}
-		const parsed = await this._parseMCPConfigFileForScope(scope, projectFolderUri);
-		const json: MCPConfigFileJSON = parsed?.mcpServers ? parsed : { mcpServers: {} };
-		return { uri, json };
+		return preferred;
 	}
 
 	private async _writeConfig(uri: URI, json: MCPConfigFileJSON): Promise<void> {
 		const buffer = VSBuffer.fromString(JSON.stringify(json, null, 2));
 		await this.fileService.writeFile(uri, buffer);
-		// The file watcher fires _refreshMCPServers; nudge in case it debounces.
 		await this._refreshMCPServers();
 	}
 
 	public async serverExists(name: string, scope: MCPScope, projectFolderUri?: string): Promise<boolean> {
-		const parsed = await this._parseMCPConfigFileForScope(scope, projectFolderUri);
-		return !!parsed?.mcpServers?.[name];
+		const uri = await this._getMCPConfigFilePath(scope, projectFolderUri);
+		return !!uri && !!(await this._parseMCPConfigFileAtUri(uri, []))?.mcpServers[name];
 	}
 
 	public async addMCPServer(name: string, entry: MCPConfigFileEntryJSON, scope: MCPScope, projectFolderUri?: string): Promise<void> {
-		const { uri, json } = await this._readOrInitConfig(scope, projectFolderUri);
+		const uri = await this._getMCPConfigFilePath(scope, projectFolderUri);
+		if (!uri) throw new Error(`No ${scope} MCP config path available (open a workspace folder first).`);
+		const json = await this._readConfigForEdit(uri);
 		json.mcpServers[name] = entry;
 		await this._writeConfig(uri, json);
 	}
 
 	public async updateMCPServer(name: string, entry: MCPConfigFileEntryJSON, scope: MCPScope, projectFolderUri?: string): Promise<void> {
-		const { uri, json } = await this._readOrInitConfig(scope, projectFolderUri);
+		const uri = await this._configFileOf(name, scope, projectFolderUri);
+		const json = await this._readConfigForEdit(uri);
 		json.mcpServers[name] = entry;
 		await this._writeConfig(uri, json);
 	}
 
-	public async removeMCPServer(name: string, scope: MCPScope, projectFolderUri?: string): Promise<void> {
-		const uri = await this._getMCPConfigFilePath(scope, projectFolderUri);
-		if (!uri || !(await this._configFileExists(uri))) return;
-		const parsed = await this._parseMCPConfigFileForScope(scope, projectFolderUri);
-		if (!parsed?.mcpServers) return;
-		delete parsed.mcpServers[name];
+	public async removeMCPServer(name: string, scope: MCPScope, projectFolderUri?: string): Promise<MCPConfigFileEntryJSON | undefined> {
+		const uri = await this._configFileOf(name, scope, projectFolderUri);
+		const json = await this._readConfigForEdit(uri);
+		const removed = json.mcpServers[name];
+		if (!removed) return undefined;
+		delete json.mcpServers[name];
 		// Remove the exact folder/name approval so a later re-add always starts
 		// disabled, even if it happens to recreate the old configuration.
 		if (scope === 'project') {
@@ -748,7 +779,8 @@ class MCPService extends Disposable implements IMCPService {
 			delete map[projectMcpApprovalKey(dirname(dirname(uri)).toString(), name)];
 			this._writeProjectApprovalMap(map);
 		}
-		await this._writeConfig(uri, parsed);
+		await this._writeConfig(uri, json);
+		return removed;
 	}
 
 
@@ -770,9 +802,11 @@ class MCPService extends Disposable implements IMCPService {
 	public async callMCPTool(toolData: MCPToolCallParams, token?: CancellationToken, agentWorkspaceId?: string | null): Promise<{ result: RawMCPToolCall }> {
 		const context = agentWorkspaceId === undefined ? IDE_MCP_CONTEXT : agentMcpContext(agentWorkspaceId);
 		const runtimeName = this.logicalRuntimeNameByContext.get(context)?.[toolData.serverName] ?? toolData.serverName;
-		const result = await this.channel.call<RawMCPToolCall>('callTool', { ...toolData, serverName: runtimeName }, token);
+		const schema = this.runtimeServerOfName[runtimeName]?.tools?.find(tool => tool.name === toolData.toolName)?.inputSchema;
+		const params = coerceMcpArguments(toolData.params, toProviderSchema(schema));
+		const result = await this.channel.call<RawMCPToolCall>('callTool', { ...toolData, params, serverName: runtimeName }, token);
 		if (result.event === 'error') {
-			throw new Error(`Error: ${result.text}`)
+			throw new Error(result.text)
 		}
 		return { result };
 	}

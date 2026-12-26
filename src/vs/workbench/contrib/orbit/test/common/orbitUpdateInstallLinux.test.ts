@@ -67,7 +67,7 @@ import { detectLinuxPackageType, getElevatedLinuxInstallCommand, getLinuxUpdateP
 		});
 		try {
 			await fs.promises.writeFile(target, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-			await fs.promises.writeFile(update, `#!/bin/sh\nprintf restarted > "${marker}"\n`, { mode: 0o755 });
+			await fs.promises.writeFile(update, `#!/bin/sh\nprintf restarted > "${marker}.tmp" && mv "${marker}.tmp" "${marker}"\n`, { mode: 0o755 });
 			const runningProcess = spawn('/bin/sh', ['-c', 'read _'], { stdio: ['pipe', 'ignore', 'ignore'] });
 			assert.ok(runningProcess.pid);
 			await prepareLinuxUpdateInstall(update, 'Orbit', runningProcess.pid, { APPIMAGE: target });

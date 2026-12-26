@@ -3,8 +3,9 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import { FeatureName, ModelSelectionOptions, OverridesOfModel, ProviderName } from './orbitSettingsTypes.js';
+import { FeatureName, ModelSelection, ModelSelectionOptions, OverridesOfModel, ProviderName } from './orbitSettingsTypes.js';
 import { getClinePassModelMetadata } from './clinePassModelMetadata.js';
+import { getDetectedModel } from './detectedModelInfo.js';
 
 
 
@@ -80,6 +81,12 @@ export const defaultProviderSettings = {
 
 export const defaultModelsOfProvider = {
 	openAI: [ // https://developers.openai.com/api/docs/models
+		'gpt-6.2-sol',
+		'gpt-6.3-astra',
+		'gpt-6-luna',
+		'gpt-5.6-sol',
+		'gpt-5.6-terra',
+		'gpt-5.6-luna',
 		'gpt-5.5',
 		'gpt-5.4',
 		'gpt-5.4-mini',
@@ -89,10 +96,6 @@ export const defaultModelsOfProvider = {
 		'gpt-4.1-nano',
 		'o3',
 		'o4-mini',
-		// 'o1',
-		// 'o1-mini',
-		// 'gpt-4o',
-		// 'gpt-4o-mini',
 	],
 	clinePass: [
 		'cline-pass/glm-5.2',
@@ -107,61 +110,58 @@ export const defaultModelsOfProvider = {
 		'cline-pass/qwen3.7-max',
 		'cline-pass/qwen3.7-plus',
 	],
-	openAICodex: [ // https://developers.openai.com/codex/models
-		'gpt-5.6-sol',
-		'gpt-5.6-terra',
-		'gpt-5.6-luna',
-		'gpt-5.5',
-		'gpt-5.4-mini',
+	openAICodex: [ // https://developers.openai.com/codex/models (GPT-5.x left the ChatGPT sign-in by December 2026)
+		'gpt-6.2-sol',
+		'gpt-6.3-astra',
+		'gpt-6.2-astra',
+		'gpt-6.1-sol',
+		'gpt-6.1-terra',
+		'gpt-6-luna',
 	],
 	xAISuperGrok: [
 		'grok-composer-2.5-fast',
 		'grok-4.5',
 	],
 	anthropic: [ // https://platform.claude.com/docs/en/about-claude/models/overview
+		'claude-opus-5-6',
+		'claude-sonnet-5-6',
+		'claude-haiku-5-5',
+		'claude-fable-5-2',
+		'claude-opus-5-5',
+		'claude-sonnet-5-5',
+		'claude-fable-5-1',
 		'claude-fable-5',
-		'claude-opus-4-8',
+		'claude-opus-5',
 		'claude-sonnet-5',
-		'claude-haiku-4-5',
+		'claude-opus-4-8',
 		'claude-opus-4-7',
+		'claude-opus-4-6',
 		'claude-sonnet-4-6',
-		'claude-opus-4-0',
-		'claude-sonnet-4-0',
-		'claude-3-7-sonnet-latest',
-		'claude-3-5-sonnet-latest',
-		'claude-3-5-haiku-latest',
-		'claude-3-opus-latest',
+		'claude-haiku-4-5',
 	],
 	xAI: [ // https://docs.x.ai/developers/models
+		'grok-4.7',
+		'grok-4.6',
+		'grok-4.5',
 		'grok-4.3',
 		'grok-4.20-0309-reasoning',
 		'grok-4.20-0309-non-reasoning',
 		'grok-build-0.1',
-		'grok-2',
-		'grok-3',
-		'grok-3-mini',
-		'grok-3-fast',
-		'grok-3-mini-fast'
 	],
 	gemini: [ // https://ai.google.dev/gemini-api/docs/models
+		'gemini-3.8-flash',
 		'gemini-3.1-pro-preview',
-		'gemini-3-flash-preview',
-		'gemini-3.5-flash',
+		'gemini-3.6-flash',
+		'gemini-3.5-flash-lite',
 		'gemini-3.1-flash-lite',
 		'gemini-2.5-pro',
 		'gemini-2.5-flash',
 		'gemini-2.5-flash-lite',
-		'gemini-2.5-pro-exp-03-25',
-		'gemini-2.5-flash-preview-04-17',
-		'gemini-2.0-flash',
-		'gemini-2.0-flash-lite',
-		'gemini-2.5-pro-preview-05-06',
 	],
 	deepseek: [ // https://api-docs.deepseek.com/quick_start/pricing
-		'deepseek-v4-flash',
+		'deepseek-flash',
 		'deepseek-v4-pro',
-		'deepseek-chat', // deprecated 2026-07-24, kept for existing configs
-		'deepseek-reasoner', // deprecated 2026-07-24, kept for existing configs
+		'deepseek-v4-flash', // routed to the current Flash model
 	],
 	ollama: [ // autodetected
 	],
@@ -170,41 +170,27 @@ export const defaultModelsOfProvider = {
 	lmStudio: [], // autodetected
 
 	openRouter: [ // https://openrouter.ai/models
-		// 'anthropic/claude-3.7-sonnet:thinking',
-		'anthropic/claude-opus-4',
-		'anthropic/claude-sonnet-4',
-		'qwen/qwen3-235b-a22b',
-		'anthropic/claude-3.7-sonnet',
-		'anthropic/claude-3.5-sonnet',
-		'deepseek/deepseek-r1',
-		'deepseek/deepseek-r1-zero:free',
-		'mistralai/devstral-small:free',
-		'openai/gpt-5',
-		// 'openrouter/quasar-alpha',
-		// 'google/gemini-2.5-pro-preview-03-25',
-		// 'mistralai/codestral-2501',
-		// 'qwen/qwen-2.5-coder-32b-instruct',
-		// 'mistralai/mistral-small-3.1-24b-instruct:free',
-		// 'google/gemini-2.0-flash-lite-preview-02-05:free',
-		// 'google/gemini-2.0-pro-exp-02-05:free',
-		// 'google/gemini-2.0-flash-exp:free',
+		'anthropic/claude-opus-5.5',
+		'anthropic/claude-sonnet-5.5',
+		'openai/gpt-6.2-sol',
+		'google/gemini-3.8-flash',
+		'deepseek/deepseek-v4.1-flash',
+		'moonshotai/kimi-k3',
+		'z-ai/glm-5.3-flash',
+		'qwen/qwen3.8-27b',
 	],
 	groq: [ // https://console.groq.com/docs/models
-		'llama-3.3-70b-versatile',
-		'llama-3.1-8b-instant',
 		'openai/gpt-oss-120b',
 		'openai/gpt-oss-20b',
-		// 'qwen-qwq-32b', // deprecated by Groq
-		// 'qwen-2.5-coder-32b', // preview mode (experimental)
+		'qwen/qwen3.8-27b',
 	],
-	mistral: [ // https://docs.mistral.ai/models/overview -- Mistral 3 generation (Large 3, Medium 3.5, Small 4) now backs the -latest aliases
-		'codestral-latest',
-		'devstral-small-latest',
-		'devstral-medium-latest',
+	mistral: [ // https://docs.mistral.ai/models
 		'mistral-large-latest',
 		'mistral-medium-latest',
-		'ministral-3b-latest',
+		'codestral-latest',
+		'ministral-14b-latest',
 		'ministral-8b-latest',
+		'ministral-3b-latest',
 	],
 	openAICompatible: [], // fallback
 	googleVertex: [],
@@ -214,6 +200,53 @@ export const defaultModelsOfProvider = {
 
 
 } as const satisfies Record<ProviderName, string[]>
+
+/**
+ * Models that a provider has switched off, and what it recommends instead. A saved selection of one of these
+ * moves to the successor; without it, every request would fail with "model not found".
+ */
+const successorsOfRetiredModels: { [providerName in ProviderName]?: { [retiredModel: string]: string } } = {
+	anthropic: {
+		'claude-opus-4-1': 'claude-opus-5-6',
+		'claude-opus-4-0': 'claude-opus-5-6',
+		'claude-3-opus-latest': 'claude-opus-5-6',
+		'claude-sonnet-4-5': 'claude-sonnet-5-6',
+		'claude-sonnet-4-0': 'claude-sonnet-5-6',
+		'claude-3-7-sonnet-latest': 'claude-sonnet-5-6',
+		'claude-3-5-sonnet-latest': 'claude-sonnet-5-6',
+		'claude-3-5-haiku-latest': 'claude-haiku-5-5',
+	},
+	openAICodex: {
+		'gpt-5.6-sol': 'gpt-6.2-sol',
+		'gpt-5.6-terra': 'gpt-6.1-terra',
+		'gpt-5.6-luna': 'gpt-6-luna',
+		'gpt-5.5': 'gpt-6.2-sol',
+		'gpt-5.4-mini': 'gpt-6-luna',
+	},
+	gemini: {
+		'gemini-3.5-flash': 'gemini-3.6-flash',
+		'gemini-3-flash-preview': 'gemini-3.6-flash',
+		'gemini-2.5-pro-exp-03-25': 'gemini-2.5-pro',
+		'gemini-2.5-pro-preview-05-06': 'gemini-2.5-pro',
+		'gemini-2.5-flash-preview-04-17': 'gemini-2.5-flash',
+		'gemini-2.0-flash': 'gemini-2.5-flash',
+		'gemini-2.0-flash-lite': 'gemini-2.5-flash-lite',
+	},
+	deepseek: {
+		'deepseek-chat': 'deepseek-flash',
+		'deepseek-reasoner': 'deepseek-flash',
+	},
+	groq: {
+		'llama-3.3-70b-versatile': 'openai/gpt-oss-120b',
+		'llama-3.1-8b-instant': 'openai/gpt-oss-20b',
+	},
+	mistral: {
+		'devstral-small-latest': 'mistral-medium-latest',
+		'devstral-medium-latest': 'mistral-medium-latest',
+	},
+}
+export const successorOfRetiredModel = (providerName: ProviderName, modelName: string): string | undefined =>
+	successorsOfRetiredModels[providerName]?.[modelName]
 
 
 
@@ -225,10 +258,11 @@ export type VoidStaticModelInfo = { // not stateful
 	reservedOutputTokenSpace: number | null; // reserve this much space in the context window for output, defaults to 4096 if null
 
 	supportsSystemMessage: false | 'system-role' | 'developer-role' | 'separated'; // typically you should use 'system-role'. 'separated' means the system message is passed as a separate field (e.g. anthropic)
-	specialToolFormat?: 'openai-style' | 'anthropic-style' | 'gemini-style', // typically you should use 'openai-style'. null means "can't call tools by default", and asks the LLM to output XML in agent mode
+	specialToolFormat?: 'openai-style' | 'anthropic-style' | 'gemini-style', // Whether the model calls tools natively. Left out means it does not, and Orbit describes the tools as XML in the prompt instead. getModelCapabilities maps any native style to the one that the provider's API speaks
+	supportsVision?: boolean; // whether the model accepts images. Left out means "decide from the name", see supportsVisionByName
 	supportsFIM: boolean; // whether the model was specifically designed for autocomplete or "FIM" ("fill-in-middle" format)
 
-	additionalOpenAIPayload?: { [key: string]: string } // additional payload in the message body for requests that are openai-compatible (ollama, vllm, openai, openrouter, etc)
+	additionalOpenAIPayload?: { [key: string]: unknown } // additional payload in the message body for requests that are openai-compatible (ollama, vllm, openai, openrouter, etc)
 
 	// reasoning options
 	reasoningCapabilities: false | {
@@ -268,6 +302,7 @@ export const modelOverrideKeys = [
 	'reservedOutputTokenSpace',
 	'supportsSystemMessage',
 	'specialToolFormat',
+	'supportsVision',
 	'supportsFIM',
 	'reasoningCapabilities',
 	'additionalOpenAIPayload'
@@ -283,7 +318,11 @@ export type ModelOverrides = Pick<
 
 type ProviderReasoningIOSettings = {
 	// include this in payload to get reasoning
-	input?: { includeInPayload?: (reasoningState: SendableReasoningInfo) => null | { [key: string]: any }, };
+	input?: {
+		includeInPayload?: (reasoningState: SendableReasoningInfo) => null | { [key: string]: any },
+		// sent when the user turned reasoning off, for APIs where it is on unless told otherwise
+		payloadWhenOff?: { [key: string]: any },
+	};
 	// nameOfFieldInDelta: reasoning output is in response.choices[0].delta[deltaReasoningField]
 	// needsManualParse: whether we must manually parse out the <think> tags
 	output?:
@@ -299,32 +338,70 @@ type VoidStaticProviderInfo = { // doesn't change (not stateful)
 
 
 
+// Used for models Orbit has never heard of. New models ship constantly, and nearly all of them accept a
+// system message, native tool calls and a large context. Assuming less silently breaks Agent mode: a
+// 4k window trims the system prompt away and an unset tool format sends no tools at all.
 const defaultModelOptions = {
-	contextWindow: 4_096,
-	reservedOutputTokenSpace: 4_096,
+	contextWindow: 128_000,
+	reservedOutputTokenSpace: 8_192,
 	cost: { input: 0, output: 0 },
 	downloadable: false,
-	supportsSystemMessage: false,
 	supportsFIM: false,
 	reasoningCapabilities: false,
-} as const satisfies VoidStaticModelInfo
+} as const satisfies Partial<VoidStaticModelInfo>
 
-// TODO!!! double check all context sizes below
-// TODO!!! add openrouter common models
-// TODO!!! allow user to modify capabilities and tell them if autodetected model or falling back
+/** The wire format that Orbit speaks to each provider. */
+export type LLMTransport = 'anthropic' | 'gemini' | 'responses' | 'ollama' | 'chat-completions'
+export const transportOfProvider = (providerName: ProviderName): LLMTransport => {
+	switch (providerName) {
+		case 'anthropic': return 'anthropic'
+		case 'gemini': return 'gemini'
+		// GPT-6 models accept tools together with reasoning only on the Responses API, and xAI has deprecated chat completions
+		case 'openAI': case 'openAICodex': case 'xAI': case 'xAISuperGrok': return 'responses'
+		case 'ollama': return 'ollama' // its OpenAI-compatible endpoint ignores num_ctx
+		default: return 'chat-completions'
+	}
+}
+
+/** The native tool format of a provider's API. Models that cannot use it get XML tools (specialToolFormat undefined). */
+const nativeToolFormatOfProvider = (providerName: ProviderName): NonNullable<VoidStaticModelInfo['specialToolFormat']> => {
+	const transport = transportOfProvider(providerName)
+	return transport === 'anthropic' ? 'anthropic-style' : transport === 'gemini' ? 'gemini-style' : 'openai-style'
+}
+
+const unrecognizedModelProtocol = (providerName: ProviderName): Pick<VoidStaticModelInfo, 'supportsSystemMessage' | 'specialToolFormat'> => ({
+	supportsSystemMessage: providerName === 'anthropic' || providerName === 'gemini' ? 'separated' : 'system-role',
+	specialToolFormat: nativeToolFormatOfProvider(providerName),
+})
+
+/**
+ * Whether a model accepts images, judged by its name. Current models nearly all do, so only known text-only
+ * families are listed. If this is wrong the server says so and Orbit resends without the images.
+ */
+const supportsVisionByName = (modelName: string): boolean => {
+	const name = modelName.toLowerCase()
+	if (/vision|multimodal|omni|llava|pixtral|[-/.\d]vl\b|\d\.?\d*v\b/.test(name)) return true
+	return ![
+		/deepseek/, /gpt-oss/, /gpt-3\.5/, /\bo1-(mini|preview)/, /\bo3-mini/,
+		/grok-?(2|3|code|composer)/, /qwq/, /qwen-?2/, /qwen-?3(?!\.[5-9])/, /qwen.*coder/,
+		/llama-?[23]/, /codestral|devstral|magistral|mixtral|mistral-?(7b|nemo)|openhands/, /starcoder|codegemma|gemma-?2/,
+		/phi-?[34]/, /\bglm-?[45]/, /minimax-?m[12]/, /kimi-?k2(?!\.[5-9])/,
+	].some(textOnly => textOnly.test(name))
+}
+
 const openSourceModelOptions_assumingOAICompat = {
 	'deepseekR1': {
 		supportsFIM: false,
 		supportsSystemMessage: false,
 		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, openSourceThinkTags: ['<think>', '</think>'] },
-		contextWindow: 32_000, reservedOutputTokenSpace: 4_096,
+		contextWindow: 64_000, reservedOutputTokenSpace: 8_192,
 	},
 	'deepseekCoderV3': {
 		supportsFIM: false,
-		supportsSystemMessage: false, // unstable
+		supportsSystemMessage: 'system-role',
 		reasoningCapabilities: false,
 		specialToolFormat: 'openai-style', // deepseek-V3/V2 family supports native OAI function calling
-		contextWindow: 32_000, reservedOutputTokenSpace: 4_096,
+		contextWindow: 128_000, reservedOutputTokenSpace: 8_192,
 	},
 	'deepseekCoderV2': {
 		supportsFIM: false,
@@ -336,12 +413,14 @@ const openSourceModelOptions_assumingOAICompat = {
 	'codestral': {
 		supportsFIM: true,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
-		contextWindow: 32_000, reservedOutputTokenSpace: 4_096,
+		contextWindow: 128_000, reservedOutputTokenSpace: 8_192,
 	},
 	'devstral': {
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 		contextWindow: 131_000, reservedOutputTokenSpace: 8_192,
 	},
@@ -373,7 +452,7 @@ const openSourceModelOptions_assumingOAICompat = {
 		supportsSystemMessage: 'system-role',
 		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
-		contextWindow: 200_000, reservedOutputTokenSpace: 4_096,
+		contextWindow: 200_000, reservedOutputTokenSpace: 8_192,
 	},
 
 
@@ -381,14 +460,16 @@ const openSourceModelOptions_assumingOAICompat = {
 	'llama4-scout': {
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
-		contextWindow: 10_000_000, reservedOutputTokenSpace: 4_096,
+		contextWindow: 128_000, reservedOutputTokenSpace: 8_192,
 	},
 	'llama4-maverick': {
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
-		contextWindow: 10_000_000, reservedOutputTokenSpace: 4_096,
+		contextWindow: 128_000, reservedOutputTokenSpace: 8_192,
 	},
 
 	// llama 3
@@ -396,25 +477,28 @@ const openSourceModelOptions_assumingOAICompat = {
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
 		reasoningCapabilities: false,
-		contextWindow: 32_000, reservedOutputTokenSpace: 4_096,
+		contextWindow: 8_192, reservedOutputTokenSpace: 4_096,
 	},
 	'llama3.1': {
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
-		contextWindow: 32_000, reservedOutputTokenSpace: 4_096,
+		contextWindow: 128_000, reservedOutputTokenSpace: 4_096,
 	},
 	'llama3.2': {
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
-		contextWindow: 32_000, reservedOutputTokenSpace: 4_096,
+		contextWindow: 128_000, reservedOutputTokenSpace: 4_096,
 	},
 	'llama3.3': {
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
-		contextWindow: 32_000, reservedOutputTokenSpace: 4_096,
+		contextWindow: 128_000, reservedOutputTokenSpace: 4_096,
 	},
 	// qwen
 	'qwen2.5coder': {
@@ -426,14 +510,37 @@ const openSourceModelOptions_assumingOAICompat = {
 	'qwq': {
 		supportsFIM: false, // no FIM, yes reasoning
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, openSourceThinkTags: ['<think>', '</think>'] },
 		contextWindow: 128_000, reservedOutputTokenSpace: 8_192,
 	},
 	'qwen3': {
 		supportsFIM: false, // replaces QwQ
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: true, canIOReasoning: true, openSourceThinkTags: ['<think>', '</think>'] },
-		contextWindow: 32_768, reservedOutputTokenSpace: 8_192,
+		contextWindow: 128_000, reservedOutputTokenSpace: 8_192,
+	},
+	'gemma4': {
+		supportsFIM: false,
+		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
+		reasoningCapabilities: false,
+		contextWindow: 128_000, reservedOutputTokenSpace: 8_192,
+	},
+	'gpt-oss': {
+		supportsFIM: false,
+		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
+		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high'], default: 'medium' } },
+		contextWindow: 131_072, reservedOutputTokenSpace: 16_384,
+	},
+	'kimi': {
+		supportsFIM: false,
+		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
+		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: true, canIOReasoning: true },
+		contextWindow: 256_000, reservedOutputTokenSpace: 16_384,
 	},
 	'minimaxM3': {
 		supportsFIM: false,
@@ -492,48 +599,44 @@ const extensiveModelOptionsFallback: VoidStaticProviderInfo['modelOptionsFallbac
 		};
 	}
 
-	if (lower.includes('gemini') && lower.includes('3') && lower.includes('flash')) return toFallback(geminiModelOptions, 'gemini-3-flash-preview')
-	if (lower.includes('gemini') && lower.includes('3')) return toFallback(geminiModelOptions, 'gemini-3.1-pro-preview')
-	if (lower.includes('gemini') && (lower.includes('2.5') || lower.includes('2-5'))) return toFallback(geminiModelOptions, 'gemini-2.5-pro')
+	const gemini = geminiFallbackName(lower)
+	if (gemini) return toFallback(geminiModelOptions, gemini)
 
-	if (lower.includes('fable')) return toFallback(anthropicModelOptions, 'claude-fable-5')
-	if (lower.includes('claude-opus-4-8') || lower.includes('claude-opus-4-7')) return toFallback(anthropicModelOptions, 'claude-opus-4-8')
-	if (lower.includes('claude-sonnet-5') || lower.includes('claude-sonnet-4-6')) return toFallback(anthropicModelOptions, 'claude-sonnet-5')
-	if (lower.includes('claude-haiku-4-5') || lower.includes('claude-haiku-4.5')) return toFallback(anthropicModelOptions, 'claude-haiku-4-5-20251001')
-	if (lower.includes('claude-3-5') || lower.includes('claude-3.5')) return toFallback(anthropicModelOptions, 'claude-3-5-sonnet-20241022')
-	if (lower.includes('claude')) return toFallback(anthropicModelOptions, 'claude-sonnet-5')
+	const claude = anthropicFallbackName(lower)
+	if (claude) return toFallback(anthropicModelOptions, claude)
 
-	if (lower.includes('grok2') || lower.includes('grok-2')) return toFallback(xAIModelOptions, 'grok-2')
-	if (lower.includes('grok3') || lower.includes('grok-3')) return toFallback(xAIModelOptions, 'grok-3')
-	if (lower.includes('grok')) return toFallback(xAIModelOptions, 'grok-4.3')
+	const grok = xAIFallbackName(lower)
+	if (grok) return toFallback(xAIModelOptions, grok)
+
+	if (lower.includes('gpt-oss')) return toFallback(openSourceModelOptions_assumingOAICompat, 'gpt-oss')
+	const openAI = openAIFallbackName(lower)
+	if (openAI) return toFallback(openAIModelOptions, openAI)
 
 	if (lower.includes('deepseek-r1') || lower.includes('deepseek-reasoner')) return toFallback(openSourceModelOptions_assumingOAICompat, 'deepseekR1')
 	if (lower.includes('deepseek') && lower.includes('v2')) return toFallback(openSourceModelOptions_assumingOAICompat, 'deepseekCoderV2')
-	if (lower.includes('deepseek-v4-flash')) return toFallback(deepseekModelOptions, 'deepseek-v4-flash')
-	if (lower.includes('deepseek-v4-pro')) return toFallback(deepseekModelOptions, 'deepseek-v4-pro')
+	if (/deepseek-(v4.*pro|pro)/.test(lower)) return toFallback(deepseekModelOptions, 'deepseek-v4-pro')
+	if (/deepseek-(v[4-9]|flash)/.test(lower)) return toFallback(deepseekModelOptions, 'deepseek-flash')
 	if (lower.includes('deepseek')) return toFallback(openSourceModelOptions_assumingOAICompat, 'deepseekCoderV3')
 
-	if (lower.includes('llama3')) return toFallback(openSourceModelOptions_assumingOAICompat, 'llama3')
-	if (lower.includes('llama3.1')) return toFallback(openSourceModelOptions_assumingOAICompat, 'llama3.1')
-	if (lower.includes('llama3.2')) return toFallback(openSourceModelOptions_assumingOAICompat, 'llama3.2')
-	if (lower.includes('llama3.3')) return toFallback(openSourceModelOptions_assumingOAICompat, 'llama3.3')
-	if (lower.includes('llama') || lower.includes('scout')) return toFallback(openSourceModelOptions_assumingOAICompat, 'llama4-scout')
-	if (lower.includes('llama') || lower.includes('maverick')) return toFallback(openSourceModelOptions_assumingOAICompat, 'llama4-scout')
-	if (lower.includes('llama')) return toFallback(openSourceModelOptions_assumingOAICompat, 'llama4-scout')
+	if (/llama-?3[.-][123]/.test(lower)) return toFallback(openSourceModelOptions_assumingOAICompat, 'llama3.1')
+	if (/llama-?3/.test(lower)) return toFallback(openSourceModelOptions_assumingOAICompat, 'llama3')
+	if (lower.includes('llama') || lower.includes('scout') || lower.includes('maverick')) return toFallback(openSourceModelOptions_assumingOAICompat, 'llama4-scout')
 
+	if (lower.includes('kimi')) return toFallback(openSourceModelOptions_assumingOAICompat, 'kimi')
 	if (lower.includes('minimax')) return toFallback(openSourceModelOptions_assumingOAICompat, 'minimaxM3')
 
 	if (lower.includes('qwen') && lower.includes('2.5') && lower.includes('coder')) return toFallback(openSourceModelOptions_assumingOAICompat, 'qwen2.5coder')
-	if (lower.includes('qwen') && lower.includes('3')) return toFallback(openSourceModelOptions_assumingOAICompat, 'qwen3')
 	if (lower.includes('qwen')) return toFallback(openSourceModelOptions_assumingOAICompat, 'qwen3')
 	if (lower.includes('qwq')) { return toFallback(openSourceModelOptions_assumingOAICompat, 'qwq') }
-	if (lower.includes('phi4')) return toFallback(openSourceModelOptions_assumingOAICompat, 'phi4')
+	if (/phi-?4/.test(lower)) return toFallback(openSourceModelOptions_assumingOAICompat, 'phi4')
 	if (lower.includes('codestral')) return toFallback(openSourceModelOptions_assumingOAICompat, 'codestral')
 	if (lower.includes('devstral')) return toFallback(openSourceModelOptions_assumingOAICompat, 'devstral')
 	// GLM: map to glm4.6 defaults (covers z-ai/glm-4.6 and similar)
 	if (lower.includes('glm')) return toFallback(openSourceModelOptions_assumingOAICompat, 'glm4.6')
 
 
+	if (/(^|[^e])gemma-?[4-9]/.test(lower)) return toFallback(openSourceModelOptions_assumingOAICompat, 'gemma4')
+	if (lower.includes('codegemma')) return toFallback(openSourceModelOptions_assumingOAICompat, 'codegemma:2b')
 	if (lower.includes('gemma')) return toFallback(openSourceModelOptions_assumingOAICompat, 'gemma')
 
 	if (lower.includes('starcoder2')) return toFallback(openSourceModelOptions_assumingOAICompat, 'starcoder2')
@@ -541,20 +644,6 @@ const extensiveModelOptionsFallback: VoidStaticProviderInfo['modelOptionsFallbac
 	if (lower.includes('openhands')) return toFallback(openSourceModelOptions_assumingOAICompat, 'openhands-lm-32b') // max output uncler
 
 	if (lower.includes('quasar') || lower.includes('quaser')) return toFallback(openSourceModelOptions_assumingOAICompat, 'quasar')
-
-	if (lower.includes('gpt') && lower.includes('mini') && (lower.includes('4.1') || lower.includes('4-1'))) return toFallback(openAIModelOptions, 'gpt-4.1-mini')
-	if (lower.includes('gpt') && lower.includes('nano') && (lower.includes('4.1') || lower.includes('4-1'))) return toFallback(openAIModelOptions, 'gpt-4.1-nano')
-	if (lower.includes('gpt') && (lower.includes('4.1') || lower.includes('4-1'))) return toFallback(openAIModelOptions, 'gpt-4.1')
-
-	if (lower.includes('4o') && lower.includes('mini')) return toFallback(openAIModelOptions, 'gpt-4o-mini')
-	if (lower.includes('4o')) return toFallback(openAIModelOptions, 'gpt-4o')
-
-	if (lower.includes('o1') && lower.includes('mini')) return toFallback(openAIModelOptions, 'o1-mini')
-	if (lower.includes('o1')) return toFallback(openAIModelOptions, 'o1')
-	if (lower.includes('o3') && lower.includes('mini')) return toFallback(openAIModelOptions, 'o3-mini')
-	if (lower.includes('o3')) return toFallback(openAIModelOptions, 'o3')
-	if (lower.includes('o4') && lower.includes('mini')) return toFallback(openAIModelOptions, 'o4-mini')
-
 
 	if (Object.keys(openSourceModelOptions_assumingOAICompat).map(k => k.toLowerCase()).includes(lower))
 		return toFallback(openSourceModelOptions_assumingOAICompat, lower as keyof typeof openSourceModelOptions_assumingOAICompat)
@@ -568,85 +657,45 @@ const extensiveModelOptionsFallback: VoidStaticProviderInfo['modelOptionsFallbac
 
 
 // ---------------- ANTHROPIC ----------------
-const anthropicModelOptions = {
-	'claude-fable-5': { // https://platform.claude.com/docs/en/about-claude/models/overview
-		contextWindow: 1_000_000,
-		reservedOutputTokenSpace: 128_000,
-		cost: { input: 10.00, output: 50.00 },
-		downloadable: false,
-		supportsFIM: false,
-		specialToolFormat: 'anthropic-style',
-		supportsSystemMessage: 'separated',
-		reasoningCapabilities: false, // adaptive thinking is always-on internally, no user-facing toggle
-	},
-	'claude-opus-4-8': {
-		contextWindow: 1_000_000,
-		reservedOutputTokenSpace: 128_000,
-		cost: { input: 5.00, output: 25.00 },
-		downloadable: false,
-		supportsFIM: false,
-		specialToolFormat: 'anthropic-style',
-		supportsSystemMessage: 'separated',
-		reasoningCapabilities: false, // adaptive thinking is always-on internally, no user-facing toggle
-	},
-	'claude-sonnet-5': {
-		contextWindow: 1_000_000,
-		reservedOutputTokenSpace: 128_000,
-		cost: { input: 3.00, output: 15.00 },
-		downloadable: false,
-		supportsFIM: false,
-		specialToolFormat: 'anthropic-style',
-		supportsSystemMessage: 'separated',
-		reasoningCapabilities: false, // adaptive thinking is always-on internally, no user-facing toggle
-	},
-	'claude-haiku-4-5-20251001': {
-		contextWindow: 200_000,
-		reservedOutputTokenSpace: 64_000,
-		cost: { input: 1.00, output: 5.00 },
-		downloadable: false,
-		supportsFIM: false,
-		specialToolFormat: 'anthropic-style',
-		supportsSystemMessage: 'separated',
-		reasoningCapabilities: {
-			supportsReasoning: true,
-			canTurnOffReasoning: true,
-			canIOReasoning: true,
-			reasoningReservedOutputTokenSpace: 64_000,
-			reasoningSlider: { type: 'budget_slider', min: 1024, max: 8192, default: 1024 },
-		},
-	},
-	'claude-opus-4-7': {
-		contextWindow: 1_000_000,
-		reservedOutputTokenSpace: 128_000,
-		cost: { input: 5.00, output: 25.00 },
-		downloadable: false,
-		supportsFIM: false,
-		specialToolFormat: 'anthropic-style',
-		supportsSystemMessage: 'separated',
-		reasoningCapabilities: {
-			supportsReasoning: true,
-			canTurnOffReasoning: true,
-			canIOReasoning: true,
-			reasoningReservedOutputTokenSpace: 128_000,
-			reasoningSlider: { type: 'budget_slider', min: 1024, max: 8192, default: 1024 },
-		},
-	},
-	'claude-sonnet-4-6': {
-		contextWindow: 1_000_000,
-		reservedOutputTokenSpace: 128_000,
-		cost: { input: 3.00, output: 15.00 },
-		downloadable: false,
-		supportsFIM: false,
-		specialToolFormat: 'anthropic-style',
-		supportsSystemMessage: 'separated',
-		reasoningCapabilities: {
-			supportsReasoning: true,
-			canTurnOffReasoning: true,
-			canIOReasoning: true,
-			reasoningReservedOutputTokenSpace: 128_000,
-			reasoningSlider: { type: 'budget_slider', min: 1024, max: 8192, default: 1024 },
-		},
-	},
+const anthropicModel = (contextWindow: number, maxOutput: number, cost: VoidStaticModelInfo['cost'], reasoningCapabilities: VoidStaticModelInfo['reasoningCapabilities']) => ({
+	contextWindow,
+	reservedOutputTokenSpace: maxOutput,
+	cost,
+	downloadable: false,
+	supportsFIM: false,
+	specialToolFormat: 'anthropic-style',
+	supportsSystemMessage: 'separated',
+	reasoningCapabilities,
+}) satisfies VoidStaticModelInfo
+
+// Claude 4.6 and later think adaptively, and an effort level controls how much. From 4.7 on, a thinking budget is an error.
+const claudeEffort = (canTurnOffReasoning: boolean, defaultEffort: 'medium' | 'high', values = ['low', 'medium', 'high', 'xhigh', 'max']) => ({
+	supportsReasoning: true, canTurnOffReasoning, canIOReasoning: true,
+	reasoningSlider: { type: 'effort_slider', values, default: defaultEffort },
+} as const)
+const claudeBudget = (reasoningReservedOutputTokenSpace: number) => ({
+	supportsReasoning: true, canTurnOffReasoning: true, canIOReasoning: true, reasoningReservedOutputTokenSpace,
+	reasoningSlider: { type: 'budget_slider', min: 1024, max: 8192, default: 1024 },
+} as const)
+
+const anthropicModelOptions = { // https://platform.claude.com/docs/en/about-claude/models/overview
+	'claude-fable-5-2': anthropicModel(1_000_000, 128_000, { input: 8, output: 40, cache_read: .20, cache_write: 10 }, claudeEffort(false, 'high')),
+	'claude-fable-5-1': anthropicModel(1_000_000, 128_000, { input: 10, output: 50, cache_read: .25, cache_write: 12.5 }, claudeEffort(false, 'high')),
+	'claude-fable-5': anthropicModel(1_000_000, 128_000, { input: 10, output: 50, cache_read: 1, cache_write: 12.5 }, claudeEffort(false, 'high')),
+	'claude-opus-5-6': anthropicModel(1_000_000, 128_000, { input: 4, output: 20, cache_read: .20, cache_write: 5 }, claudeEffort(false, 'medium')),
+	'claude-opus-5-5': anthropicModel(1_000_000, 128_000, { input: 4, output: 20, cache_read: .20, cache_write: 5 }, claudeEffort(false, 'medium')),
+	'claude-opus-5': anthropicModel(1_000_000, 128_000, { input: 5, output: 25, cache_read: .5, cache_write: 6.25 }, claudeEffort(true, 'high')),
+	'claude-opus-4-8': anthropicModel(1_000_000, 128_000, { input: 5, output: 25, cache_read: .5, cache_write: 6.25 }, claudeEffort(true, 'high')),
+	'claude-opus-4-7': anthropicModel(1_000_000, 128_000, { input: 5, output: 25, cache_read: .5, cache_write: 6.25 }, claudeEffort(true, 'high')),
+	'claude-opus-4-6': anthropicModel(1_000_000, 128_000, { input: 5, output: 25, cache_read: .5, cache_write: 6.25 }, claudeEffort(true, 'high', ['low', 'medium', 'high', 'max'])),
+	'claude-sonnet-5-6': anthropicModel(1_000_000, 128_000, { input: 2, output: 10, cache_read: .10, cache_write: 2.5 }, claudeEffort(false, 'medium')),
+	'claude-sonnet-5-5': anthropicModel(1_000_000, 128_000, { input: 2, output: 10, cache_read: .10, cache_write: 2.5 }, claudeEffort(false, 'high')),
+	'claude-sonnet-5': anthropicModel(1_000_000, 128_000, { input: 2, output: 10, cache_read: .20, cache_write: 2.5 }, claudeEffort(true, 'high')),
+	'claude-sonnet-4-6': anthropicModel(1_000_000, 128_000, { input: 3, output: 15, cache_read: .30, cache_write: 3.75 }, claudeEffort(true, 'high', ['low', 'medium', 'high', 'max'])),
+	'claude-haiku-5-5': anthropicModel(1_000_000, 128_000, { input: .10, output: .50, cache_read: .01, cache_write: .125 }, claudeEffort(true, 'medium')),
+	'claude-haiku-4-5': anthropicModel(200_000, 64_000, { input: 1, output: 5, cache_read: .10, cache_write: 1.25 }, claudeBudget(64_000)),
+	'claude-sonnet-4-5': anthropicModel(200_000, 64_000, { input: 3, output: 15, cache_read: .30, cache_write: 3.75 }, claudeBudget(64_000)),
+	'claude-opus-4-5': anthropicModel(200_000, 64_000, { input: 5, output: 25, cache_read: .5, cache_write: 6.25 }, claudeBudget(64_000)),
 	'claude-3-7-sonnet-20250219': { // https://docs.anthropic.com/en/docs/about-claude/models/all-models#model-comparison-table
 		contextWindow: 200_000,
 		reservedOutputTokenSpace: 8_192,
@@ -742,41 +791,63 @@ const anthropicSettings: VoidStaticProviderInfo = {
 				if (reasoningInfo.type === 'budget_slider_value') {
 					return { thinking: { type: 'enabled', budget_tokens: reasoningInfo.reasoningBudget } }
 				}
-				return null
-			}
+				// the summary is what the user sees; without it the pause before the answer looks like a hang
+				return { thinking: { type: 'adaptive', display: 'summarized' }, output_config: { effort: reasoningInfo.reasoningEffort } }
+			},
+			payloadWhenOff: { thinking: { type: 'disabled' } },
 		},
 	},
 	modelOptions: anthropicModelOptions,
 	modelOptionsFallback: (modelName) => {
-		const lower = modelName.toLowerCase()
-		let fallbackName: keyof typeof anthropicModelOptions | null = null
-		if (lower.includes('fable')) fallbackName = 'claude-fable-5'
-		if (lower.includes('claude-4-opus') || lower.includes('claude-opus-4')) fallbackName = 'claude-opus-4-20250514'
-		if (lower.includes('claude-4-sonnet') || lower.includes('claude-sonnet-4')) fallbackName = 'claude-sonnet-4-20250514'
-		if (lower.includes('opus-4-8') || lower.includes('opus-4-7')) fallbackName = 'claude-opus-4-8'
-		if (lower.includes('sonnet-4-6') || lower.includes('sonnet-5')) fallbackName = 'claude-sonnet-5'
-		if (lower.includes('haiku-4-5') || lower.includes('haiku-4.5')) fallbackName = 'claude-haiku-4-5-20251001'
-		if (lower.includes('claude-opus') && !lower.includes('opus-4-1') && !lower.includes('opus-3')) fallbackName = 'claude-opus-4-8'
-		if (lower.includes('claude-sonnet') && !lower.includes('sonnet-3')) fallbackName = 'claude-sonnet-5'
-		if (lower.includes('claude-haiku')) fallbackName = 'claude-haiku-4-5-20251001'
-
-
-		if (lower.includes('claude-3-7-sonnet')) fallbackName = 'claude-3-7-sonnet-20250219'
-		if (lower.includes('claude-3-5-sonnet')) fallbackName = 'claude-3-5-sonnet-20241022'
-		if (lower.includes('claude-3-5-haiku')) fallbackName = 'claude-3-5-haiku-20241022'
-		if (lower.includes('claude-3-opus')) fallbackName = 'claude-3-opus-20240229'
-		if (lower.includes('claude-3-sonnet')) fallbackName = 'claude-3-sonnet-20240229'
-		if (fallbackName) return { modelName: fallbackName, recognizedModelName: fallbackName, ...anthropicModelOptions[fallbackName] }
-		return null
+		const fallbackName = anthropicFallbackName(modelName.toLowerCase())
+		// keep the user's name: an alias, a dated id or a newer version of the family must reach the API unchanged
+		return fallbackName && { modelName, recognizedModelName: fallbackName, ...anthropicModelOptions[fallbackName] }
 	},
+}
+
+/** The closest known Claude model for any spelling (dates, dots, provider prefixes, versions released later). */
+function anthropicFallbackName(lower: string): keyof typeof anthropicModelOptions | null {
+	const name = lower.replace(/\./g, '-').replace(/claude-(\d+(?:-\d)?)-(opus|sonnet|haiku)/, 'claude-$2-$1') // claude-3.5-sonnet -> claude-sonnet-3-5
+	const m = /(fable|mythos|opus|sonnet|haiku)(?:-(\d+)(?:-(\d{1,2})(?!\d))?)?/.exec(name)
+	if (!m || (!name.includes('claude') && !/fable|mythos/.test(name))) return name.includes('claude') ? 'claude-sonnet-5-6' : null
+	const family = m[1] === 'mythos' ? 'fable' : m[1]
+	const major = m[2] ? Number(m[2]) : Infinity, minor = m[3] ? Number(m[3]) : 0
+
+	if (major === 3) {
+		if (family === 'opus') return 'claude-3-opus-20240229'
+		if (family === 'haiku') return 'claude-3-5-haiku-20241022'
+		return minor === 7 ? 'claude-3-7-sonnet-20250219' : minor === 5 ? 'claude-3-5-sonnet-20241022' : 'claude-3-sonnet-20240229'
+	}
+	if (major === 4 && minor < 5) return family === 'opus' ? 'claude-opus-4-20250514' : 'claude-sonnet-4-20250514'
+
+	const exact = `claude-${family}-${major}${minor ? `-${minor}` : ''}`
+	if (exact in anthropicModelOptions) return exact as keyof typeof anthropicModelOptions
+	return family === 'fable' ? 'claude-fable-5-2' : family === 'opus' ? 'claude-opus-5-6' : family === 'haiku' ? 'claude-haiku-5-5' : 'claude-sonnet-5-6'
 }
 
 
 // ---------------- OPENAI ----------------
-const openAIModelOptions = { // https://platform.openai.com/docs/pricing
+const openAIReasoningModel = (contextWindow: number, cost: VoidStaticModelInfo['cost'], values = ['low', 'medium', 'high', 'xhigh', 'max']) => ({
+	contextWindow,
+	reservedOutputTokenSpace: 128_000,
+	cost,
+	downloadable: false,
+	supportsFIM: false,
+	specialToolFormat: 'openai-style',
+	supportsSystemMessage: 'developer-role',
+	reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, reasoningSlider: { type: 'effort_slider', values, default: 'medium' } },
+}) satisfies VoidStaticModelInfo
+
+const openAIModelOptions = { // https://developers.openai.com/api/docs/models
+	'gpt-6.3-astra': openAIReasoningModel(1_050_000, { input: 8, output: 40 }),
+	'gpt-6.2-sol': openAIReasoningModel(1_050_000, { input: 2, output: 10 }),
+	'gpt-6-luna': openAIReasoningModel(1_050_000, { input: .10, output: .50 }),
+	'gpt-5.6-sol': openAIReasoningModel(1_050_000, { input: 4, output: 20 }),
+	'gpt-5.6-terra': openAIReasoningModel(1_050_000, { input: 2, output: 12 }),
+	'gpt-5.6-luna': openAIReasoningModel(1_050_000, { input: .20, output: 1.20 }),
 	'o3': {
-		contextWindow: 1_047_576,
-		reservedOutputTokenSpace: 32_768,
+		contextWindow: 200_000,
+		reservedOutputTokenSpace: 100_000,
 		cost: { input: 10.00, output: 40.00, cache_read: 2.50 },
 		downloadable: false,
 		supportsFIM: false,
@@ -785,8 +856,8 @@ const openAIModelOptions = { // https://platform.openai.com/docs/pricing
 		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: false, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high'], default: 'low' } },
 	},
 	'o4-mini': {
-		contextWindow: 1_047_576,
-		reservedOutputTokenSpace: 32_768,
+		contextWindow: 200_000,
+		reservedOutputTokenSpace: 100_000,
 		cost: { input: 1.10, output: 4.40, cache_read: 0.275 },
 		downloadable: false,
 		supportsFIM: false,
@@ -900,6 +971,7 @@ const openAIModelOptions = { // https://platform.openai.com/docs/pricing
 		cost: { input: 15.00, cache_read: 7.50, output: 60.00, },
 		downloadable: false,
 		supportsFIM: false,
+		specialToolFormat: 'openai-style',
 		supportsSystemMessage: 'developer-role',
 		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: false, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high'], default: 'low' } },
 	},
@@ -909,6 +981,7 @@ const openAIModelOptions = { // https://platform.openai.com/docs/pricing
 		cost: { input: 1.10, cache_read: 0.55, output: 4.40, },
 		downloadable: false,
 		supportsFIM: false,
+		specialToolFormat: 'openai-style',
 		supportsSystemMessage: 'developer-role',
 		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: false, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high'], default: 'low' } },
 	},
@@ -957,32 +1030,35 @@ const openAICompatIncludeInPayloadReasoning = (reasoningInfo: SendableReasoningI
 const openAISettings: VoidStaticProviderInfo = {
 	modelOptions: openAIModelOptions,
 	modelOptionsFallback: (modelName) => {
-		const lower = modelName.toLowerCase()
-		let fallbackName: keyof typeof openAIModelOptions | null = null
-		if (lower.includes('gpt-5.5')) fallbackName = 'gpt-5.5'
-		else if (lower.includes('gpt-5.4')) {
-			if (lower.includes('nano')) fallbackName = 'gpt-5.4-nano'
-			else if (lower.includes('mini')) fallbackName = 'gpt-5.4-mini'
-			else fallbackName = 'gpt-5.4'
-		}
-		else if (lower.includes('gpt-5')) {
-			if (lower.includes('codex') && lower.includes('high')) {
-				fallbackName = 'gpt-5.2-codex'
-			} else if (lower.includes('codex')) {
-				fallbackName = 'gpt-5-codex'
-			} else {
-				fallbackName = 'gpt-5'
-			}
-		}
-		if (lower.includes('o1')) { fallbackName = 'o1' }
-		if (lower.includes('o3-mini')) { fallbackName = 'o3-mini' }
-		if (lower.includes('gpt-4o')) { fallbackName = 'gpt-4o' }
-		if (fallbackName) return { modelName: fallbackName, recognizedModelName: fallbackName, ...openAIModelOptions[fallbackName] }
-		return null
+		const fallbackName = openAIFallbackName(modelName.toLowerCase())
+		return fallbackName && { modelName, recognizedModelName: fallbackName, ...openAIModelOptions[fallbackName] }
 	},
 	providerReasoningIOSettings: {
 		input: { includeInPayload: openAICompatIncludeInPayloadReasoning },
 	},
+}
+
+/** The closest known OpenAI model for a dated id, a provider prefix, or a version released later. */
+function openAIFallbackName(lower: string): keyof typeof openAIModelOptions | null {
+	const o = /(?:^|[/\s-])(o[134])(-mini)?(?![a-z\d])/.exec(lower)
+	if (o) {
+		const name = `${o[1]}${o[2] ?? ''}`
+		return name === 'o4' ? 'o4-mini' : name as keyof typeof openAIModelOptions
+	}
+	const gpt = /gpt-?(\d+)(?:[.-](\d)(?!\d))?/.exec(lower)
+	if (!gpt) return null
+	const major = Number(gpt[1]), minor = Number(gpt[2] ?? 0)
+	const size = /nano|luna/.test(lower) ? 'small' : /mini|terra/.test(lower) ? 'medium' : 'large'
+	if (major === 4 && minor === 1) return size === 'small' ? 'gpt-4.1-nano' : size === 'medium' ? 'gpt-4.1-mini' : 'gpt-4.1'
+	if (major < 5) return size === 'medium' ? 'gpt-4o-mini' : 'gpt-4o'
+	if (major === 5) {
+		if (lower.includes('codex')) return 'gpt-5.2-codex'
+		if (minor >= 6) return size === 'small' ? 'gpt-5.6-luna' : size === 'medium' ? 'gpt-5.6-terra' : 'gpt-5.6-sol'
+		if (minor === 5) return 'gpt-5.5'
+		if (minor === 4) return size === 'small' ? 'gpt-5.4-nano' : size === 'medium' ? 'gpt-5.4-mini' : 'gpt-5.4'
+		return 'gpt-5'
+	}
+	return size === 'small' ? 'gpt-6-luna' : lower.includes('astra') ? 'gpt-6.3-astra' : 'gpt-6.2-sol'
 }
 
 // ChatGPT Codex exposes a smaller effective runtime window than the same model
@@ -999,7 +1075,15 @@ const openAICodexBaseModelOptions = {
 	supportsSystemMessage: 'developer-role',
 } as const
 
+const codexReasoning: VoidStaticModelInfo['reasoningCapabilities'] = { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'medium' } }
+
 const openAICodexModelOptions = {
+	'gpt-6.3-astra': { ...openAICodexBaseModelOptions, reasoningCapabilities: codexReasoning },
+	'gpt-6.2-sol': { ...openAICodexBaseModelOptions, reasoningCapabilities: codexReasoning },
+	'gpt-6.2-astra': { ...openAICodexBaseModelOptions, reasoningCapabilities: codexReasoning },
+	'gpt-6.1-sol': { ...openAICodexBaseModelOptions, reasoningCapabilities: codexReasoning },
+	'gpt-6.1-terra': { ...openAICodexBaseModelOptions, reasoningCapabilities: codexReasoning },
+	'gpt-6-luna': { ...openAICodexBaseModelOptions, reasoningCapabilities: codexReasoning },
 	'gpt-5.6-sol': {
 		...openAICodexBaseModelOptions,
 		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high', 'xhigh', 'max'], default: 'low' } },
@@ -1026,12 +1110,9 @@ const openAICodexSettings: VoidStaticProviderInfo = {
 	modelOptions: openAICodexModelOptions,
 	modelOptionsFallback: (modelName) => {
 		// OpenAI documents gpt-5.6 as an alias that currently routes to Sol.
-		if (modelName.toLowerCase() !== 'gpt-5.6') return null
-		return {
-			...openAICodexModelOptions['gpt-5.6-sol'],
-			modelName,
-			recognizedModelName: 'gpt-5.6-sol',
-		}
+		const lower = modelName.toLowerCase()
+		const recognizedModelName = lower === 'gpt-5.6' ? 'gpt-5.6-sol' : lower.startsWith('gpt-') ? 'gpt-6.2-sol' : null
+		return recognizedModelName && { ...openAICodexModelOptions[recognizedModelName], modelName, recognizedModelName }
 	},
 }
 
@@ -1049,6 +1130,26 @@ const xAIModelOptions = {
 		supportsSystemMessage: 'system-role',
 		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
+	},
+	'grok-4.7': {
+		contextWindow: 500_000,
+		reservedOutputTokenSpace: null,
+		cost: { input: 2.00, output: 6.00, cache_read: 0.50 },
+		downloadable: false,
+		supportsFIM: false,
+		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
+		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high', 'xhigh'], default: 'high' } },
+	},
+	'grok-4.6': {
+		contextWindow: 500_000,
+		reservedOutputTokenSpace: null,
+		cost: { input: 2.00, output: 6.00, cache_read: 0.50 },
+		downloadable: false,
+		supportsFIM: false,
+		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
+		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high'], default: 'high' } },
 	},
 	'grok-4.5': {
 		contextWindow: 500_000,
@@ -1109,6 +1210,7 @@ const xAIModelOptions = {
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'grok-3': {
@@ -1157,18 +1259,8 @@ const xAIModelOptions = {
 const xAISettings: VoidStaticProviderInfo = {
 	modelOptions: xAIModelOptions,
 	modelOptionsFallback: (modelName) => {
-		const lower = modelName.toLowerCase()
-		let fallbackName: keyof typeof xAIModelOptions | null = null
-		if (lower.includes('grok-2')) fallbackName = 'grok-2'
-		if (lower.includes('grok-3')) fallbackName = 'grok-3'
-		if (lower.includes('build')) fallbackName = 'grok-build-0.1'
-		if (lower.includes('composer-2.5')) fallbackName = 'grok-composer-2.5-fast'
-		if (lower.includes('grok-4.20') || lower.includes('grok-4-20')) fallbackName = lower.includes('non-reasoning') ? 'grok-4.20-0309-non-reasoning' : 'grok-4.20-0309-reasoning'
-		if (lower.includes('grok-4.5') || lower.includes('grok-4-5')) fallbackName = 'grok-4.5'
-		if (lower.includes('grok-4') && !fallbackName) fallbackName = 'grok-4.3'
-		if (lower.includes('grok') && !fallbackName) fallbackName = 'grok-4.3'
-		if (fallbackName) return { modelName: fallbackName, recognizedModelName: fallbackName, ...xAIModelOptions[fallbackName] }
-		return null
+		const fallbackName = xAIFallbackName(modelName.toLowerCase())
+		return fallbackName && { modelName, recognizedModelName: fallbackName, ...xAIModelOptions[fallbackName] }
 	},
 	// same implementation as openai
 	providerReasoningIOSettings: {
@@ -1177,67 +1269,41 @@ const xAISettings: VoidStaticProviderInfo = {
 }
 
 
+function xAIFallbackName(lower: string): keyof typeof xAIModelOptions | null {
+	if (!lower.includes('grok')) return null
+	if (/grok-?2/.test(lower)) return 'grok-2'
+	if (/grok-?3/.test(lower)) return lower.includes('mini') ? 'grok-3-mini' : 'grok-3'
+	if (lower.includes('build')) return 'grok-build-0.1'
+	if (lower.includes('composer')) return 'grok-composer-2.5-fast'
+	if (/grok-4[.-]20/.test(lower)) return lower.includes('non-reasoning') ? 'grok-4.20-0309-non-reasoning' : 'grok-4.20-0309-reasoning'
+	if (/grok-4[.-]5/.test(lower)) return 'grok-4.5'
+	if (/grok-4[.-]6/.test(lower)) return 'grok-4.6'
+	if (/grok-(4[.-][7-9]|[5-9])/.test(lower)) return 'grok-4.7'
+	return 'grok-4.3'
+}
+
+
 // ---------------- GEMINI ----------------
+// Gemini 3 takes a thinking level; a budget is only for 2.5. https://ai.google.dev/gemini-api/docs/thinking
+const gemini3Model = (cost: VoidStaticModelInfo['cost'], defaultEffort: 'low' | 'medium' | 'high') => ({
+	contextWindow: 1_048_576,
+	reservedOutputTokenSpace: 65_536,
+	cost,
+	downloadable: false,
+	supportsFIM: false,
+	supportsSystemMessage: 'separated',
+	specialToolFormat: 'gemini-style',
+	reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: false, canIOReasoning: true, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high'], default: defaultEffort } },
+}) satisfies VoidStaticModelInfo
+
 const geminiModelOptions = { // https://ai.google.dev/gemini-api/docs/pricing
-	// https://ai.google.dev/gemini-api/docs/thinking#set-budget
-	'gemini-3.1-pro-preview': {
-		contextWindow: 2_097_152,
-		reservedOutputTokenSpace: 8_192,
-		cost: { input: 2.00, output: 12.00 },
-		downloadable: false,
-		supportsFIM: false,
-		supportsSystemMessage: 'separated',
-		specialToolFormat: 'gemini-style',
-		reasoningCapabilities: {
-			supportsReasoning: true,
-			canTurnOffReasoning: true,
-			canIOReasoning: false,
-			reasoningSlider: { type: 'budget_slider', min: 1024, max: 8192, default: 1024 },
-			reasoningReservedOutputTokenSpace: 8192,
-		},
-	},
-	'gemini-3-flash-preview': {
-		contextWindow: 1_048_576,
-		reservedOutputTokenSpace: 8_192,
-		cost: { input: 0.50, output: 3.00 },
-		downloadable: false,
-		supportsFIM: false,
-		supportsSystemMessage: 'separated',
-		specialToolFormat: 'gemini-style',
-		reasoningCapabilities: {
-			supportsReasoning: true,
-			canTurnOffReasoning: true,
-			canIOReasoning: false,
-			reasoningSlider: { type: 'budget_slider', min: 1024, max: 8192, default: 1024 },
-			reasoningReservedOutputTokenSpace: 8192,
-		},
-	},
-	'gemini-3.5-flash': {
-		contextWindow: 1_048_576,
-		reservedOutputTokenSpace: 8_192,
-		cost: { input: 1.50, output: 9.00 },
-		downloadable: false,
-		supportsFIM: false,
-		supportsSystemMessage: 'separated',
-		specialToolFormat: 'gemini-style',
-		reasoningCapabilities: {
-			supportsReasoning: true,
-			canTurnOffReasoning: true,
-			canIOReasoning: false,
-			reasoningSlider: { type: 'budget_slider', min: 1024, max: 8192, default: 1024 },
-			reasoningReservedOutputTokenSpace: 8192,
-		},
-	},
-	'gemini-3.1-flash-lite': {
-		contextWindow: 1_048_576,
-		reservedOutputTokenSpace: 8_192,
-		cost: { input: 0.25, output: 1.50 },
-		downloadable: false,
-		supportsFIM: false,
-		supportsSystemMessage: 'separated',
-		specialToolFormat: 'gemini-style',
-		reasoningCapabilities: false,
-	},
+	'gemini-3.8-flash': gemini3Model({ input: 1.50, output: 9.00 }, 'medium'),
+	'gemini-3.6-flash': gemini3Model({ input: 1.50, output: 9.00 }, 'medium'),
+	'gemini-3.5-flash-lite': gemini3Model({ input: 0.25, output: 1.50 }, 'low'),
+	'gemini-3.1-pro-preview': gemini3Model({ input: 2.00, output: 12.00 }, 'high'),
+	'gemini-3-flash-preview': gemini3Model({ input: 0.50, output: 3.00 }, 'high'),
+	'gemini-3.5-flash': gemini3Model({ input: 1.50, output: 9.00 }, 'medium'),
+	'gemini-3.1-flash-lite': gemini3Model({ input: 0.25, output: 1.50 }, 'low'),
 	'gemini-2.5-pro': {
 		contextWindow: 1_048_576,
 		reservedOutputTokenSpace: 8_192,
@@ -1392,16 +1458,40 @@ const geminiModelOptions = { // https://ai.google.dev/gemini-api/docs/pricing
 
 const geminiSettings: VoidStaticProviderInfo = {
 	modelOptions: geminiModelOptions,
-	modelOptionsFallback: (modelName) => { return null },
+	modelOptionsFallback: (modelName) => {
+		const fallbackName = geminiFallbackName(modelName.toLowerCase())
+		return fallbackName && { modelName, recognizedModelName: fallbackName, ...geminiModelOptions[fallbackName] }
+	},
+}
+
+function geminiFallbackName(lower: string): keyof typeof geminiModelOptions | null {
+	const m = /gemini-?(\d+)?(?:[.-](\d)(?!\d))?/.exec(lower)
+	if (!m) return null
+	const major = m[1] ? Number(m[1]) : 3
+	if (major === 1) return lower.includes('pro') ? 'gemini-1.5-pro' : 'gemini-1.5-flash'
+	if (major === 2 && m[2] !== '5') return 'gemini-2.0-flash'
+	const kind = lower.includes('flash-lite') ? 'lite' : lower.includes('flash') ? 'flash' : 'pro'
+	if (major === 2) return kind === 'lite' ? 'gemini-2.5-flash-lite' : kind === 'flash' ? 'gemini-2.5-flash' : 'gemini-2.5-pro'
+	return kind === 'lite' ? 'gemini-3.5-flash-lite' : kind === 'flash' ? 'gemini-3.8-flash' : 'gemini-3.1-pro-preview'
 }
 
 
 
 // ---------------- DEEPSEEK API ----------------
 const deepseekModelOptions = {
+	'deepseek-flash': { // https://api-docs.deepseek.com/quick_start/pricing
+		contextWindow: 1_048_576,
+		reservedOutputTokenSpace: 64_000,
+		cost: { input: 0.15, output: 0.66 },
+		downloadable: false,
+		supportsFIM: false,
+		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
+		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: true, canIOReasoning: true, reasoningSlider: { type: 'effort_slider', values: ['low', 'high', 'max'], default: 'high' } },
+	},
 	'deepseek-v4-flash': { // https://api-docs.deepseek.com/quick_start/pricing
 		contextWindow: 1_000_000,
-		reservedOutputTokenSpace: 384_000,
+		reservedOutputTokenSpace: 64_000,
 		cost: { cache_read: 0.0028, input: 0.14, output: 0.28 },
 		downloadable: false,
 		supportsFIM: false,
@@ -1411,7 +1501,7 @@ const deepseekModelOptions = {
 	},
 	'deepseek-v4-pro': {
 		contextWindow: 1_000_000,
-		reservedOutputTokenSpace: 384_000,
+		reservedOutputTokenSpace: 64_000,
 		cost: { cache_read: 0.003625, input: 0.435, output: 0.87 },
 		downloadable: false,
 		supportsFIM: false,
@@ -1420,7 +1510,7 @@ const deepseekModelOptions = {
 		reasoningCapabilities: { supportsReasoning: true, canTurnOffReasoning: true, canIOReasoning: true, openSourceThinkTags: ['<think>', '</think>'] },
 	},
 	'deepseek-chat': {
-		...openSourceModelOptions_assumingOAICompat.deepseekR1,
+		...openSourceModelOptions_assumingOAICompat.deepseekCoderV3,
 		contextWindow: 64_000, // https://api-docs.deepseek.com/quick_start/pricing
 		reservedOutputTokenSpace: 8_000, // 8_000,
 		cost: { cache_read: .07, input: .27, output: 1.10, },
@@ -1429,7 +1519,7 @@ const deepseekModelOptions = {
 		specialToolFormat: 'openai-style',
 	},
 	'deepseek-reasoner': {
-		...openSourceModelOptions_assumingOAICompat.deepseekCoderV2,
+		...openSourceModelOptions_assumingOAICompat.deepseekR1,
 		contextWindow: 64_000,
 		reservedOutputTokenSpace: 8_000, // 8_000,
 		cost: { cache_read: .14, input: .55, output: 2.19, },
@@ -1442,10 +1532,10 @@ const deepseekModelOptions = {
 
 const deepseekSettings: VoidStaticProviderInfo = {
 	modelOptions: deepseekModelOptions,
-	modelOptionsFallback: (modelName) => { return null },
+	modelOptionsFallback: (modelName) => extensiveModelOptionsFallback(modelName),
 	providerReasoningIOSettings: {
 		// reasoning: OAICompat +  response.choices[0].delta.reasoning_content // https://api-docs.deepseek.com/guides/reasoning_model
-		input: { includeInPayload: openAICompatIncludeInPayloadReasoning },
+		input: { includeInPayload: openAICompatIncludeInPayloadReasoning, payloadWhenOff: { thinking: { type: 'disabled' } } },
 		output: { nameOfFieldInDelta: 'reasoning_content' },
 	},
 }
@@ -1456,30 +1546,33 @@ const deepseekSettings: VoidStaticProviderInfo = {
 
 const mistralModelOptions = { // https://mistral.ai/products/la-plateforme#pricing https://docs.mistral.ai/getting-started/models/models_overview/#premier-models
 	'mistral-large-latest': {
-		contextWindow: 131_000,
+		contextWindow: 1_000_000,
 		reservedOutputTokenSpace: 8_192,
 		cost: { input: 2.00, output: 6.00 },
 		supportsFIM: false,
 		downloadable: { sizeGb: 73 },
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'mistral-medium-latest': { // https://openrouter.ai/mistralai/mistral-medium-3
-		contextWindow: 131_000,
+		contextWindow: 256_000,
 		reservedOutputTokenSpace: 8_192,
 		cost: { input: 0.40, output: 2.00 },
 		supportsFIM: false,
 		downloadable: { sizeGb: 'not-known' },
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'codestral-latest': {
-		contextWindow: 256_000,
+		contextWindow: 128_000,
 		reservedOutputTokenSpace: 8_192,
 		cost: { input: 0.30, output: 0.90 },
 		supportsFIM: true,
 		downloadable: { sizeGb: 13 },
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'magistral-medium-latest': {
@@ -1489,6 +1582,7 @@ const mistralModelOptions = { // https://mistral.ai/products/la-plateforme#prici
 		supportsFIM: true,
 		downloadable: { sizeGb: 13 },
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: { supportsReasoning: true, canIOReasoning: true, canTurnOffReasoning: false, openSourceThinkTags: ['<think>', '</think>'] },
 	},
 	'magistral-small-latest': {
@@ -1498,6 +1592,7 @@ const mistralModelOptions = { // https://mistral.ai/products/la-plateforme#prici
 		supportsFIM: true,
 		downloadable: { sizeGb: 13 },
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: { supportsReasoning: true, canIOReasoning: true, canTurnOffReasoning: false, openSourceThinkTags: ['<think>', '</think>'] },
 	},
 	'devstral-medium-latest': { // TODO: verify pricing, not published on official pricing page as of writing
@@ -1507,6 +1602,7 @@ const mistralModelOptions = { // https://mistral.ai/products/la-plateforme#prici
 		supportsFIM: false,
 		downloadable: { sizeGb: 'not-known' },
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'devstral-small-latest': { //https://openrouter.ai/mistralai/devstral-small:free
@@ -1516,31 +1612,44 @@ const mistralModelOptions = { // https://mistral.ai/products/la-plateforme#prici
 		supportsFIM: false,
 		downloadable: { sizeGb: 14 }, //https://ollama.com/library/devstral
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
+		reasoningCapabilities: false,
+	},
+	'ministral-14b-latest': {
+		contextWindow: 256_000,
+		reservedOutputTokenSpace: 8_192,
+		cost: { input: 0.20, output: 0.20 },
+		supportsFIM: false,
+		downloadable: { sizeGb: 'not-known' },
+		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'ministral-8b-latest': { // ollama 'mistral'
-		contextWindow: 131_000,
+		contextWindow: 256_000,
 		reservedOutputTokenSpace: 4_096,
 		cost: { input: 0.10, output: 0.10 },
 		supportsFIM: false,
 		downloadable: { sizeGb: 4.1 },
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'ministral-3b-latest': {
-		contextWindow: 131_000,
+		contextWindow: 256_000,
 		reservedOutputTokenSpace: 4_096,
 		cost: { input: 0.04, output: 0.04 },
 		supportsFIM: false,
 		downloadable: { sizeGb: 'not-known' },
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 } as const satisfies { [s: string]: VoidStaticModelInfo }
 
 const mistralSettings: VoidStaticProviderInfo = {
 	modelOptions: mistralModelOptions,
-	modelOptionsFallback: (modelName) => { return null },
+	modelOptionsFallback: (modelName) => extensiveModelOptionsFallback(modelName),
 	providerReasoningIOSettings: {
 		input: { includeInPayload: openAICompatIncludeInPayloadReasoning },
 	},
@@ -1557,7 +1666,7 @@ const groqModelOptions = { // https://console.groq.com/docs/models, https://groq
 		supportsFIM: false,
 		specialToolFormat: 'openai-style',
 		supportsSystemMessage: 'system-role',
-		reasoningCapabilities: { supportsReasoning: true, canIOReasoning: true, canTurnOffReasoning: false, openSourceThinkTags: ['<think>', '</think>'] },
+		reasoningCapabilities: { supportsReasoning: true, canIOReasoning: true, canTurnOffReasoning: false, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high'], default: 'medium' } },
 	},
 	'openai/gpt-oss-20b': { // TODO: verify pricing, not confirmed on official pricing page as of writing
 		contextWindow: 131_072,
@@ -1567,7 +1676,19 @@ const groqModelOptions = { // https://console.groq.com/docs/models, https://groq
 		supportsFIM: false,
 		specialToolFormat: 'openai-style',
 		supportsSystemMessage: 'system-role',
-		reasoningCapabilities: { supportsReasoning: true, canIOReasoning: true, canTurnOffReasoning: false, openSourceThinkTags: ['<think>', '</think>'] },
+		reasoningCapabilities: { supportsReasoning: true, canIOReasoning: true, canTurnOffReasoning: false, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high'], default: 'medium' } },
+	},
+	'qwen/qwen3.8-27b': {
+		contextWindow: 131_072,
+		reservedOutputTokenSpace: 16_384,
+		cost: { input: 0.29, output: 0.59 }, // not confirmed
+		downloadable: false,
+		supportsFIM: false,
+		supportsVision: true,
+		specialToolFormat: 'openai-style',
+		supportsSystemMessage: 'system-role',
+		additionalOpenAIPayload: { reasoning_format: 'parsed' }, // required with tools https://console.groq.com/docs/reasoning
+		reasoningCapabilities: { supportsReasoning: true, canIOReasoning: true, canTurnOffReasoning: false, reasoningSlider: { type: 'effort_slider', values: ['low', 'medium', 'high'], default: 'medium' } },
 	},
 	'llama-3.3-70b-versatile': {
 		contextWindow: 128_000,
@@ -1576,6 +1697,7 @@ const groqModelOptions = { // https://console.groq.com/docs/models, https://groq
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'llama-3.1-8b-instant': {
@@ -1585,6 +1707,7 @@ const groqModelOptions = { // https://console.groq.com/docs/models, https://groq
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'qwen-2.5-coder-32b': {
@@ -1594,6 +1717,7 @@ const groqModelOptions = { // https://console.groq.com/docs/models, https://groq
 		downloadable: false,
 		supportsFIM: false, // unfortunately looks like no FIM support on groq
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'qwen-qwq-32b': { // https://huggingface.co/Qwen/QwQ-32B
@@ -1603,23 +1727,15 @@ const groqModelOptions = { // https://console.groq.com/docs/models, https://groq
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: { supportsReasoning: true, canIOReasoning: true, canTurnOffReasoning: false, openSourceThinkTags: ['<think>', '</think>'] }, // we're using reasoning_format:parsed so really don't need to know openSourceThinkTags
 	},
 } as const satisfies { [s: string]: VoidStaticModelInfo }
 const groqSettings: VoidStaticProviderInfo = {
 	modelOptions: groqModelOptions,
-	modelOptionsFallback: (modelName) => { return null },
+	modelOptionsFallback: (modelName) => extensiveModelOptionsFallback(modelName),
 	providerReasoningIOSettings: {
-		// Must be set to either parsed or hidden when using tool calling https://console.groq.com/docs/reasoning
-		input: {
-			includeInPayload: (reasoningInfo) => {
-				if (!reasoningInfo?.isReasoningEnabled) return null
-				if (reasoningInfo.type === 'budget_slider_value') {
-					return { reasoning_format: 'parsed' }
-				}
-				return null
-			}
-		},
+		input: { includeInPayload: openAICompatIncludeInPayloadReasoning },
 		output: { nameOfFieldInDelta: 'reasoning' },
 	},
 }
@@ -1630,7 +1746,7 @@ const googleVertexModelOptions = {
 } as const satisfies Record<string, VoidStaticModelInfo>
 const googleVertexSettings: VoidStaticProviderInfo = {
 	modelOptions: googleVertexModelOptions,
-	modelOptionsFallback: (modelName) => { return null },
+	modelOptionsFallback: (modelName) => extensiveModelOptionsFallback(modelName),
 	providerReasoningIOSettings: {
 		input: { includeInPayload: openAICompatIncludeInPayloadReasoning },
 	},
@@ -1641,7 +1757,7 @@ const microsoftAzureModelOptions = {
 } as const satisfies Record<string, VoidStaticModelInfo>
 const microsoftAzureSettings: VoidStaticProviderInfo = {
 	modelOptions: microsoftAzureModelOptions,
-	modelOptionsFallback: (modelName) => { return null },
+	modelOptionsFallback: (modelName) => extensiveModelOptionsFallback(modelName),
 	providerReasoningIOSettings: {
 		input: { includeInPayload: openAICompatIncludeInPayloadReasoning },
 	},
@@ -1653,7 +1769,7 @@ const awsBedrockModelOptions = {
 
 const awsBedrockSettings: VoidStaticProviderInfo = {
 	modelOptions: awsBedrockModelOptions,
-	modelOptionsFallback: (modelName) => { return null },
+	modelOptionsFallback: (modelName) => extensiveModelOptionsFallback(modelName),
 	providerReasoningIOSettings: {
 		input: { includeInPayload: openAICompatIncludeInPayloadReasoning },
 	},
@@ -1696,6 +1812,7 @@ const ollamaModelOptions = {
 		downloadable: { sizeGb: 4.9 },
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'qwen2.5-coder': {
@@ -1714,6 +1831,7 @@ const ollamaModelOptions = {
 		downloadable: { sizeGb: 20 },
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: { supportsReasoning: true, canIOReasoning: false, canTurnOffReasoning: false, openSourceThinkTags: ['<think>', '</think>'] },
 	},
 	'deepseek-r1': {
@@ -1732,12 +1850,11 @@ const ollamaModelOptions = {
 		downloadable: { sizeGb: 14 },
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 
 } as const satisfies Record<string, VoidStaticModelInfo>
-
-export const ollamaRecommendedModels = ['qwen2.5-coder:1.5b', 'llama3.1', 'qwq', 'deepseek-r1', 'devstral:latest'] as const satisfies (keyof typeof ollamaModelOptions)[]
 
 
 const vLLMSettings: VoidStaticProviderInfo = {
@@ -1745,13 +1862,13 @@ const vLLMSettings: VoidStaticProviderInfo = {
 	modelOptions: {},
 	providerReasoningIOSettings: {
 		// reasoning: OAICompat + response.choices[0].delta.reasoning_content // https://docs.vllm.ai/en/stable/features/reasoning_outputs.html#streaming-chat-completions
-		input: { includeInPayload: openAICompatIncludeInPayloadReasoning },
+		input: { includeInPayload: openAICompatIncludeInPayloadReasoning, payloadWhenOff: { chat_template_kwargs: { enable_thinking: false } } },
 		output: { nameOfFieldInDelta: 'reasoning_content' },
 	},
 }
 
 const lmStudioSettings: VoidStaticProviderInfo = {
-	modelOptionsFallback: (modelName) => extensiveModelOptionsFallback(modelName, { downloadable: { sizeGb: 'not-known' }, contextWindow: 4_096 }),
+	modelOptionsFallback: (modelName) => extensiveModelOptionsFallback(modelName, { downloadable: { sizeGb: 'not-known' } }),
 	modelOptions: {},
 	providerReasoningIOSettings: {
 		input: { includeInPayload: openAICompatIncludeInPayloadReasoning },
@@ -1798,6 +1915,7 @@ const openRouterModelOptions_assumingOpenAICompat = {
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: { supportsReasoning: true, canIOReasoning: true, canTurnOffReasoning: false },
 	},
 	'microsoft/phi-4-reasoning-plus:free': { // a 14B model...
@@ -1816,6 +1934,7 @@ const openRouterModelOptions_assumingOpenAICompat = {
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'qwen/qwen2.5-coder-7b-instruct': {
@@ -1834,6 +1953,7 @@ const openRouterModelOptions_assumingOpenAICompat = {
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'google/gemini-2.0-pro-exp-02-05:free': {
@@ -1843,6 +1963,7 @@ const openRouterModelOptions_assumingOpenAICompat = {
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'google/gemini-2.0-flash-exp:free': {
@@ -1852,6 +1973,7 @@ const openRouterModelOptions_assumingOpenAICompat = {
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'deepseek/deepseek-r1': {
@@ -1869,6 +1991,7 @@ const openRouterModelOptions_assumingOpenAICompat = {
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'anthropic/claude-sonnet-4': {
@@ -1878,6 +2001,7 @@ const openRouterModelOptions_assumingOpenAICompat = {
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'z-ai/glm-4.6': {
@@ -1917,6 +2041,7 @@ const openRouterModelOptions_assumingOpenAICompat = {
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'anthropic/claude-3.7-sonnet:thinking': {
@@ -1926,6 +2051,7 @@ const openRouterModelOptions_assumingOpenAICompat = {
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: { // same as anthropic, see above
 			supportsReasoning: true,
 			canTurnOffReasoning: false,
@@ -1941,6 +2067,7 @@ const openRouterModelOptions_assumingOpenAICompat = {
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false, // stupidly, openrouter separates thinking from non-thinking
 	},
 	'anthropic/claude-3.5-sonnet': {
@@ -1950,6 +2077,7 @@ const openRouterModelOptions_assumingOpenAICompat = {
 		downloadable: false,
 		supportsFIM: false,
 		supportsSystemMessage: 'system-role',
+		specialToolFormat: 'openai-style',
 		reasoningCapabilities: false,
 	},
 	'mistralai/codestral-2501': {
@@ -1986,14 +2114,7 @@ const openRouterModelOptions_assumingOpenAICompat = {
 
 const openRouterSettings: VoidStaticProviderInfo = {
 	modelOptions: openRouterModelOptions_assumingOpenAICompat,
-	modelOptionsFallback: (modelName) => {
-		const res = extensiveModelOptionsFallback(modelName)
-		// openRouter does not support gemini-style, use openai-style instead
-		if (res?.specialToolFormat === 'gemini-style') {
-			res.specialToolFormat = 'openai-style'
-		}
-		return res
-	},
+	modelOptionsFallback: (modelName) => extensiveModelOptionsFallback(modelName),
 	providerReasoningIOSettings: {
 		// reasoning: OAICompat + response.choices[0].delta.reasoning : payload should have {include_reasoning: true} https://openrouter.ai/announcements/reasoning-tokens-for-thinking-models
 		input: {
@@ -2015,7 +2136,8 @@ const openRouterSettings: VoidStaticProviderInfo = {
 						}
 					}
 				return null
-			}
+			},
+			payloadWhenOff: { reasoning: { enabled: false } },
 		},
 		output: { nameOfFieldInDelta: 'reasoning' },
 	},
@@ -2099,6 +2221,7 @@ const clinePassModelOptionsFallback: VoidStaticProviderInfo['modelOptionsFallbac
 			supportsFIM: false,
 			supportsSystemMessage: heuristic?.supportsSystemMessage ?? 'system-role',
 			specialToolFormat,
+			supportsVision: metadata.supportsImages,
 			reasoningCapabilities,
 			additionalOpenAIPayload: heuristic?.additionalOpenAIPayload,
 		}
@@ -2147,37 +2270,54 @@ const modelSettingsOfProvider: { [providerName in ProviderName]: VoidStaticProvi
 
 // ---------------- exports ----------------
 
-// returns the capabilities and the adjusted modelName if it was a fallback
+/** Models whose servers advertise native tools but which write the call into their text instead. */
+const nativeToolsAreUnreliable = (modelName: string) => /qwen-?2\.5-?coder/i.test(modelName)
+
+/**
+ * Everything Orbit knows about a model. This is the only place that decides how tools are described
+ * (`specialToolFormat`: undefined means XML in the prompt) and whether images are sent, so the code that builds
+ * the prompt and the code that talks to the server cannot disagree. User overrides win over what the server
+ * reported, which wins over the built-in table.
+ */
 export const getModelCapabilities = (
 	providerName: ProviderName,
 	modelName: string,
 	overridesOfModel: OverridesOfModel | undefined
-): VoidStaticModelInfo & (
+): VoidStaticModelInfo & { supportsVision: boolean } & (
 	| { modelName: string; recognizedModelName: string; isUnrecognizedModel: false }
 	| { modelName: string; recognizedModelName?: undefined; isUnrecognizedModel: true }
 ) => {
-
 	const lowercaseModelName = modelName.toLowerCase()
-
 	const { modelOptions, modelOptionsFallback } = modelSettingsOfProvider[providerName]
-
-	// Get any override settings for this model
 	const overrides = overridesOfModel?.[providerName]?.[modelName];
 
 	// search model options object directly first
-	for (const modelName_ in modelOptions) {
-		const lowercaseModelName_ = modelName_.toLowerCase()
-		if (lowercaseModelName === lowercaseModelName_) {
-			return { ...modelOptions[modelName_], ...overrides, modelName: modelName_, recognizedModelName: modelName_, isUnrecognizedModel: false };
-		}
-	}
+	const exactName = Object.keys(modelOptions).find(name => name.toLowerCase() === lowercaseModelName)
+	const known = exactName ? { ...modelOptions[exactName], modelName: exactName, recognizedModelName: exactName } : modelOptionsFallback(modelName)
+	const base: VoidStaticModelInfo = known ?? { ...defaultModelOptions, ...unrecognizedModelProtocol(providerName) }
 
-	const result = modelOptionsFallback(modelName)
-	if (result) {
-		return { ...result, ...overrides, modelName: result.modelName, isUnrecognizedModel: false };
-	}
+	const detected = getDetectedModel(providerName, modelName)
+	const supportsNativeTools = nativeToolsAreUnreliable(modelName) ? false : detected?.supportsTools ?? !!base.specialToolFormat
+	const contextWindow = detected?.contextWindow ?? base.contextWindow
 
-	return { modelName, ...defaultModelOptions, ...overrides, isUnrecognizedModel: true };
+	return {
+		...base,
+		contextWindow,
+		reservedOutputTokenSpace: base.reservedOutputTokenSpace === null ? null
+			: Math.min(base.reservedOutputTokenSpace, detected?.maxOutputTokens ?? Infinity, Math.floor(contextWindow / 2)),
+		supportsFIM: base.supportsFIM || !!detected?.supportsFIM,
+		specialToolFormat: supportsNativeTools ? nativeToolFormatOfProvider(providerName) : undefined,
+		supportsVision: detected?.supportsVision ?? base.supportsVision ?? supportsVisionByName(modelName),
+		...overrides,
+		...(overrides?.specialToolFormat ? { specialToolFormat: nativeToolFormatOfProvider(providerName) } : {}),
+		...(known ? { modelName: known.modelName, recognizedModelName: known.recognizedModelName, isUnrecognizedModel: false } : { modelName, isUnrecognizedModel: true }),
+	};
+}
+
+/** What to tell the user before sending images to a model that cannot see them, or null when all is well. */
+export const imageSupportNotice = (imageCount: number, model: ModelSelection | null, overridesOfModel: OverridesOfModel | undefined): string | null => {
+	if (imageCount === 0 || !model || getModelCapabilities(model.providerName, model.modelName, overridesOfModel).supportsVision) return null
+	return `${model.modelName} cannot see images. It will be told that ${imageCount === 1 ? 'an image was' : `${imageCount} images were`} left out. Pick a model with vision to use ${imageCount === 1 ? 'it' : 'them'}.`
 }
 
 // non-model settings
@@ -2250,9 +2390,26 @@ export const getSendableReasoningInfo = (
 
 	// check for reasoning effort — honor the user's chosen effort, else the model default.
 	if (reasoningBudgetSlider?.type === 'effort_slider') {
-		const reasoningEffort = modelSelectionOptions?.reasoningEffort ?? reasoningBudgetSlider.default
+		const chosen = modelSelectionOptions?.reasoningEffort
+		// a level saved for an older version of the table may no longer exist
+		const reasoningEffort = chosen && reasoningBudgetSlider.values.includes(chosen) ? chosen : reasoningBudgetSlider.default
 		return { type: 'effort_slider_value', isReasoningEnabled: true, reasoningEffort }
 	}
 
 	return null
+}
+
+/** The reasoning part of the request body, including the explicit "off" that some APIs need. */
+export const reasoningPayload = (
+	providerName: ProviderName,
+	modelName: string,
+	modelSelectionOptions: ModelSelectionOptions | undefined,
+	overridesOfModel: OverridesOfModel | undefined,
+): { [key: string]: any } => {
+	const input = modelSettingsOfProvider[providerName].providerReasoningIOSettings?.input
+	const { reasoningCapabilities } = getModelCapabilities(providerName, modelName, overridesOfModel)
+	if (!reasoningCapabilities) return {}
+	if (getIsReasoningEnabledState('Chat', providerName, modelName, modelSelectionOptions, overridesOfModel))
+		return input?.includeInPayload?.(getSendableReasoningInfo('Chat', providerName, modelName, modelSelectionOptions, overridesOfModel)) ?? {}
+	return input?.payloadWhenOff ?? {}
 }

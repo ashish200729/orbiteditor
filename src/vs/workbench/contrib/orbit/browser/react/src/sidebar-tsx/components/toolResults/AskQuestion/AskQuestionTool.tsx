@@ -5,8 +5,8 @@
 
 import React from 'react';
 import { ToolMessage } from '../../../../../../../common/chatThreadServiceTypes.js';
-import { BuiltinToolCallParams, BuiltinToolResultType } from '../../../../../../../common/toolsServiceTypes.js';
-import { useAccessor, useChatThreadsStreamState } from '../../../../util/services.js';
+import { useAccessor } from '../../../../util/services.js';
+import { useStreamSelector } from '../../../hooks/useStreamSelector.js';
 import { AskQuestionCard } from './AskQuestionCard.js';
 import { AskQuestionAnswersSummary } from './AskQuestionAnswersSummary.js';
 
@@ -14,21 +14,18 @@ export const AskQuestionToolWithState = ({
 	toolMessage,
 	threadId,
 }: {
-	toolMessage: ToolMessage<'AskQuestion'>;
+	toolMessage: Extract<ToolMessage<'AskQuestion'>, { type: 'tool_request' | 'running_now' | 'success' }>;
 	threadId: string;
 }) => {
 	const accessor = useAccessor();
 	const chatThreadsService = accessor.get('IChatThreadService');
-	const streamState = useChatThreadsStreamState(threadId);
 
-	const params = toolMessage.params as BuiltinToolCallParams['AskQuestion'];
-	const isAwaiting =
-		streamState?.isRunning === 'awaiting_user'
-		&& streamState?.pendingToolRequestId === toolMessage.id;
+	const { params } = toolMessage;
+	const isAwaiting = useStreamSelector(threadId, state => state?.isRunning === 'awaiting_user' && state.pendingToolRequestId === toolMessage.id);
 	const isStreaming = toolMessage.type === 'running_now';
 
 	if (toolMessage.type === 'success') {
-		const result = toolMessage.result as BuiltinToolResultType['AskQuestion'];
+		const { result } = toolMessage;
 		return (
 			<AskQuestionAnswersSummary
 				questions={params.questions}

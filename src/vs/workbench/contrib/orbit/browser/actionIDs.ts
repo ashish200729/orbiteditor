@@ -5,6 +5,8 @@ export const VOID_CTRL_L_ACTION_ID = 'void.ctrlLAction'
 
 export const VOID_CTRL_K_ACTION_ID = 'void.ctrlKAction'
 
+export const VOID_TERMINAL_CTRL_K_ACTION_ID = 'void.terminalCtrlKAction'
+
 export const VOID_ACCEPT_DIFF_ACTION_ID = 'void.acceptDiff'
 
 export const VOID_REJECT_DIFF_ACTION_ID = 'void.rejectDiff'
@@ -39,3 +41,9 @@ export const VOID_CLINE_PASS_SIGN_IN_ACTION_ID = 'void.clinePassSignIn'
 
 export const VOID_CLINE_PASS_SIGN_OUT_ACTION_ID = 'void.clinePassSignOut'
 
+
+export const VOID_TAB_MENU_ACTION_ID = 'void.tabMenu'
+
+export const VOID_TAB_TOGGLE_ACTION_ID = 'void.toggleTab'
+
+export const VOID_TAB_SNOOZE_ACTION_ID = 'void.snoozeTab'

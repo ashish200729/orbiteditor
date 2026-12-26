@@ -9,14 +9,15 @@ import { BuiltinToolCallParams, BuiltinToolResultType } from '../../../../../../
 
 const truncate = (s: string, max: number) => (s.length <= max ? s : s.slice(0, max - 1) + '…');
 
-export type ShellCardMeta = {
-	title: string;
-	metaTags: string[];
-	commandLine: string | null;
-	outputText: string;
-	statusLine: { icon: 'success' | 'running' | 'error' | 'background' | 'timeout' | 'pattern' | 'sleep'; text: string } | null;
-	shellId: string | null;
+export type ShellCardStatus = {
+	icon: 'success' | 'running' | 'error' | 'background' | 'timeout' | 'pattern' | 'sleep';
+	/** The whole story, for the tooltip and screen readers. */
+	text: string;
+	/** A few characters next to the icon, when the icon alone does not say enough. */
+	short?: string;
 };
+
+type ShellMessage = ToolMessage<'Shell'> | ToolMessage<'AwaitShell'>;
 
 export const getShellCardTitle = (
 	toolName: 'Shell' | 'AwaitShell',
@@ -43,10 +44,6 @@ export const getShellCardMetaTags = (
 	const tags: string[] = [];
 	if (toolName === 'Shell') {
 		const shellParams = params as BuiltinToolCallParams['Shell'];
-		if (shellParams.workingDirectory) {
-			const cwd = shellParams.workingDirectory;
-			tags.push(`cwd: ${cwd.length <= 32 ? cwd : `…${cwd.slice(-31)}`}`);
-		}
 		// blockUntilMs is a timeout *budget*, not measured duration. Showing "30s"
 		// made every default Shell look like it ran for 30 seconds (or timed out).
 		if (shellParams.blockUntilMs === 0) tags.push('bg');
@@ -94,7 +91,7 @@ export const formatShellToolErrorResult = (result: unknown): string => {
 			return exitCode !== undefined ? `Command failed (exit code ${exitCode})` : 'Command failed';
 		}
 		if (structured.kind === 'timeout') {
-			const elapsed = 'elapsedMs' in structured ? structured.elapsedMs : structured.runningForMs;
+			const elapsed = 'runningForMs' in structured ? structured.runningForMs : structured.elapsedMs;
 			return structured.result?.trim()
 				|| `Command timed out after ${elapsed ?? 0}ms`;
 		}
@@ -106,71 +103,60 @@ export const formatShellToolErrorResult = (result: unknown): string => {
 };
 
 export const getShellCardOutput = (
-	toolMessage: Exclude<ToolMessage<'Shell' | 'AwaitShell'>, { type: 'invalid_params' | 'tool_request' }>,
-	liveOutput: string | null,
+	toolMessage: Exclude<ShellMessage, { type: 'invalid_params' | 'tool_request' }>,
+	liveOutput: string,
 	resultString: string,
 ): string => {
-	if (toolMessage.type === 'tool_error') {
-		return formatShellToolErrorResult(toolMessage.result);
+	switch (toolMessage.type) {
+		case 'tool_error': return formatShellToolErrorResult(toolMessage.result);
+		case 'rejected': return '';
+		// Remote turns have no local terminal to read, so their output is in the message.
+		case 'running_now': return liveOutput || toolMessage.content || '';
+		case 'success': return resultString;
 	}
-	if (toolMessage.type === 'rejected') {
-		return 'Command canceled.';
-	}
-	if (toolMessage.type === 'running_now') {
-		// Prefer live terminal poll; fall back to message content (remote turns
-		// never set streamState isRunning === 'tool', so poll stays empty).
-		const fromContent = typeof toolMessage.content === 'string' ? toolMessage.content : '';
-		return liveOutput || fromContent;
-	}
-	if (toolMessage.type === 'success') {
-		return resultString;
-	}
-	return '';
 };
 
-export const getShellCardStatus = (
-	toolName: 'Shell' | 'AwaitShell',
-	toolMessage: Exclude<ToolMessage<'Shell' | 'AwaitShell'>, { type: 'invalid_params' | 'tool_request' }>,
-): ShellCardMeta['statusLine'] => {
-	if (toolMessage.type === 'running_now') {
-		return { icon: 'running', text: toolName === 'Shell' ? 'Running command…' : 'Awaiting…' };
-	}
-	if (toolMessage.type === 'tool_error') {
-		return { icon: 'error', text: 'Command failed' };
-	}
-	if (toolMessage.type === 'rejected') {
-		return { icon: 'error', text: 'Canceled' };
-	}
-	if (toolMessage.type !== 'success') return null;
+const formatDuration = (ms: number): string => ms < 1000 ? `${ms}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 60_000)}m`;
 
-	if (toolName === 'Shell') {
-		const result = toolMessage.result as BuiltinToolResultType['Shell'];
-		if (result.kind === 'backgrounded') {
-			return { icon: 'background', text: `Running in background${result.pid ? ` · pid ${result.pid}` : ''}` };
-		}
-		if (result.kind === 'done') {
-			return { icon: 'success', text: `Finished · exit code ${result.exitCode ?? 0}` };
-		}
-		return { icon: 'timeout', text: `Still running after ${result.elapsedMs ?? 0}ms` };
-	}
+const finishedStatus = (exitCode: number | undefined, durationMs: number | undefined): ShellCardStatus => {
+	const duration = durationMs === undefined ? '' : ` in ${formatDuration(durationMs)}`;
+	return exitCode
+		? { icon: 'error', text: `Exit code ${exitCode}${duration}`, short: `exit ${exitCode}` }
+		: { icon: 'success', text: `Finished${duration}` };
+};
 
-	const result = toolMessage.result as BuiltinToolResultType['AwaitShell'];
-	if (result.kind === 'notfound') {
-		return { icon: 'error', text: result.error ?? 'Shell not found' };
+export const getShellCardStatus = (toolMessage: Exclude<ShellMessage, { type: 'invalid_params' | 'tool_request' }>): ShellCardStatus => {
+	switch (toolMessage.type) {
+		case 'running_now': return { icon: 'running', text: toolMessage.name === 'Shell' ? 'Running' : 'Waiting' };
+		case 'tool_error': return { icon: 'error', text: 'The command failed' };
+		case 'rejected': return { icon: 'error', text: 'Skipped' };
+		case 'success': break;
 	}
-	if (result.kind === 'backgrounded') {
-		return { icon: 'background', text: `Released to background · ${result.runningForMs}ms` };
+	if (toolMessage.name === 'Shell') {
+		const { kind, exitCode, durationMs, elapsedMs = 0, pid } = toolMessage.result;
+		switch (kind) {
+			case 'backgrounded': return { icon: 'background', text: `Running in the background${pid ? `, process ${pid}` : ''}` };
+			case 'done': return finishedStatus(exitCode, durationMs);
+			case 'timeout': return { icon: 'timeout', text: `Still running after ${formatDuration(elapsedMs)}`, short: formatDuration(elapsedMs) };
+		}
 	}
-	if (result.matchedPattern) {
-		return { icon: 'pattern', text: `Pattern matched · ${result.runningForMs}ms` };
+	const { kind, exitCode, runningForMs, matchedPattern, error } = toolMessage.result;
+	const elapsed = formatDuration(runningForMs);
+	if (kind === 'notfound') {
+		return { icon: 'error', text: error ?? 'That shell no longer exists' };
 	}
-	if (result.kind === 'done') {
-		return { icon: 'success', text: `Finished · exit code ${result.exitCode ?? 0}` };
+	if (kind === 'backgrounded') {
+		return { icon: 'background', text: `Left running in the background after ${elapsed}` };
 	}
-	if (!toolMessage.params.shellId) {
-		return { icon: 'sleep', text: `Waited ${result.runningForMs}ms` };
+	if (matchedPattern) {
+		return { icon: 'pattern', text: `Saw the expected output after ${elapsed}` };
 	}
-	return { icon: 'timeout', text: `Still running · ${result.runningForMs}ms` };
+	if (kind === 'done') {
+		return finishedStatus(exitCode, runningForMs);
+	}
+	return toolMessage.params.shellId
+		? { icon: 'timeout', text: `Still running after ${elapsed}`, short: elapsed }
+		: { icon: 'sleep', text: `Waited ${elapsed}` };
 };
 
 /** Lightweight shell syntax highlighting for the command line */
@@ -187,41 +173,33 @@ export const ShellCommandHighlight = ({ command }: { command: string }) => {
 			continue;
 		}
 		if (/^(cd|export|npm|node|yarn|pnpm|bun|python|python3|go|cargo|make|git|docker|kubectl|curl|wget|echo|sleep|cat|ls|mkdir|rm|cp|mv|grep|rg|find|tail|head|chmod|bash|sh|zsh)$/.test(token)) {
-			parts.push(<span key={key} className="text-[#E5A07B]">{token}</span>);
+			parts.push(<span key={key} style={{ color: 'var(--vscode-charts-blue)' }}>{token}</span>);
 		} else if (/^(&&|\|\||\||;|>>?)$/.test(token)) {
-			parts.push(<span key={key} className="text-void-fg-4 opacity-70">{token}</span>);
+			parts.push(<span key={key} className="opacity-60">{token}</span>);
 		} else if (/^["']/.test(token)) {
-			parts.push(<span key={key} className="text-[#98C379]">{token}</span>);
+			parts.push(<span key={key} style={{ color: 'var(--vscode-charts-green)' }}>{token}</span>);
 		} else if (/^\$/.test(token)) {
-			parts.push(<span key={key} className="text-[#61AFEF]">{token}</span>);
+			parts.push(<span key={key} style={{ color: 'var(--vscode-charts-purple)' }}>{token}</span>);
 		} else if (/^-?\d+$/.test(token)) {
-			parts.push(<span key={key} className="text-[#61AFEF]">{token}</span>);
+			parts.push(<span key={key} style={{ color: 'var(--vscode-charts-purple)' }}>{token}</span>);
 		} else {
-			parts.push(<span key={key} className="text-void-fg-2">{token}</span>);
+			parts.push(<span key={key}>{token}</span>);
 		}
 	}
 	return <>{parts}</>;
 };
 
-/**
- * Renders one output line as a single non-wrapping row. Long lines scroll horizontally
- * (the parent output block is overflow-x-auto) instead of wrapping and inflating the
- * card's height — matches how a real terminal behaves.
- */
-export const ShellOutputLine = ({ line }: { line: string }) => {
-	const trimmed = line.trim();
-	let className = 'text-void-fg-4/85 whitespace-pre';
-	if (/Build success|\u26A1|success in \d+ms/i.test(trimmed)) {
-		className = 'text-void-fg-2/95 whitespace-pre';
+/** Color codes and cursor moves, which only a terminal can act on. */
+// eslint-disable-next-line no-control-regex
+const ANSI_RE = /\u001b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-_])/g;
+export const stripAnsi = (text: string): string => text.replace(ANSI_RE, '').replace(/\r+\n/g, '\n').replace(/^.*\r(?!\n)/gm, '');
+
+export const shellOutputTone = (line: string): 'success' | 'error' | 'warning' | undefined => {
+	if (/\b(error|failed|failure|fatal|exception)\b/i.test(line) && !/\b(0|no) (errors?|failed|failures)\b/i.test(line)) {
+		return 'error';
 	}
-	if (/Build complete|\u2705|\u2714|passing|Finished \u00B7 exit/i.test(trimmed)) {
-		className = 'text-[#98C379]/95 whitespace-pre';
+	if (/\bwarn(ing)?\b/i.test(line)) {
+		return 'warning';
 	}
-	if (/error|failed|Error|FAILED/i.test(trimmed) && !/0 errors/i.test(trimmed)) {
-		className = 'text-[#E06C75]/90 whitespace-pre';
-	}
-	if (/still (running|alive)|Pattern matched|background/i.test(trimmed)) {
-		className = 'text-[#E5C07B]/90 whitespace-pre';
-	}
-	return <div className={className}>{line.length === 0 ? '\u00A0' : line}</div>;
+	return /[\u2705\u2714\u2713]|\bpass(ed|ing)\b|\bsuccess(ful|fully)?\b/i.test(line) ? 'success' : undefined;
 };

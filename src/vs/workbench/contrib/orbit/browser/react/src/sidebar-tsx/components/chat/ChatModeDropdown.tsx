@@ -3,58 +3,35 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------------*/
 
-import React, { useCallback, useMemo } from 'react';
-import { ChatMode } from '../../../../../../common/orbitSettingsTypes.js';
+import React from 'react';
+import { ChatMode, chatModes, displayInfoOfChatMode } from '../../../../../../common/orbitSettingsTypes.js';
 import { useAccessor, useSettingsState } from '../../../util/services.js';
 import { VoidCustomDropdownBox } from '../../../util/inputs.js';
 import { iconOfChatMode } from '../../../util/slashMenu/providers/modesProvider.js';
 
-const nameOfChatMode = {
-	'normal': 'Chat',
-	'plan': 'Plan',
-	'agent': 'Agent',
-}
+/** The mode after `mode`, for Shift+Tab. */
+export const nextChatMode = (mode: ChatMode): ChatMode => chatModes[(chatModes.indexOf(mode) + 1) % chatModes.length]
 
-const detailOfChatMode = {
-	'normal': 'Normal chat mode',
-	'plan': 'Creates implementation plans',
-	'agent': 'Edits files and uses tools',
-}
-
-export const ChatModeDropdown = ({ className }: { className: string }) => {
-	const accessor = useAccessor()
-
-	const voidSettingsService = accessor.get('IVoidSettingsService')
-	const settingsState = useSettingsState()
-
-	const options: ChatMode[] = useMemo(() => ['normal', 'plan', 'agent'], [])
-
-	const onChangeOption = useCallback((newVal: ChatMode) => {
-		voidSettingsService.setGlobalSetting('chatMode', newVal)
-	}, [voidSettingsService])
+export const ChatModeDropdown = () => {
+	const voidSettingsService = useAccessor().get('IVoidSettingsService')
+	const { chatMode } = useSettingsState().globalSettings
 
 	return (
 		<VoidCustomDropdownBox
-			className={`${className} hover:text-void-fg-2 transition-colors`}
-			options={options}
-			selectedOption={settingsState.globalSettings.chatMode}
-			onChangeOption={onChangeOption}
-
-			// MUST return string (not JSX)
-			getOptionDisplayName={(val) => nameOfChatMode[val]}
-
-			// MUST return string (not JSX)
-			getOptionDropdownName={(val) => nameOfChatMode[val]}
-
-			// description also remains a string
-			getOptionDropdownDetail={(val) => detailOfChatMode[val]}
-
+			className='@@orbit-mode-pill'
+			options={chatModes}
+			selectedOption={chatMode}
+			onChangeOption={mode => { void voidSettingsService.setGlobalSetting('chatMode', mode) }}
+			getOptionDisplayName={mode => displayInfoOfChatMode[mode].name}
+			getOptionDropdownName={mode => displayInfoOfChatMode[mode].name}
+			getOptionDropdownDetail={mode => displayInfoOfChatMode[mode].detail}
 			getOptionsEqual={(a, b) => a === b}
-			getOptionIcon={(val) => iconOfChatMode[val]}
+			getOptionIcon={mode => iconOfChatMode[mode]}
 			showCheckmarkOnSelected
-			matchInputWidth={false}
-			offsetPx={-3}
-			opacity={60}
+			highlightSelectedBg={false}
+			opacity={100}
+			ariaLabel='Mode'
+			hint='Shift+Tab switches modes'
 		/>
 	)
 }

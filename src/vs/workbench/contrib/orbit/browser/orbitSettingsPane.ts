@@ -23,9 +23,9 @@ import { URI } from '../../../../base/common/uri.js';
 import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
 
 
-import { mountVoidSettings } from './react/out/orbit-settings-tsx/index.js'
+import { mountReactLazily } from './helpers/mountReactLazily.js';
 import { Codicon } from '../../../../base/common/codicons.js';
-import { toDisposable } from '../../../../base/common/lifecycle.js';
+import { orbitSettingsTabs, OrbitSettingsTab, requestOrbitSettingsTab } from './orbitSettingsNavigation.js';
 
 
 // refer to preferences.contribution.ts keybindings editor
@@ -49,11 +49,11 @@ class VoidSettingsInput extends EditorInput {
 	}
 
 	override getName(): string {
-		return nls.localize('voidSettingsInputsName', 'Orbit\'s Settings');
+		return nls.localize('voidSettingsInputsName', 'Orbit Settings');
 	}
 
 	override getIcon() {
-		return Codicon.checklist // symbol for the actual editor pane
+		return Codicon.settingsGear
 	}
 
 }
@@ -61,8 +61,6 @@ class VoidSettingsInput extends EditorInput {
 
 class VoidSettingsPane extends EditorPane {
 	static readonly ID = 'workbench.test.myCustomPane';
-
-	// private _scrollbar: DomScrollableElement | undefined;
 
 	constructor(
 		group: IEditorGroup,
@@ -89,30 +87,18 @@ class VoidSettingsPane extends EditorPane {
 		// this._scrollbar.scanDomNode();
 
 		// Mount React into the scrollable content
-		this.instantiationService.invokeFunction(accessor => {
-			const disposeFn = mountVoidSettings(settingsElt, accessor)?.dispose;
-			this._register(toDisposable(() => disposeFn?.()))
-
-			// setTimeout(() => { // this is a complete hack and I don't really understand how scrollbar works here
-			// 	this._scrollbar?.scanDomNode();
-			// }, 1000)
-		});
+		this._register(mountReactLazily(this.instantiationService, settingsElt, async () => (await import('./react/out/orbit-settings-tsx/index.js')).mountVoidSettings));
 	}
 
-	layout(dimension: Dimension): void {
-		// if (!settingsElt) return
-		// settingsElt.style.height = `${dimension.height}px`;
-		// settingsElt.style.width = `${dimension.width}px`;
-	}
+	layout(_dimension: Dimension): void { }
 
-
-	override get minimumWidth() { return 700 }
+	override get minimumWidth() { return 400 }
 
 }
 
 // register Settings pane
 Registry.as<IEditorPaneRegistry>(EditorExtensions.EditorPane).registerEditorPane(
-	EditorPaneDescriptor.create(VoidSettingsPane, VoidSettingsPane.ID, nls.localize('VoidSettingsPane', "Orbit\'s Settings Pane")),
+	EditorPaneDescriptor.create(VoidSettingsPane, VoidSettingsPane.ID, nls.localize('VoidSettingsPane', "Orbit Settings")),
 	[new SyncDescriptor(VoidSettingsInput)]
 );
 
@@ -168,7 +154,7 @@ registerAction2(class extends Action2 {
 		// else open it
 		const input = instantiationService.createInstance(VoidSettingsInput);
 
-		await editorGroupService.activeGroup.openEditor(input);
+		await editorGroupService.activeGroup.openEditor(input, { pinned: true });
 	}
 })
 
@@ -184,24 +170,17 @@ registerAction2(class extends Action2 {
 			icon: Codicon.settingsGear,
 		});
 	}
-	async run(accessor: ServicesAccessor): Promise<void> {
+	async run(accessor: ServicesAccessor, tab?: OrbitSettingsTab): Promise<void> {
 		const editorService = accessor.get(IEditorService);
 		const instantiationService = accessor.get(IInstantiationService);
 
-		// close all instances if found
-		const openEditors = editorService.findEditors(VoidSettingsInput.RESOURCE);
-		if (openEditors.length > 0) {
-			await editorService.closeEditors(openEditors);
+		if (tab && orbitSettingsTabs.includes(tab)) {
+			requestOrbitSettingsTab(tab);
 		}
-
-		// then, open one single editor
-		const input = instantiationService.createInstance(VoidSettingsInput);
-		await editorService.openEditor(input);
+		const [open] = editorService.findEditors(VoidSettingsInput.RESOURCE);
+		await editorService.openEditor(open?.editor ?? instantiationService.createInstance(VoidSettingsInput), { pinned: true }, open?.groupId);
 	}
 })
-
-
-
 
 
 // add to settings gear on bottom left
@@ -209,7 +188,7 @@ MenuRegistry.appendMenuItem(MenuId.GlobalActivity, {
 	group: '0_command',
 	command: {
 		id: VOID_TOGGLE_SETTINGS_ACTION_ID,
-		title: nls.localize('voidSettingsActionGear', "Orbit\'s Settings")
+		title: nls.localize('voidSettingsActionGear', "Orbit Settings")
 	},
 	order: 1
 });

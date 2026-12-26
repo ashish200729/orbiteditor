@@ -4,12 +4,11 @@
  *--------------------------------------------------------------------------------------*/
 
 import { useIsDark, useThemeSettingsId } from '../util/services.js';
-// import { SidebarThreadSelector } from './SidebarThreadSelector.js';
-// import { SidebarChat } from './SidebarChat.js';
 
 import '../styles.css'
 import { SidebarChat } from './SidebarChat.js';
 import ErrorBoundary from './ErrorBoundary.js';
+import { ChatTabs } from './components/chat/ChatTabs.js';
 import { SubAgentPopupProvider } from './contexts/SubAgentPopupContext.js';
 import { ConnectedWindowProvider } from './contexts/ConnectedWindowContext.js';
 import type { TextQuoteAttachment } from '../../../../common/chatThreadServiceTypes.js';
@@ -49,6 +48,7 @@ export const Sidebar = ({ className, isAgentWindow = false, explicitThreadId, ch
 
 			<ConnectedWindowProvider>
 				<div className={`w-full h-full flex flex-col`}>
+					{!isAgentWindow && !explicitThreadId && <ErrorBoundary><ChatTabs /></ErrorBoundary>}
 					<div className="flex-1 min-h-0">
 						<ErrorBoundary>
 							<SubAgentPopupProvider>

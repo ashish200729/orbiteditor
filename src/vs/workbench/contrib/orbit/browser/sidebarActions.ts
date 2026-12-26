@@ -25,7 +25,6 @@ import { IViewsService } from '../../../services/views/common/viewsService.js';
 import { StagingSelectionItem } from '../common/chatThreadServiceTypes.js';
 import { HISTORY_DROPDOWN_TOGGLE_EVENT } from './historyDropdownService.js';
 import { IAgentWindowService } from './agentWindowService.js';
-import { IAgentProjectWorkspaceService } from './agentProjectWorkspaceService.js';
 import { isAuxiliaryWindow } from '../../../../base/browser/window.js';
 import { getActiveWindow as getActiveDomWindow } from '../../../../base/browser/dom.js';
 
@@ -192,7 +191,12 @@ registerAction2(class extends Action2 {
 		// is always the main window's, so the Agents window's editor can only be found by focus.
 		const editor = invokedFromAgentWindow ? editorService.getFocusedCodeEditor() : editorService.getActiveCodeEditor()
 		const model = editor?.getModel()
-		if (!model) return
+		if (!model) {
+			// Nothing to add, but the shortcut still opens the chat.
+			if (!invokedFromAgentWindow) await commandService.executeCommand(VOID_OPEN_SIDEBAR_ACTION_ID)
+			await chatThreadService.focusSelectedChat(invokedFromAgentWindow)
+			return
+		}
 
 		const selectionRange = roundRangeToLines(editor?.getSelection(), { emptySelectionBehavior: 'null' })
 
@@ -254,7 +258,9 @@ registerAction2(class extends Action2 {
 	constructor() {
 		super({
 			id: VOID_CMD_SHIFT_L_ACTION_ID,
-			title: 'New Chat',
+			title: localize2('orbitNewChat', 'New Chat'),
+			category: localize2('orbit', 'Orbit'),
+			f1: true,
 			keybinding: {
 				primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyL,
 				weight: KeybindingWeight.VoidExtension,
@@ -269,7 +275,7 @@ registerAction2(class extends Action2 {
 		const chatThreadsService = accessor.get(IChatThreadService)
 		const editorService = accessor.get(ICodeEditorService)
 		const agentWindowService = accessor.get(IAgentWindowService)
-		const agentProjectWorkspaceService = accessor.get(IAgentProjectWorkspaceService)
+		const viewsService = accessor.get(IViewsService)
 		metricsService.capture('Chat Navigation', { type: 'Start New Chat' })
 
 		// Scope to the agent workspace ONLY when the command was invoked from the Agents window itself
@@ -285,21 +291,18 @@ registerAction2(class extends Action2 {
 			: chatThreadsService.state.currentThreadId
 		const oldThread = oldThreadId ? chatThreadsService.state.allThreads[oldThreadId] : undefined
 
-		// In the Agents window a composer whose handshake never resolves (it was re-keyed or is not
-		// mounted) must not swallow the shortcut. The IDE path keeps its original unbounded wait.
-		const oldUI = invokedFromAgentWindow
-			? await awaitBriefly(oldThread?.state.mountedInfo?.whenMounted, 500)
-			: await oldThread?.state.mountedInfo?.whenMounted
+		if (!invokedFromAgentWindow && !viewsService.isViewContainerVisible(VOID_VIEW_CONTAINER_ID)) {
+			await viewsService.openViewContainer(VOID_VIEW_CONTAINER_ID)
+		}
+		// A composer whose handshake never resolves (it was re-keyed or is not mounted) must not swallow the shortcut.
+		const oldUI = await awaitBriefly(oldThread?.state.mountedInfo?.whenMounted, 500)
 
 		const oldSelns = oldThread?.state.stagingSelections
 		const oldVal = oldUI?.textAreaRef?.current?.value
 
 		// open and focus new thread
 		if (invokedFromAgentWindow) {
-			chatThreadsService.openNewThread({
-				agentWorkspaceId: agentProjectWorkspaceService.getState().activeWorkspaceId,
-				forceNew: true,
-			})
+			agentWindowService.newAgent()
 		} else {
 			chatThreadsService.openNewThread({ forceNew: true })
 		}
@@ -315,9 +318,7 @@ registerAction2(class extends Action2 {
 		}
 		const newThread = chatThreadsService.state.allThreads[newThreadId]
 
-		const newUI = invokedFromAgentWindow
-			? await awaitBriefly(newThread?.state.mountedInfo?.whenMounted, 500)
-			: await newThread?.state.mountedInfo?.whenMounted
+		const newUI = await awaitBriefly(newThread?.state.mountedInfo?.whenMounted, 500)
 		if (oldSelns) {
 			chatThreadsService.setThreadState(newThreadId, { stagingSelections: oldSelns })
 		}
@@ -403,7 +404,7 @@ registerAction2(class extends Action2 {
 	constructor() {
 		super({
 			id: 'void.settingsAction',
-			title: `Orbit's Settings`,
+			title: 'Orbit Settings',
 			icon: { id: 'settings-gear' },
 			menu: [{ id: MenuId.ViewTitle, group: 'navigation', order: 4, when: ContextKeyExpr.equals('view', VOID_VIEW_ID), }]
 		});

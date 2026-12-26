@@ -13,6 +13,7 @@ import './sidebarPane.js'
 
 // register quick edit (Ctrl+K)
 import './quickEditActions.js'
+import './terminalQuickCommand.js'
 
 // register standalone Agents window (Cursor-style pop-out)
 import './agentWindowService.js'
@@ -25,12 +26,9 @@ import './media/agentWindow.css'
 // register Autocomplete
 import './autocomplete/index.js'
 
-// register Context services
-// import './contextGatheringService.js'
-// import './contextUserChangesService.js'
-
 // settings pane
 import './orbitSettingsPane.js'
+import './orbitSecretStorageNotice.js'
 import './orbitCustomizePane.js'
 
 // marketplace catalog (Customize > Marketplace)
@@ -46,7 +44,10 @@ import './openAiCodexActions.js'
 import './clinePassAuthActions.js'
 import './xAiGrokActions.js'
 
-import './convertToLLMMessageWorkbenchContrib.js'
+// rules and slash commands from .cursor, .orbit, AGENTS.md and CLAUDE.md
+import './projectRulesService.js'
+import './customCommandsService.js'
+import './projectConfigActions.js'
 
 // tools
 import './toolsService.js'
@@ -85,8 +86,8 @@ import './historyDropdownService.js'
 // register onboarding service
 import './orbitOnboardingService.js'
 
-// register misc service
-import './miscWokrbenchContrib.js'
+// import settings and extensions from other editors
+import './extensionTransferService.js'
 
 // register file service (for explorer context menu)
 import './fileService.js'
@@ -94,6 +95,8 @@ import './fileService.js'
 // register source control management
 import './orbitSCMService.js'
 import './agentGitService.js'
+import './agentWorktreeService.js'
+import './agentAttentionService.js'
 
 // register native notifications
 import './nativeNotificationService.js'
@@ -103,6 +106,8 @@ import './planEditorInput.js'
 import './planEditorPane.js'
 import './planEditorCommands.js'
 import './planEditorRegistration.js'
+import './planService.js'
+import './planTodoSyncService.js'
 
 // ---------- common (unclear if these actually need to be imported, because they're already imported wherever they're used) ----------
 

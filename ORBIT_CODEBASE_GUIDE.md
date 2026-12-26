@@ -44,19 +44,21 @@ Here's a picture of the dependencies that are relevant between the time you firs
 |------|------|
 | `browser/chatThreadService.ts` | Chat threads, streaming, tool calls, checkpoints |
 | `browser/convertToLLMMessageService.ts` | Converts thread messages to provider format |
-| `electron-main/llmMessage/sendLLMMessage.impl.ts` | Per-provider HTTP implementations |
-| `electron-main/llmMessage/sendLLMMessageChannel.ts` | IPC channel between browser and main |
+| `electron-main/llmMessage/sendLLMMessage.impl.ts` | Which implementation each provider uses. The implementations are next to it: `anthropicChat`, `responsesApi` (OpenAI, Codex, xAI), `geminiChat`, `ollamaChat`, `chatCompletions` (everything else) |
+| `electron-main/llmMessage/runStream.ts` | Retries, timeouts, abort and errors for all of them |
+| `electron-main/llmMessage/adaptations.ts` | What to leave out when an OpenAI-compatible server rejects a request |
+| `electron-main/sendLLMMessageChannel.ts` | IPC channel between browser and main |
 | `common/modelCapabilities.ts` | Default models and capabilities (FIM, tools, reasoning) |
 | `common/orbitSettingsTypes.ts` | Provider names, settings schema, chat modes |
 
-**Notes:** `modelCapabilities` is an important file that must be updated when new models come out!
+**Notes:** `modelCapabilities` holds the built-in table of models. Update it when new models come out. A model that is missing from it still works: it gets the settings of the newest known model in its family, and `detectedModelInfo.ts` adds what the provider's own API reports.
 
 ### Chat Modes
 
-Orbit has three chat modes defined in `orbitSettingsTypes.ts`:
+Orbit has four chat modes defined in `orbitSettingsTypes.ts`:
 
 ```typescript
-export type ChatMode = 'agent' | 'plan' | 'normal'
+export type ChatMode = 'agent' | 'plan' | 'normal' | 'debug' // 'normal' is shown as "Ask"
 ```
 
 | Mode | Purpose | File read | File edit | Terminal | Plan tools | MCP | Subagents |
@@ -64,6 +66,7 @@ export type ChatMode = 'agent' | 'plan' | 'normal'
 | **normal** | Quick questions | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
 | **plan** | Research & planning | ✅ | Plan file only | ❌ | ✅ | ❌ | ✅ |
 | **agent** | Full implementation | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| **debug** | Find a bug's cause from runtime logs | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
 
 Tool policies are defined in `common/prompt/prompts.ts`. See [docs/plan-mode.md](./docs/plan-mode.md) for the full Plan mode workflow.
 

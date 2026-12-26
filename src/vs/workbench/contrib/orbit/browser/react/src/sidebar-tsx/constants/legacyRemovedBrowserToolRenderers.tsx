@@ -47,13 +47,13 @@ const getLegacyBrowserDesc = (toolName: RemovedBrowserToolName, rawParams?: RawT
 			return script.length > 80 ? `${script.slice(0, 80)}...` : script
 		}
 		case 'browser_screenshot':
-			return rawParams.full_page === 'true' || rawParams.full_page === true ? 'full page' : 'viewport'
+			return String(rawParams.full_page) === 'true' ? 'full page' : 'viewport'
 		case 'browser_get_content':
 			return 'current page'
 		case 'browser_get_url':
 			return 'current URL'
 		case 'browser_snapshot':
-			return rawParams.interesting_only === 'false' || rawParams.interesting_only === false ? 'full DOM' : 'interactive elements'
+			return String(rawParams.interesting_only) === 'false' ? 'full DOM' : 'interactive elements'
 		default:
 			return ''
 	}
@@ -84,7 +84,7 @@ const RemovedBrowserToolLegacyWrapper: ResultWrapper<string> = ({ toolMessage })
 	}
 
 	if (toolMessage.type === 'tool_error') {
-		componentParams.desc1 = typeof toolMessage.result === 'string' ? toolMessage.result : String(toolMessage.result ?? '')
+		componentParams.desc1 = toolMessage.result
 	} else if (toolMessage.type === 'running_now') {
 		componentParams.isRunning = true
 	}

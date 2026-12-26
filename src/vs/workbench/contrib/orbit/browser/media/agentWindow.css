@@ -113,9 +113,14 @@
 /* Visible fallback if the React mount fails (never a silently-blank window). */
 .agent-window .agent-window-mount-error {
 	padding: 24px;
-	font-size: 12.5px;
+	font-size: 13px;
 	line-height: 1.5;
 	color: var(--vscode-errorForeground, var(--vscode-foreground));
+}
+
+/* Notifications raised from this window: clear of the commit box in the corner they appear in. */
+.monaco-workbench:has(> .agent-window-shell) > .notifications-toasts {
+	bottom: 108px;
 }
 
 /* --- Per-column headers (Cursor layout) ---
@@ -143,8 +148,7 @@
 }
 /* Only the interactive controls opt out of dragging; the title text and empty
    space stay draggable so the window can be moved by any header. */
-.agent-window .agent-window-pane-header button,
-.agent-window .agent-window-pane-header .agent-window-ide-btn {
+.agent-window .agent-window-pane-header button {
 	-webkit-app-region: no-drag;
 }
 
@@ -197,34 +201,68 @@
 	padding-right: 140px;
 }
 
-/* --- Header icon buttons (sidebar / workspace / expand) --- */
-.agent-window .agent-window-titlebar-icon {
+/* --- Header controls: one size, one baseline, for every column --- */
+.agent-window .agent-window-titlebar-icon,
+.agent-window .agent-window-ide-btn,
+.agent-window .agent-window-worktree,
+.void-agent-workspace-add-btn {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	flex: 0 0 auto;
-	width: 26px;
+	width: 24px;
 	height: 24px;
+	padding: 0;
 	border: none;
-	border-radius: 5px;
+	border-radius: 4px;
 	background: transparent;
-	color: var(--vscode-foreground);
+	color: var(--vscode-icon-foreground, var(--vscode-foreground));
+	font-size: 12px;
+	line-height: 1;
 	cursor: pointer;
-	opacity: 0.72;
-	transition: background-color 100ms ease, opacity 100ms ease;
+	transition: background-color 100ms ease-out;
 }
-.agent-window .agent-window-titlebar-icon:hover {
+.agent-window .agent-window-titlebar-icon:hover,
+.agent-window .agent-window-ide-btn:hover,
+.agent-window .agent-window-worktree:hover,
+.void-agent-workspace-add-btn:hover {
 	background: var(--vscode-toolbar-hoverBackground);
-	opacity: 1;
+	color: var(--vscode-foreground);
 }
-.agent-window .agent-window-titlebar-icon:active {
+.agent-window .agent-window-titlebar-icon:active,
+.agent-window .agent-window-ide-btn:active,
+.void-agent-workspace-add-btn:active {
 	background: var(--vscode-toolbar-activeBackground);
 }
-.agent-window .agent-window-titlebar-icon .codicon {
-	font-size: 15px;
+.agent-window .agent-window-titlebar-icon.codicon {
+	font-size: 16px;
 }
-.agent-window.sidebar-collapsed .agent-window-sidebar-header .agent-window-sidebar-toggle {
-	opacity: 0.5;
+.agent-window .agent-window-ide-btn {
+	width: auto;
+	gap: 4px;
+	padding: 0 8px;
+	font-family: inherit;
+}
+.agent-window .agent-window-ide-btn .codicon {
+	font-size: 14px;
+}
+.agent-window .agent-window-worktree {
+	flex: 0 1 auto;
+	width: auto;
+	min-width: 24px;
+	gap: 4px;
+	padding: 0 6px;
+	font-family: inherit;
+	color: var(--vscode-descriptionForeground);
+}
+.agent-window .agent-window-worktree .codicon {
+	font-size: 14px;
+	flex: 0 0 auto;
+}
+.agent-window .agent-window-worktree-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 /* Alt sidebar toggle: only present in the chat header while the sidebar is
    collapsed, so the control never vanishes with its column. */
@@ -239,11 +277,9 @@
 .agent-window .agent-window-chat-title {
 	min-width: 0;
 	flex: 0 1 auto;
-	font-size: 12.5px;
+	font-size: 13px;
 	font-weight: 500;
-	letter-spacing: 0.01em;
 	color: var(--vscode-foreground);
-	opacity: 0.92;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -258,41 +294,6 @@
 /* Inactive-window dimming. */
 .agent-window.inactive .agent-window-pane-header {
 	opacity: 0.86;
-}
-
-/* --- IDE button --- */
-.agent-window .agent-window-ide-btn {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	flex: 0 0 auto;
-	height: 24px;
-	padding: 0 10px;
-	border: 1px solid var(--vscode-panel-border);
-	border-radius: 12px;
-	background: transparent;
-	color: var(--vscode-foreground);
-	font-size: 11px;
-	font-weight: 500;
-	cursor: pointer;
-	opacity: 0.82;
-	transition: background-color 100ms ease, border-color 100ms ease, opacity 100ms ease;
-}
-.agent-window .agent-window-ide-btn:hover {
-	background: var(--vscode-toolbar-hoverBackground);
-	border-color: var(--vscode-focusBorder);
-	opacity: 1;
-}
-.agent-window .agent-window-ide-btn:active {
-	background: var(--vscode-toolbar-activeBackground);
-}
-.agent-window .agent-window-ide-btn .agent-window-ide-label {
-	font-size: 11px;
-	letter-spacing: 0.02em;
-}
-.agent-window .agent-window-ide-btn .codicon {
-	font-size: 12px;
-	opacity: 0.85;
 }
 
 /* Draggable empty area of the workspace tab strip (its own top-of-column header). */
@@ -310,7 +311,8 @@
 		display: none;
 	}
 	.agent-window .agent-window-ide-btn {
-		padding: 0 7px;
+		width: 24px;
+		padding: 0;
 	}
 }
 
@@ -354,6 +356,8 @@
 .monaco-workbench .agent-window-pill:focus-visible,
 .agent-window .agent-window-titlebar-icon:focus-visible,
 .agent-window .agent-window-ide-btn:focus-visible,
+.agent-window .agent-window-worktree:focus-visible,
+.void-agent-workspace-add-btn:focus-visible,
 .agent-window .agent-window-divider:focus-visible {
 	outline: 1px solid var(--vscode-focusBorder);
 	outline-offset: -1px;
@@ -406,7 +410,7 @@
    messages, composer, and the empty/new-agent state — so the layout stays simple
    and consistent. The vertical scrollbar sits at this column's right edge. */
 .agent-window .agent-window-main-content > .void-scope {
-	max-width: 720px;
+	max-width: 760px;
 	margin-left: auto;
 	margin-right: auto;
 }
@@ -475,11 +479,6 @@
 .agent-window.workspace-collapsed .agent-window-workspace,
 .agent-window.workspace-collapsed .agent-window-workspace-divider {
 	display: none;
-}
-
-/* Workspace toggle dims when the workspace is hidden (shares the base icon look). */
-.agent-window.workspace-collapsed .agent-window-titlebar-icon.agent-window-workspace-toggle {
-	opacity: 0.5;
 }
 
 /* The portal mounts <AgentWorkspace/> directly into the pane; make it fill.
@@ -616,7 +615,7 @@
 	justify-content: center;
 	padding: 0;
 	border: none;
-	border-radius: 5px;
+	border-radius: 4px;
 	background: transparent;
 	color: inherit;
 	opacity: 0;
@@ -654,24 +653,6 @@
 	align-items: center;
 	padding: 0 4px;
 }
-.void-agent-workspace-add-btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 26px;
-	height: 26px;
-	border: none;
-	border-radius: 4px;
-	background: transparent;
-	color: var(--vscode-foreground);
-	opacity: 0.8;
-	cursor: pointer;
-	transition: background-color 100ms ease, opacity 100ms ease;
-}
-.void-agent-workspace-add-btn:hover {
-	background: var(--vscode-toolbar-hoverBackground);
-	opacity: 1;
-}
 .void-agent-workspace-add-menu {
 	position: absolute;
 	top: 32px;
@@ -680,29 +661,36 @@
 	   terminal header). Native WebContentsView is temporarily hidden while this
 	   menu is open, so CSS z-index alone is sufficient for the rest. */
 	z-index: 1000;
-	min-width: 168px;
+	min-width: 220px;
 	padding: 4px;
 	border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border));
-	border-radius: 8px;
+	border-radius: 6px;
 	background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
-	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
 	display: flex;
 	flex-direction: column;
-	gap: 1px;
 }
 .void-agent-workspace-add-menu-item {
 	display: flex;
 	align-items: center;
-	gap: 9px;
-	padding: 7px 9px;
+	gap: 8px;
+	height: 28px;
+	padding: 0 8px;
 	border: none;
-	border-radius: 5px;
+	border-radius: 4px;
 	background: transparent;
 	color: var(--vscode-menu-foreground, var(--vscode-foreground));
-	font-size: 12.5px;
+	font-size: 13px;
 	text-align: left;
 	cursor: pointer;
 }
+.void-agent-workspace-add-menu-label {
+	flex: 1 1 auto;
+}
+.void-agent-workspace-add-menu-item:focus-visible {
+	outline: none;
+}
+.void-agent-workspace-add-menu-item:focus-visible,
 .void-agent-workspace-add-menu-item:hover {
 	background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
 	color: var(--vscode-menu-selectionForeground, var(--vscode-foreground));
@@ -764,51 +752,64 @@
 	height: 14px;
 }
 
-/* --- Empty-state launcher (2×2 grid) --- */
+/* --- Launcher shown while no tab is open --- */
 .void-agent-workspace-empty {
 	position: absolute;
 	inset: 0;
-	flex: 1 1 auto;
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	padding: 24px;
+	padding: 24px 16px;
 }
-.void-agent-workspace-empty-grid {
-	display: grid;
-	grid-template-columns: 1fr 1fr;
-	gap: 12px;
-	width: 100%;
-	max-width: 320px;
-}
-.void-agent-workspace-launch-card {
+.void-agent-workspace-launch-list {
 	display: flex;
 	flex-direction: column;
+	width: 100%;
+	max-width: 340px;
+}
+.void-agent-workspace-launch-row {
+	display: flex;
 	align-items: center;
-	justify-content: center;
 	gap: 8px;
-	aspect-ratio: 1 / 0.72;
-	padding: 16px;
-	border: 1px solid var(--vscode-panel-border);
-	border-radius: 12px;
-	background: var(--vscode-editorWidget-background, transparent);
+	height: 32px;
+	padding: 0 8px;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
 	color: var(--vscode-foreground);
+	font-size: 13px;
+	text-align: left;
 	cursor: pointer;
-	transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+	transition: background-color 100ms ease-out;
 }
-.void-agent-workspace-launch-card:hover {
+.void-agent-workspace-launch-row:hover {
 	background: var(--vscode-list-hoverBackground);
-	border-color: var(--vscode-focusBorder);
 }
-.void-agent-workspace-launch-card:active {
-	transform: translateY(1px);
+.void-agent-workspace-launch-row:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
 }
 .void-agent-workspace-launch-icon {
-	opacity: 0.85;
+	flex: 0 0 auto;
+	color: var(--vscode-icon-foreground, var(--vscode-foreground));
 }
 .void-agent-workspace-launch-label {
-	font-size: 12.5px;
-	font-weight: 500;
+	flex: 0 0 auto;
+}
+.void-agent-workspace-launch-hint {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground);
+}
+.void-agent-workspace-launch-kbd {
+	flex: 0 0 auto;
+	font-family: inherit;
+	font-size: 11px;
+	color: var(--vscode-descriptionForeground);
 }
 
 /* --- Placeholder body (panels awaiting their real implementation) --- */
@@ -834,24 +835,6 @@
 .void-agent-workspace-placeholder-detail {
 	font-size: 12px;
 	max-width: 240px;
-}
-.void-agent-workspace-placeholder-action {
-	margin-top: 6px;
-	padding: 5px 12px;
-	border-radius: 4px;
-	border: 1px solid var(--vscode-button-border, transparent);
-	background: var(--vscode-button-background, #0e639c);
-	color: var(--vscode-button-foreground, #fff);
-	font-size: 12px;
-	font-weight: 500;
-	cursor: pointer;
-	transition: background 0.12s ease, opacity 0.12s ease;
-}
-.void-agent-workspace-placeholder-action:hover {
-	background: var(--vscode-button-hoverBackground, #1177bb);
-}
-.void-agent-workspace-placeholder-action:active {
-	opacity: 0.9;
 }
 
 /* --- Side file explorer (Cursor right column) --- */
@@ -933,6 +916,20 @@
 	cursor: pointer;
 	user-select: none;
 	outline: none;
+}
+.void-agent-workspace-explorer-none {
+	padding: 8px 12px;
+	font-size: 12px;
+	color: var(--vscode-descriptionForeground);
+}
+.void-agent-workspace-explorer-drag {
+	position: absolute;
+	top: -1000px;
+	padding: 4px 8px;
+	border-radius: 4px;
+	background: var(--vscode-list-activeSelectionBackground);
+	color: var(--vscode-list-activeSelectionForeground);
+	font-size: 12px;
 }
 .void-agent-workspace-explorer-row:hover {
 	background: var(--vscode-list-hoverBackground);
@@ -1025,7 +1022,7 @@
 	border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border));
 	border-radius: 6px;
 	background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
-	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
 	color: var(--vscode-menu-foreground, var(--vscode-foreground));
 }
 .void-agent-workspace-explorer-menu-item {
@@ -1047,7 +1044,7 @@
 	color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground));
 }
 .void-agent-workspace-explorer-menu-item.void-danger:hover {
-	background: var(--vscode-inputValidation-errorBackground, rgba(255, 0, 0, 0.15));
+	background: var(--vscode-inputValidation-errorBackground);
 	color: var(--vscode-errorForeground);
 }
 .void-agent-workspace-explorer-menu-kbd {
@@ -1231,7 +1228,7 @@
 	border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border));
 	border-radius: 6px;
 	background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
-	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
 	color: var(--vscode-menu-foreground, var(--vscode-foreground));
 }
 .void-agent-workspace-file-menu-item {
@@ -1269,7 +1266,7 @@
 	width: 28px;
 	height: 16px;
 	border-radius: 999px;
-	background: var(--vscode-input-background, #3a3a3a);
+	background: var(--vscode-input-background);
 	position: relative;
 	flex: 0 0 auto;
 }
@@ -1286,17 +1283,17 @@
 	transition: transform 0.12s ease;
 }
 .void-agent-workspace-file-menu-toggle.void-on {
-	background: var(--vscode-button-background, #0e639c);
+	background: var(--vscode-button-background);
 }
 .void-agent-workspace-file-menu-toggle.void-on::after {
 	transform: translateX(12px);
 	opacity: 1;
-	background: var(--vscode-button-foreground, #fff);
+	background: var(--vscode-button-foreground);
 }
 .void-agent-workspace-file-banner {
 	flex: 0 0 auto;
 	padding: 4px 8px;
-	font-size: 11.5px;
+	font-size: 12px;
 	color: var(--vscode-errorForeground);
 	background: var(--vscode-inputValidation-errorBackground, transparent);
 	border-bottom: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-panel-border));
@@ -1351,7 +1348,7 @@
 	margin-left: 8px;
 	padding: 1px 6px;
 	border-radius: 4px;
-	font-size: 10.5px;
+	font-size: 11px;
 	line-height: 1.4;
 	color: var(--vscode-descriptionForeground);
 	background: var(--vscode-badge-background, var(--vscode-list-hoverBackground));
@@ -1386,9 +1383,6 @@
 	background: var(--vscode-list-hoverBackground);
 	border-color: var(--vscode-focusBorder);
 }
-.void-agent-workspace-file--empty .void-agent-workspace-placeholder {
-	flex: 1 1 auto;
-}
 
 /* ============================ Git Changes panel ============================ */
 .void-agent-git {
@@ -1399,12 +1393,12 @@
 	font-size: 12px;
 	color: var(--vscode-foreground);
 	background: var(--vscode-editor-background);
-	--agent-git-radius: 8px;
+	--agent-git-radius: 4px;
 	--agent-git-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 .void-agent-git *::-webkit-scrollbar { width: 10px; height: 10px; }
-.void-agent-git *::-webkit-scrollbar-thumb { background: var(--vscode-scrollbarSlider-background, rgba(127,127,127,0.3)); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
-.void-agent-git *::-webkit-scrollbar-thumb:hover { background: var(--vscode-scrollbarSlider-hoverBackground, rgba(127,127,127,0.5)); border: 2px solid transparent; background-clip: padding-box; }
+.void-agent-git *::-webkit-scrollbar-thumb { background: var(--vscode-scrollbarSlider-background); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+.void-agent-git *::-webkit-scrollbar-thumb:hover { background: var(--vscode-scrollbarSlider-hoverBackground); border: 2px solid transparent; background-clip: padding-box; }
 .void-agent-git *::-webkit-scrollbar-corner { background: transparent; }
 
 /* empty / loading */
@@ -1416,48 +1410,38 @@
 }
 .void-agent-git-empty-icon { opacity: 0.4; margin-bottom: 2px; }
 .void-agent-git-empty-label { font-size: 13px; color: var(--vscode-foreground); font-weight: 600; }
-.void-agent-git-empty-detail { font-size: 11.5px; max-width: 260px; line-height: 1.55; opacity: 0.85; }
+.void-agent-git-empty-detail { font-size: 12px; max-width: 260px; line-height: 1.55; opacity: 0.85; }
 .void-agent-git-spin { animation: void-agent-git-spin 0.8s linear infinite; }
 @keyframes void-agent-git-spin { to { transform: rotate(360deg); } }
 
 /* generic icon buttons — modifiers must use void- (scope-tailwind) */
 .void-agent-git-iconbtn {
 	display: inline-flex; align-items: center; justify-content: center;
-	width: 27px; height: 27px; border: none; border-radius: 6px;
+	width: 24px; height: 24px; padding: 0; border: none; border-radius: 4px;
 	background: transparent; color: var(--vscode-icon-foreground, var(--vscode-foreground));
-	opacity: 0.72; cursor: pointer; flex: 0 0 auto;
+	cursor: pointer; flex: 0 0 auto;
 	transition: background-color 0.14s var(--agent-git-ease), color 0.14s var(--agent-git-ease), opacity 0.14s var(--agent-git-ease);
 }
-.void-agent-git-iconbtn.void-sm { width: 22px; height: 22px; border-radius: 5px; }
+.void-agent-git-iconbtn.void-sm { width: 22px; height: 22px; }
 .void-agent-git-iconbtn:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
-.void-agent-git-iconbtn:active { transform: translateY(0.5px); }
-.void-agent-git-iconbtn:disabled { opacity: 0.25; cursor: default; background: transparent; transform: none; }
+.void-agent-git-iconbtn:disabled { opacity: 0.4; cursor: default; background: transparent; }
 .void-agent-git-iconbtn.void-active { color: var(--vscode-inputOption-activeForeground, var(--vscode-foreground)); background: var(--vscode-inputOption-activeBackground, var(--vscode-toolbar-hoverBackground)); opacity: 1; }
-.void-agent-git-iconbtn.void-danger:hover { color: var(--vscode-errorForeground, #e5534b); background: color-mix(in srgb, var(--vscode-errorForeground, #e5534b) 12%, transparent); }
+.void-agent-git-iconbtn.void-danger:hover { color: var(--vscode-errorForeground); background: color-mix(in srgb, var(--vscode-errorForeground) 12%, transparent); }
 .void-agent-git-iconbtn:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 
 /* row 1: scope / repo / branch / … / primary */
 .void-agent-git-topbar {
 	flex: 0 0 auto;
 	display: flex; align-items: center; gap: 8px;
-	height: 44px; padding: 0 12px;
+	height: 36px; padding: 0 8px;
 	border-bottom: 1px solid var(--vscode-panel-border);
 	background: var(--vscode-editor-background);
 }
-.void-agent-git-scope {
-	display: inline-flex; align-items: center; gap: 5px;
-	height: 22px; padding: 0 8px; border-radius: 999px;
-	background: color-mix(in srgb, var(--vscode-badge-background, var(--vscode-button-secondaryBackground)) 80%, transparent);
-	color: var(--vscode-badge-foreground, var(--vscode-foreground));
-	font-size: 11px; font-weight: 500; flex: 0 0 auto; letter-spacing: 0.01em;
-}
-.void-agent-git-scope svg { opacity: 0.85; }
-.void-agent-git-repo { color: var(--vscode-foreground); font-weight: 600; flex: 0 0 auto; letter-spacing: 0.01em; }
 .void-agent-git-branch-wrap { position: relative; min-width: 0; flex: 0 1 auto; }
 .void-agent-git-branch {
-	display: inline-flex; align-items: center; gap: 3px; max-width: 100%;
-	height: 24px; padding: 0 6px; border: none; border-radius: 6px;
-	background: transparent; color: var(--vscode-descriptionForeground);
+	display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+	height: 24px; padding: 0 6px; border: none; border-radius: 4px;
+	background: transparent; color: var(--vscode-foreground);
 	font-size: 12px; cursor: pointer;
 	transition: background-color 0.14s var(--agent-git-ease), color 0.14s var(--agent-git-ease);
 }
@@ -1471,35 +1455,69 @@
 .void-agent-git-primary { position: relative; display: flex; flex: 0 0 auto; }
 .void-agent-git-primary-btn {
 	display: inline-flex; align-items: center; gap: 6px;
-	height: 28px; padding: 0 12px; border: none; border-radius: var(--agent-git-radius) 0 0 var(--agent-git-radius);
-	background: var(--vscode-button-secondaryBackground, rgba(127,127,127,0.14));
-	color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
-	font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer;
+	height: 28px; padding: 0 12px; justify-content: center; flex: 1 1 auto; border: none; border-radius: var(--agent-git-radius) 0 0 var(--agent-git-radius);
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground);
+	font-size: 12px; font-weight: 500; white-space: nowrap; cursor: pointer;
 	transition: background-color 0.14s var(--agent-git-ease), filter 0.14s var(--agent-git-ease);
 }
-.void-agent-git-primary-btn:hover { background: var(--vscode-button-secondaryHoverBackground, rgba(127,127,127,0.22)); }
+.void-agent-git-primary { border-radius: var(--agent-git-radius); outline: 1px solid var(--vscode-contrastBorder, transparent); outline-offset: -1px; }
+.void-agent-git-primary-btn:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
 .void-agent-git-primary-btn:active { filter: brightness(0.96); }
 .void-agent-git-primary-btn:disabled { opacity: 0.45; cursor: default; }
 .void-agent-git-primary-caret {
 	display: inline-flex; align-items: center; justify-content: center;
 	width: 24px; height: 28px; border: none; border-radius: 0 var(--agent-git-radius) var(--agent-git-radius) 0;
-	border-left: 1px solid color-mix(in srgb, var(--vscode-foreground) 12%, transparent);
-	background: var(--vscode-button-secondaryBackground, rgba(127,127,127,0.14));
-	color: var(--vscode-button-secondaryForeground, var(--vscode-foreground)); cursor: pointer;
+	border-left: 1px solid var(--vscode-button-separator, transparent);
+	background: var(--vscode-button-background);
+	color: var(--vscode-button-foreground); cursor: pointer;
 	transition: background-color 0.14s var(--agent-git-ease);
 }
-.void-agent-git-primary-caret:hover { background: var(--vscode-button-secondaryHoverBackground, rgba(127,127,127,0.22)); }
+.void-agent-git-primary-caret:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
 .void-agent-git-primary-caret:disabled { opacity: 0.45; cursor: default; }
 .void-agent-git-primary-btn:focus-visible, .void-agent-git-primary-caret:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+
+/* secondary text button */
+.void-agent-git-btn {
+	display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto;
+	height: 24px; padding: 0 8px; border: 1px solid var(--vscode-button-border, transparent); border-radius: 4px;
+	background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground);
+	font-size: 12px; white-space: nowrap; cursor: pointer;
+	transition: background-color 100ms ease-out;
+}
+.void-agent-git-btn:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
+.void-agent-git-btn:disabled { opacity: 0.5; cursor: default; }
+.void-agent-git-btn:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+
+/* commit box, below the diffs so it stays in reach while scrolling */
+.void-agent-git-commit {
+	flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px;
+	padding: 8px; border-top: 1px solid var(--vscode-panel-border);
+}
+.void-agent-git-commit-box { position: relative; display: flex; }
+.void-agent-git-commit-input {
+	flex: 1 1 auto; min-width: 0; padding: 6px 32px 6px 8px; resize: none;
+	border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px;
+	background: var(--vscode-input-background); color: var(--vscode-input-foreground);
+	font-family: inherit; font-size: 13px; line-height: 18px; outline: none;
+}
+.void-agent-git-commit-input::placeholder { color: var(--vscode-input-placeholderForeground); }
+.void-agent-git-commit-input:focus { border-color: var(--vscode-focusBorder); }
+.void-agent-git-iconbtn.void-agent-git-commit-ai { position: absolute; top: 5px; right: 5px; }
+.void-agent-git-more {
+	display: block; width: 100%; height: 32px; border: none; background: transparent;
+	color: var(--vscode-textLink-foreground); font-size: 12px; cursor: pointer;
+}
+.void-agent-git-more:hover { background: var(--vscode-list-hoverBackground); }
 
 /* dropdown menus */
 .void-agent-git-menu {
 	position: absolute; top: calc(100% + 6px); left: 0; z-index: 80;
-	min-width: 200px; max-height: min(420px, 70vh); overflow-y: auto; overflow-x: visible; padding: 6px;
-	border: 1px solid var(--vscode-menu-border, color-mix(in srgb, var(--vscode-foreground) 12%, transparent));
-	border-radius: 10px;
+	min-width: 200px; max-height: min(420px, 70vh); overflow-y: auto; overflow-x: visible; padding: 4px;
+	border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border));
+	border-radius: 6px;
 	background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
-	box-shadow: 0 10px 28px rgba(0,0,0,0.38), 0 1px 4px rgba(0,0,0,0.2);
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
 	animation: void-agent-git-menu-in 0.12s var(--agent-git-ease);
 }
 @keyframes void-agent-git-menu-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
@@ -1508,6 +1526,7 @@
 	.void-agent-git-spin { animation: none; }
 }
 .void-agent-git-menu.void-right { left: auto; right: 0; }
+.void-agent-git-menu.void-up { top: auto; bottom: calc(100% + 4px); }
 .void-agent-git-menu.void-wide { min-width: 252px; }
 /* Inline submenu rows — nested flyouts were clipped by overflow-y on the parent menu. */
 .void-agent-git-menu-item.void-has-sub.void-open { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); color: var(--vscode-menu-selectionForeground, var(--vscode-foreground)); }
@@ -1516,21 +1535,20 @@
 .void-agent-git-menu-item.void-has-sub .void-agent-git-menu-value svg { transition: transform 0.12s var(--agent-git-ease); }
 .void-agent-git-menu-item {
 	position: relative; display: flex; align-items: center; gap: 9px; width: 100%;
-	min-height: 30px; padding: 0 9px; border: none; border-radius: 6px; background: transparent;
+	min-height: 28px; padding: 0 8px; border: none; border-radius: 4px; background: transparent;
 	color: var(--vscode-menu-foreground, var(--vscode-foreground));
-	font-size: 12.5px; text-align: left; cursor: pointer; white-space: nowrap;
+	font-size: 13px; text-align: left; cursor: pointer; white-space: nowrap;
 	transition: background-color 0.1s var(--agent-git-ease), color 0.1s var(--agent-git-ease);
 	outline: none;
 }
 .void-agent-git-menu-item:hover, .void-agent-git-menu-item:focus-visible { background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); color: var(--vscode-menu-selectionForeground, var(--vscode-foreground)); }
-.void-agent-git-menu-item.void-active { color: var(--vscode-charts-green, #4a9c4a); }
 .void-agent-git-menu-item.void-has-sub { padding-right: 9px; }
 .void-agent-git-menu-item[aria-disabled="true"] { opacity: 0.4; pointer-events: none; }
 .void-agent-git-menu-label { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .void-agent-git-menu-lead { flex: 0 0 auto; opacity: 0.8; }
 .void-agent-git-menu-trail, .void-agent-git-menu-check { flex: 0 0 auto; margin-left: auto; opacity: 0.85; }
 .void-agent-git-menu-value { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; opacity: 0.65; font-size: 12px; }
-.void-agent-git-menu-kbd { margin-left: auto; opacity: 0.5; font-size: 11.5px; letter-spacing: 0.03em; font-variant-numeric: tabular-nums; }
+.void-agent-git-menu-kbd { margin-left: auto; opacity: 0.5; font-size: 12px; letter-spacing: 0.03em; font-variant-numeric: tabular-nums; }
 .void-agent-git-menu-sep { height: 1px; margin: 5px 4px; background: var(--vscode-menu-separatorBackground, color-mix(in srgb, var(--vscode-foreground) 10%, transparent)); }
 
 /* toggle switch */
@@ -1539,23 +1557,24 @@
 	background: color-mix(in srgb, var(--vscode-foreground) 26%, transparent); position: relative;
 	transition: background-color 0.16s var(--agent-git-ease);
 }
-.void-agent-git-toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.35); transition: transform 0.16s var(--agent-git-ease); }
+.void-agent-git-toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--vscode-button-foreground); transition: transform 0.16s var(--agent-git-ease); }
 .void-agent-git-toggle.void-on { background: var(--vscode-button-background); }
 .void-agent-git-toggle.void-on::after { transform: translateX(12px); }
 
 /* row 2: summary */
 .void-agent-git-summary {
 	flex: 0 0 auto; display: flex; align-items: center; gap: 8px;
-	min-height: 36px; padding: 4px 12px;
+	min-height: 32px; padding: 4px 8px;
 	border-bottom: 1px solid var(--vscode-panel-border);
 	font-size: 12px;
 }
-.void-agent-git-summary-count { color: var(--vscode-foreground); font-weight: 500; }
-.void-agent-git-summary-totals { display: inline-flex; gap: 7px; font-family: var(--vscode-editor-font-family, monospace); font-size: 11.5px; font-weight: 600; }
+.void-agent-git-summary-count { color: var(--vscode-foreground); font-weight: 500; white-space: nowrap; }
+.void-agent-git-summary-commits { color: var(--vscode-descriptionForeground); }
+.void-agent-git-summary-totals { display: inline-flex; gap: 7px; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; font-weight: 600; }
 .void-agent-git-summary-totals .void-add,
-.void-agent-git-file-stats .void-add { color: var(--vscode-gitDecoration-addedResourceForeground, #4a9c4a); }
+.void-agent-git-file-stats .void-add { color: var(--vscode-gitDecoration-addedResourceForeground); }
 .void-agent-git-summary-totals .void-del,
-.void-agent-git-file-stats .void-del { color: var(--vscode-gitDecoration-deletedResourceForeground, #e5534b); }
+.void-agent-git-file-stats .void-del { color: var(--vscode-gitDecoration-deletedResourceForeground); }
 
 /* Stage All control */
 .void-agent-git-stageall {
@@ -1570,8 +1589,8 @@
 .void-agent-git-stageall:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .void-agent-git-stageall-box {
 	display: inline-flex; align-items: center; justify-content: center;
-	width: 15px; height: 15px; border-radius: 4px;
-	border: 1.5px solid color-mix(in srgb, var(--vscode-foreground) 32%, transparent);
+	width: 16px; height: 16px; border-radius: 4px;
+	border: 1px solid color-mix(in srgb, var(--vscode-foreground) 32%, transparent);
 	background: transparent; color: var(--vscode-button-foreground);
 	transition: background-color 0.12s var(--agent-git-ease), border-color 0.12s var(--agent-git-ease);
 }
@@ -1602,9 +1621,9 @@
 .void-agent-git-find-input:focus { border-color: var(--vscode-focusBorder); }
 
 .void-agent-git-error {
-	flex: 0 0 auto; padding: 7px 12px; font-size: 11.5px;
-	color: var(--vscode-errorForeground, #e5534b);
-	background: color-mix(in srgb, var(--vscode-errorForeground, #e5534b) 8%, transparent);
+	flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; font-size: 12px;
+	color: var(--vscode-errorForeground);
+	background: color-mix(in srgb, var(--vscode-errorForeground) 8%, transparent);
 	border-bottom: 1px solid var(--vscode-panel-border); white-space: pre-wrap;
 }
 
@@ -1618,9 +1637,9 @@
 }
 .void-agent-git-clean {
 	display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
-	padding: 48px 12px; color: var(--vscode-descriptionForeground); font-size: 12.5px;
+	padding: 48px 12px; color: var(--vscode-descriptionForeground); font-size: 13px;
 }
-.void-agent-git-clean svg { color: var(--vscode-charts-green, #4a9c4a); opacity: 0.85; }
+.void-agent-git-clean svg { color: var(--vscode-charts-green); opacity: 0.85; }
 .void-agent-git-clean.void-agent-git-loading { flex-direction: row; padding: 36px 12px; }
 .void-agent-git-clean.void-agent-git-loading svg { color: var(--vscode-descriptionForeground); opacity: 0.8; }
 /* The panel root is focusable (tabIndex -1) only so ⌘F/⌘R can be scoped to it. */
@@ -1662,21 +1681,22 @@
 .void-agent-git-file-dir { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; opacity: 0.48; }
 .void-agent-git-file-stats { flex: 0 0 auto; display: inline-flex; gap: 6px; font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; font-weight: 600; }
 .void-agent-git-file-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 1px; opacity: 0; transition: opacity 0.1s var(--agent-git-ease); }
-.void-agent-git-file-head:hover .void-agent-git-file-actions { opacity: 1; }
+.void-agent-git-file-head:hover .void-agent-git-file-actions,
+.void-agent-git-file-head:focus-within .void-agent-git-file-actions { opacity: 1; }
 .void-agent-git-file-badge {
 	flex: 0 0 auto; width: 14px; text-align: center; margin-left: 2px;
 	font-size: 11px; font-weight: 700; font-family: var(--vscode-editor-font-family, monospace);
 	opacity: 0.9;
 }
-.void-agent-git-file-badge.void-add, .void-agent-git-file-badge.void-untracked { color: var(--vscode-gitDecoration-addedResourceForeground, #4a9c4a); }
-.void-agent-git-file-badge.void-mod { color: var(--vscode-gitDecoration-modifiedResourceForeground, #d4a72c); }
-.void-agent-git-file-badge.void-del { color: var(--vscode-gitDecoration-deletedResourceForeground, #e5534b); }
-.void-agent-git-file-badge.void-rename { color: var(--vscode-gitDecoration-renamedResourceForeground, #4a9c9c); }
-.void-agent-git-file-badge.void-conflict { color: var(--vscode-gitDecoration-conflictingResourceForeground, #e5854b); }
+.void-agent-git-file-badge.void-add, .void-agent-git-file-badge.void-untracked { color: var(--vscode-gitDecoration-addedResourceForeground); }
+.void-agent-git-file-badge.void-mod { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
+.void-agent-git-file-badge.void-del { color: var(--vscode-gitDecoration-deletedResourceForeground); }
+.void-agent-git-file-badge.void-rename { color: var(--vscode-gitDecoration-renamedResourceForeground); }
+.void-agent-git-file-badge.void-conflict { color: var(--vscode-gitDecoration-conflictingResourceForeground); }
 .void-agent-git-check {
 	flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
-	width: 16px; height: 16px; margin-left: 4px; border-radius: 4px;
-	border: 1.5px solid color-mix(in srgb, var(--vscode-foreground) 28%, transparent);
+	width: 16px; height: 16px; margin-left: 4px; padding: 0; border-radius: 4px;
+	border: 1px solid color-mix(in srgb, var(--vscode-foreground) 28%, transparent);
 	background: transparent; color: var(--vscode-button-foreground); cursor: pointer;
 	transition: background-color 0.12s var(--agent-git-ease), border-color 0.12s var(--agent-git-ease);
 }
@@ -1689,7 +1709,7 @@
 .void-agent-git-file-diff { background: var(--vscode-editor-background); }
 .void-agent-git-diff {
 	font-family: var(--vscode-editor-font-family, var(--monaco-monospace-font, monospace));
-	font-size: 11.5px; line-height: 1.55; overflow-x: auto;
+	font-size: 12px; line-height: 18px; overflow-x: auto; overflow-y: hidden;
 	padding: 2px 0 4px;
 }
 /* Split panes share the viewport width — each side scrolls independently. */
@@ -1703,8 +1723,8 @@
 .void-agent-git-diff.void-wrap .void-agent-git-split-row { white-space: normal; }
 .void-agent-git-diff.void-wrap .void-agent-git-diff-code,
 .void-agent-git-diff.void-wrap .void-agent-git-split-code { white-space: pre-wrap; word-break: break-word; overflow-x: hidden; }
-.void-agent-git-diff-status { padding: 12px; font-size: 11.5px; color: var(--vscode-descriptionForeground); }
-.void-agent-git-diff-status.void-error { color: var(--vscode-errorForeground, #e5534b); white-space: pre-wrap; }
+.void-agent-git-diff-status { padding: 12px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.void-agent-git-diff-status.void-error { color: var(--vscode-errorForeground); white-space: pre-wrap; }
 
 /* Hunk actions — floating chips over the diff (no full-width bar) */
 .void-agent-git-diff-hunk { position: relative; }
@@ -1720,7 +1740,7 @@
 	border-radius: 8px;
 	background: color-mix(in srgb, var(--vscode-editorWidget-background, var(--vscode-editor-background)) 92%, transparent);
 	border: 1px solid color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
-	box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
 	opacity: 0;
 	pointer-events: none;
 	transform: translateY(-3px);
@@ -1774,16 +1794,16 @@
 	outline-offset: 1px;
 }
 .void-agent-git-hunk-btn.void-stage:hover {
-	color: var(--vscode-charts-green, #4a9c4a);
-	background: color-mix(in srgb, var(--vscode-charts-green, #4a9c4a) 16%, transparent);
+	color: var(--vscode-charts-green);
+	background: color-mix(in srgb, var(--vscode-charts-green) 16%, transparent);
 }
 .void-agent-git-hunk-btn.void-unstage:hover {
 	color: var(--vscode-descriptionForeground);
 	background: color-mix(in srgb, var(--vscode-foreground) 10%, transparent);
 }
 .void-agent-git-hunk-btn.void-danger:hover {
-	color: var(--vscode-errorForeground, #e5534b);
-	background: color-mix(in srgb, var(--vscode-errorForeground, #e5534b) 14%, transparent);
+	color: var(--vscode-errorForeground);
+	background: color-mix(in srgb, var(--vscode-errorForeground) 14%, transparent);
 }
 @media (prefers-reduced-motion: reduce) {
 	.void-agent-git-diff-hunk-actions {
@@ -1794,8 +1814,8 @@
 
 /* unified rows */
 .void-agent-git-diff-row { display: flex; align-items: flex-start; white-space: pre; }
-.void-agent-git-diff-row.void-add { background: var(--vscode-diffEditor-insertedLineBackground, rgba(74,156,74,0.14)); }
-.void-agent-git-diff-row.void-del { background: var(--vscode-diffEditor-removedLineBackground, rgba(229,83,75,0.14)); }
+.void-agent-git-diff-row.void-add { background: var(--vscode-diffEditor-insertedLineBackground); }
+.void-agent-git-diff-row.void-del { background: var(--vscode-diffEditor-removedLineBackground); }
 .void-agent-git-diff-row.void-ctx:hover { background: color-mix(in srgb, var(--vscode-foreground) 4%, transparent); }
 .void-agent-git-diff-ln {
 	flex: 0 0 auto; width: 42px; padding-right: 8px; text-align: right;
@@ -1803,8 +1823,8 @@
 	font-variant-numeric: tabular-nums;
 }
 .void-agent-git-diff-marker { flex: 0 0 auto; width: 14px; text-align: center; user-select: none; font-weight: 700; }
-.void-agent-git-diff-row.void-add .void-agent-git-diff-marker { color: var(--vscode-charts-green, #4a9c4a); }
-.void-agent-git-diff-row.void-del .void-agent-git-diff-marker { color: var(--vscode-errorForeground, #e5534b); }
+.void-agent-git-diff-row.void-add .void-agent-git-diff-marker { color: var(--vscode-charts-green); }
+.void-agent-git-diff-row.void-del .void-agent-git-diff-marker { color: var(--vscode-errorForeground); }
 .void-agent-git-diff-code { flex: 1 1 auto; padding-right: 12px; color: var(--vscode-editor-foreground); }
 
 /* split rows */
@@ -1826,8 +1846,8 @@
 	border-right: 1px solid var(--vscode-panel-border);
 }
 .void-agent-git-split-cell:last-child { border-right: none; }
-.void-agent-git-split-cell.void-del { background: var(--vscode-diffEditor-removedLineBackground, rgba(229,83,75,0.14)); }
-.void-agent-git-split-cell.void-add { background: var(--vscode-diffEditor-insertedLineBackground, rgba(74,156,74,0.14)); }
+.void-agent-git-split-cell.void-del { background: var(--vscode-diffEditor-removedLineBackground); }
+.void-agent-git-split-cell.void-add { background: var(--vscode-diffEditor-insertedLineBackground); }
 .void-agent-git-split-cell.void-ctx:hover { background: color-mix(in srgb, var(--vscode-foreground) 4%, transparent); }
 .void-agent-git-split-cell.void-empty { background: color-mix(in srgb, var(--vscode-foreground) 3%, transparent); }
 .void-agent-git-split-cell .void-agent-git-diff-ln {
@@ -1847,7 +1867,7 @@
 }
 .void-agent-git-split-code::-webkit-scrollbar { height: 6px; }
 .void-agent-git-split-code::-webkit-scrollbar-thumb {
-	background: var(--vscode-scrollbarSlider-background, rgba(127,127,127,0.3));
+	background: var(--vscode-scrollbarSlider-background);
 	border-radius: 3px;
 }
 
@@ -1855,7 +1875,7 @@
 .void-agent-git-diff-band {
 	display: flex; align-items: center; gap: 8px; padding: 3px 10px;
 	background: color-mix(in srgb, var(--vscode-foreground) 3.5%, transparent);
-	color: var(--vscode-descriptionForeground); font-size: 10.5px;
+	color: var(--vscode-descriptionForeground); font-size: 11px;
 	border-top: 1px solid color-mix(in srgb, var(--vscode-foreground) 6%, transparent);
 	border-bottom: 1px solid color-mix(in srgb, var(--vscode-foreground) 6%, transparent);
 	transition: background-color 0.12s var(--agent-git-ease);
@@ -1869,7 +1889,7 @@
 	transition: background-color 0.1s var(--agent-git-ease), opacity 0.1s var(--agent-git-ease);
 }
 .void-agent-git-diff-band-chevrons button:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
-.void-agent-git-diff-band-label { border: none; background: transparent; color: inherit; font-size: 10.5px; }
+.void-agent-git-diff-band-label { border: none; background: transparent; color: inherit; font-size: 11px; }
 .void-agent-git-diff-band-label:hover { color: var(--vscode-foreground); text-decoration: underline; text-underline-offset: 2px; }
 
 /* right file tree */
@@ -1892,11 +1912,11 @@
 .void-agent-git-tree-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .void-agent-git-tree-foldername { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.82; font-weight: 500; }
 .void-agent-git-tree-badge { flex: 0 0 auto; width: 14px; text-align: center; font-size: 11px; font-weight: 700; font-family: var(--vscode-editor-font-family, monospace); }
-.void-agent-git-tree-badge.void-add, .void-agent-git-tree-badge.void-untracked { color: var(--vscode-gitDecoration-addedResourceForeground, #4a9c4a); }
-.void-agent-git-tree-badge.void-mod { color: var(--vscode-gitDecoration-modifiedResourceForeground, #d4a72c); }
-.void-agent-git-tree-badge.void-del { color: var(--vscode-gitDecoration-deletedResourceForeground, #e5534b); }
-.void-agent-git-tree-badge.void-rename { color: var(--vscode-gitDecoration-renamedResourceForeground, #4a9c9c); }
-.void-agent-git-tree-badge.void-conflict { color: var(--vscode-gitDecoration-conflictingResourceForeground, #e5854b); }
+.void-agent-git-tree-badge.void-add, .void-agent-git-tree-badge.void-untracked { color: var(--vscode-gitDecoration-addedResourceForeground); }
+.void-agent-git-tree-badge.void-mod { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
+.void-agent-git-tree-badge.void-del { color: var(--vscode-gitDecoration-deletedResourceForeground); }
+.void-agent-git-tree-badge.void-rename { color: var(--vscode-gitDecoration-renamedResourceForeground); }
+.void-agent-git-tree-badge.void-conflict { color: var(--vscode-gitDecoration-conflictingResourceForeground); }
 
 /* --- Terminal panel --- */
 .void-agent-workspace-terminal {
@@ -2002,7 +2022,7 @@
 	box-shadow: 0 0 0 1px var(--vscode-focusBorder);
 }
 .void-agent-workspace-browser-address[data-loading] {
-	border-color: var(--vscode-progressBar-background, #0078d4);
+	border-color: var(--vscode-progressBar-background);
 }
 /* SSL / connection-security indicator. Hidden by default; shown for http(s). */
 .void-agent-workspace-browser-ssl {
@@ -2017,7 +2037,7 @@
 }
 .void-agent-workspace-browser-ssl.is-insecure {
 	display: inline-flex;
-	color: var(--vscode-list-warningIconForeground, #cca700);
+	color: var(--vscode-list-warningIconForeground);
 }
 .void-agent-workspace-browser-favicon {
 	display: none;
@@ -2119,7 +2139,7 @@
 	left: 0;
 	width: 35%;
 	border-radius: 2px;
-	background: var(--vscode-progressBar-background, #0078d4);
+	background: var(--vscode-progressBar-background);
 	animation: void-agent-workspace-browser-progress 1.15s ease-in-out infinite;
 }
 @keyframes void-agent-workspace-browser-progress {
@@ -2218,7 +2238,7 @@
 	display: flex;
 	flex-wrap: nowrap;
 	align-items: center;
-	gap: 2px;
+	gap: 4px;
 	height: auto;
 	min-height: 0;
 	padding: 0 2px;
@@ -2239,10 +2259,10 @@
 	flex-direction: row !important;
 	align-items: center;
 	gap: 4px;
-	height: 22px;
+	height: 24px;
 	padding: 0 6px;
 	border: none;
-	border-radius: 5px;
+	border-radius: 4px;
 	background: transparent;
 	color: var(--vscode-foreground);
 	font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, "Ubuntu", "Droid Sans", sans-serif);
@@ -2251,10 +2271,8 @@
 	line-height: 1;
 	letter-spacing: 0;
 	cursor: pointer;
-	/* Shrinks first: the workspace name is the least load-bearing of the three
-	   controls, and it keeps a readable floor. */
 	flex: 0 1 auto;
-	min-width: 4.5rem;
+	min-width: 40px;
 	max-width: 200px;
 	overflow: hidden;
 	white-space: nowrap;
@@ -2262,6 +2280,10 @@
 }
 .void-agent-workspace-header-btn span {
 	font-family: inherit !important;
+}
+/* Outranks the zero padding of the scoped preflight. */
+.void-agent-workspace-header .void-agent-workspace-header-btn {
+	padding: 0 6px;
 }
 /* The Run-on control carries a full-width utility class for the main-window layout. Inside this row it
    must size to its content, otherwise it claims the whole row and squeezes the workspace name to its
@@ -2302,8 +2324,13 @@
 
 .void-agent-workspace-header-btn:focus-visible {
 	outline: none;
-	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder, #0078d4);
+	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder);
 }
+
+/* --- Agent list markers --- */
+.void-agent-thread-failed { flex: 0 0 auto; color: var(--vscode-errorForeground); }
+.void-agent-thread-worktree { flex: 0 0 auto; display: inline-flex; color: var(--vscode-descriptionForeground); }
+.void-agent-thread-unread { flex: 0 0 auto; width: 6px; height: 6px; border-radius: 50%; background: var(--vscode-charts-blue); }
 
 /* ============================ Picker ======================================
    FORCE opaque fill. Theme tokens on vibrancy windows often carry alpha, which
@@ -2316,15 +2343,13 @@
 	flex-direction: column;
 	min-height: 0;
 	border-radius: 10px;
-	border: 1px solid var(--vscode-widget-border, rgba(0, 0, 0, 0.12));
-	/* Opaque at all costs — do not use translucent menu/vibrancy tokens. */
-	background-color: #ffffff;
-	background-color: rgb(from var(--vscode-editor-background, #ffffff) r g b / 1);
+	border: 1px solid var(--vscode-widget-border);
+	background-color: rgb(from var(--vscode-editor-background) r g b / 1);
 	background-image: none !important;
 	backdrop-filter: none !important;
 	-webkit-backdrop-filter: none !important;
 	opacity: 1 !important;
-	box-shadow: 0 4px 8px color-mix(in srgb, var(--vscode-widget-shadow, #000) 28%, transparent);
+	box-shadow: 0 4px 8px color-mix(in srgb, var(--vscode-widget-shadow) 28%, transparent);
 	color: var(--vscode-foreground);
 	/* Portaled to body (outside .void-scope) — must set UI font explicitly.
 	   Without this, UA button/input styles fall back to serif. */
@@ -2348,10 +2373,9 @@
 .monaco-workbench.hc-black .void-agent-workspace-picker,
 .vs-dark .void-agent-workspace-picker,
 .hc-black .void-agent-workspace-picker {
-	background-color: #252526;
-	background-color: rgb(from var(--vscode-editor-background, #252526) r g b / 1);
-	border-color: rgba(255, 255, 255, 0.12);
-	box-shadow: 0 4px 8px color-mix(in srgb, var(--vscode-widget-shadow, #000) 52%, transparent);
+	background-color: rgb(from var(--vscode-editor-background) r g b / 1);
+	border-color: var(--vscode-widget-border);
+	box-shadow: 0 4px 8px color-mix(in srgb, var(--vscode-widget-shadow) 52%, transparent);
 }
 @keyframes void-agent-workspace-picker-in {
 	from { transform: translateY(-3px); }
@@ -2360,6 +2384,19 @@
 @media (prefers-reduced-motion: reduce) {
 	.void-agent-workspace-picker { animation: none; }
 }
+
+/* Menu rows with a second line (checkout picker). */
+.void-agent-menu .void-agent-workspace-picker-body { padding: 4px; }
+.void-agent-menu .void-agent-workspace-picker-item { flex: 1 1 auto; min-width: 0; width: auto; margin: 0; border-radius: 4px; }
+.void-agent-menu .void-agent-workspace-picker-section-label { padding: 4px 8px; }
+.void-agent-menu .void-agent-menu-section { margin-top: 4px; padding: 4px 0 0; border-top: 1px solid var(--vscode-menu-separatorBackground, var(--vscode-panel-border)); }
+.void-agent-menu-row { position: relative; display: flex; align-items: center; }
+.void-agent-menu-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.void-agent-menu-detail { font-size: 12px; color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.void-agent-menu .void-agent-menu-discard { position: absolute; right: 28px; opacity: 0; }
+.void-agent-menu-row:hover .void-agent-menu-discard,
+.void-agent-menu-row:focus-within .void-agent-menu-discard { opacity: 1; }
+.void-agent-menu .void-agent-workspace-picker-item:focus-visible { background-color: var(--vscode-list-hoverBackground); }
 
 .void-agent-workspace-picker-search {
 	display: flex;
@@ -2421,13 +2458,13 @@
 }
 .void-agent-workspace-picker-body::-webkit-scrollbar { width: 10px; }
 .void-agent-workspace-picker-body::-webkit-scrollbar-thumb {
-	background: var(--vscode-scrollbarSlider-background, rgba(127,127,127,0.3));
+	background: var(--vscode-scrollbarSlider-background);
 	border-radius: 6px;
 	border: 2px solid transparent;
 	background-clip: padding-box;
 }
 .void-agent-workspace-picker-body::-webkit-scrollbar-thumb:hover {
-	background: var(--vscode-scrollbarSlider-hoverBackground, rgba(127,127,127,0.5));
+	background: var(--vscode-scrollbarSlider-hoverBackground);
 	border: 2px solid transparent;
 	background-clip: padding-box;
 }
@@ -2462,7 +2499,7 @@
 	margin: 1px 6px;
 	padding: 6px 8px;
 	border: none;
-	border-radius: 5px;
+	border-radius: 4px;
 	background: transparent;
 	color: var(--vscode-foreground);
 	font-family: inherit !important;
@@ -2512,7 +2549,7 @@
 }
 .void-agent-workspace-picker-item:focus-visible {
 	outline: none;
-	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder, #0078d4);
+	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder);
 }
 .void-agent-workspace-picker-item-icon {
 	flex: 0 0 auto;
@@ -2537,7 +2574,7 @@
 .void-agent-workspace-picker-check {
 	flex: 0 0 auto;
 	display: block;
-	color: var(--vscode-focusBorder, #0078d4);
+	color: var(--vscode-focusBorder);
 	opacity: 0.95;
 }
 .void-agent-workspace-picker-chevron {
@@ -2553,15 +2590,15 @@
 	flex: 0 0 auto;
 	padding: 1px 6px;
 	border-radius: 999px;
-	font-size: 10px;
+	font-size: 11px;
 	font-weight: 600;
 	letter-spacing: 0.01em;
 	white-space: nowrap;
 	user-select: none;
 }
 .void-agent-workspace-picker-badge.void-stale {
-	color: var(--vscode-errorForeground, #f14c4c);
-	background: color-mix(in srgb, var(--vscode-errorForeground, #f14c4c) 12%, transparent);
+	color: var(--vscode-errorForeground);
+	background: color-mix(in srgb, var(--vscode-errorForeground) 12%, transparent);
 }
 .void-agent-workspace-picker-badge.void-soon {
 	color: var(--vscode-descriptionForeground, var(--vscode-foreground));
@@ -2573,7 +2610,7 @@
 	opacity: 0.58;
 }
 .void-agent-workspace-picker-item.void-stale .void-agent-workspace-picker-item-icon {
-	color: var(--vscode-errorForeground, #f14c4c);
+	color: var(--vscode-errorForeground);
 	opacity: 0.55;
 }
 
@@ -2588,12 +2625,12 @@
 	color: var(--vscode-descriptionForeground, var(--vscode-foreground));
 }
 .void-agent-workspace-picker-empty-title {
-	font-size: 12.5px;
+	font-size: 13px;
 	font-weight: 500;
 	color: var(--vscode-foreground);
 }
 .void-agent-workspace-picker-empty-detail {
-	font-size: 11.5px;
+	font-size: 12px;
 	opacity: 0.7;
 }
 
@@ -2661,7 +2698,7 @@
 	padding: 0 6px !important;
 	margin: 0;
 	border: none !important;
-	border-radius: 5px;
+	border-radius: 4px;
 	background: transparent !important;
 	line-height: 1 !important;
 	white-space: nowrap !important;
@@ -2679,251 +2716,6 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	flex-shrink: 1;
-}
-
-/* Shared trigger — force a single horizontal row (fixes stacked icon/label). */
-.void-agent-run-on-btn {
-	display: inline-flex !important;
-	flex-direction: row !important;
-	flex-wrap: nowrap !important;
-	align-items: center !important;
-	justify-content: flex-start !important;
-	gap: 4px !important;
-	height: 20px;
-	max-height: 20px;
-	padding: 0 6px !important;
-	margin: 0;
-	border: none !important;
-	border-radius: 5px;
-	background: transparent !important;
-	color: var(--vscode-descriptionForeground, var(--vscode-foreground));
-	font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, sans-serif);
-	font-size: 11px !important;
-	font-weight: 500;
-	line-height: 1 !important;
-	letter-spacing: 0;
-	cursor: pointer;
-	min-width: 0;
-	max-width: 140px;
-	width: auto !important;
-	white-space: nowrap !important;
-	overflow: hidden;
-	box-sizing: border-box;
-	-webkit-app-region: no-drag;
-	transition: background-color 0.12s ease, color 0.12s ease;
-}
-.void-agent-run-on-btn > * {
-	display: block !important;
-	flex: 0 0 auto !important;
-}
-.void-agent-run-on-btn-icon,
-.void-agent-run-on-btn > svg.void-agent-run-on-btn-icon,
-.void-agent-run-on-btn > svg {
-	width: 12px !important;
-	height: 12px !important;
-	opacity: 0.65;
-	flex-shrink: 0 !important;
-}
-.void-agent-run-on-btn-label {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap !important;
-	min-width: 0;
-	max-width: 96px;
-	flex: 0 1 auto !important;
-}
-.void-agent-run-on-btn-chevron,
-.void-agent-run-on-btn > svg.void-agent-run-on-btn-chevron {
-	width: 11px !important;
-	height: 11px !important;
-	opacity: 0.4;
-	flex-shrink: 0 !important;
-	transition: transform 0.14s ease, opacity 0.12s ease;
-}
-.void-agent-run-on-btn.void-is-open .void-agent-run-on-btn-chevron,
-.void-agent-run-on-btn.void-is-open > svg.void-agent-run-on-btn-chevron {
-	transform: rotate(180deg);
-	opacity: 0.75;
-}
-.void-agent-run-on-btn:hover,
-.void-agent-run-on-btn.void-is-open {
-	background: var(--vscode-toolbar-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 8%, transparent)) !important;
-	color: var(--vscode-foreground);
-}
-.void-agent-run-on-btn:focus-visible {
-	outline: none;
-	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder, #0078d4);
-}
-
-@media (max-width: 360px) {
-	.void-agent-run-on-btn-label { display: none !important; }
-	.void-agent-run-on-btn { padding: 0 5px !important; max-width: 36px; }
-}
-
-/* Portaled menu */
-.void-agent-run-on-menu {
-	position: fixed;
-	z-index: 10050;
-	display: flex;
-	flex-direction: column;
-	align-items: stretch;
-	min-width: 0;
-	padding: 4px 0 6px;
-	border-radius: 8px;
-	border: 1px solid var(--vscode-widget-border, rgba(0, 0, 0, 0.12));
-	background-color: #ffffff;
-	background-color: rgb(from var(--vscode-editor-background, #ffffff) r g b / 1);
-	background-image: none !important;
-	backdrop-filter: none !important;
-	-webkit-backdrop-filter: none !important;
-	opacity: 1 !important;
-	box-shadow: 0 4px 12px color-mix(in srgb, var(--vscode-widget-shadow, #000) 22%, transparent);
-	color: var(--vscode-foreground);
-	font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, sans-serif);
-	font-size: 12.5px;
-	font-weight: 400;
-	line-height: 1.3;
-	overflow: visible;
-	animation: void-agent-workspace-picker-in 0.12s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.monaco-workbench.vs-dark .void-agent-run-on-menu,
-.monaco-workbench.hc-black .void-agent-run-on-menu,
-.vs-dark .void-agent-run-on-menu,
-.hc-black .void-agent-run-on-menu {
-	background-color: #1e1e1e;
-	background-color: rgb(from var(--vscode-editor-background, #1e1e1e) r g b / 1);
-}
-@media (prefers-reduced-motion: reduce) {
-	.void-agent-run-on-menu { animation: none; }
-}
-
-.void-agent-run-on-menu-label {
-	padding: 4px 12px 6px;
-	font-size: 11px;
-	font-weight: 500;
-	letter-spacing: 0.01em;
-	color: var(--vscode-descriptionForeground, var(--vscode-foreground));
-	opacity: 0.75;
-	user-select: none;
-	pointer-events: none;
-}
-.void-agent-run-on-menu-list {
-	display: flex;
-	flex-direction: column;
-	gap: 1px;
-	padding: 0 4px;
-	min-width: 0;
-}
-
-.void-agent-run-on-menu-item {
-	display: flex !important;
-	flex-direction: row !important;
-	flex-wrap: nowrap !important;
-	align-items: center !important;
-	gap: 8px !important;
-	width: 100%;
-	min-height: 28px;
-	padding: 4px 8px !important;
-	margin: 0;
-	border: none !important;
-	border-radius: 5px;
-	background: transparent !important;
-	color: var(--vscode-foreground);
-	font-family: inherit;
-	font-size: 12.5px !important;
-	font-weight: 400;
-	line-height: 1.2 !important;
-	text-align: left;
-	cursor: pointer;
-	box-sizing: border-box;
-}
-.void-agent-run-on-menu-item:hover:not(:disabled),
-.void-agent-run-on-menu-item.void-is-active:not(:disabled) {
-	background: var(--vscode-list-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 8%, transparent)) !important;
-}
-.void-agent-run-on-menu-item.void-is-disabled,
-.void-agent-run-on-menu-item:disabled {
-	opacity: 0.55;
-	cursor: default;
-}
-.void-agent-run-on-menu-item:focus-visible {
-	outline: none;
-	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder, #0078d4);
-}
-.void-agent-run-on-menu-item-icon,
-.void-agent-run-on-menu-item > svg {
-	flex: 0 0 auto !important;
-	width: 13px !important;
-	height: 13px !important;
-	opacity: 0.7;
-}
-.void-agent-run-on-menu-item-label {
-	flex: 1 1 auto;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.void-agent-run-on-menu-check {
-	flex: 0 0 auto !important;
-	width: 13px !important;
-	height: 13px !important;
-	color: var(--vscode-focusBorder, #0078d4);
-	opacity: 0.95;
-}
-.void-agent-run-on-menu-badge {
-	flex: 0 0 auto;
-	padding: 1px 6px;
-	border-radius: 999px;
-	font-size: 10px;
-	font-weight: 600;
-	letter-spacing: 0.01em;
-	white-space: nowrap;
-	color: var(--vscode-descriptionForeground, var(--vscode-foreground));
-	background: color-mix(in srgb, var(--vscode-foreground) 8%, transparent);
-	opacity: 0.85;
-}
-
-.void-agent-run-on-info {
-	position: absolute;
-	top: 0;
-	left: calc(100% + 8px);
-	width: min(240px, calc(100vw - 24px));
-	padding: 10px 12px;
-	border-radius: 8px;
-	border: 1px solid var(--vscode-widget-border, rgba(0, 0, 0, 0.12));
-	background-color: rgb(from var(--vscode-editor-background, #ffffff) r g b / 1);
-	box-shadow: 0 4px 8px color-mix(in srgb, var(--vscode-widget-shadow, #000) 22%, transparent);
-	color: var(--vscode-foreground);
-	font-size: 11.5px;
-	line-height: 1.4;
-	pointer-events: auto;
-}
-.void-agent-run-on-info p {
-	margin: 0;
-	color: var(--vscode-descriptionForeground, var(--vscode-foreground));
-}
-.void-agent-run-on-info-link {
-	margin-top: 6px;
-	border: none;
-	background: transparent;
-	color: var(--vscode-textLink-foreground, var(--vscode-focusBorder, #0078d4));
-	font-size: 11.5px;
-	font-weight: 500;
-	cursor: pointer;
-	padding: 0;
-}
-.void-agent-run-on-info-link:hover {
-	text-decoration: underline;
-}
-
-@media (max-width: 520px) {
-	.void-agent-run-on-info {
-		position: static;
-		width: auto;
-		margin: 6px 8px 4px;
-		box-shadow: none;
-	}
 }
 
 /* ============================ Chat history controls ====================== */
@@ -2985,7 +2777,7 @@
 }
 .void-agent-history-icon-btn:focus-visible {
 	outline: none;
-	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder, #0078d4);
+	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder);
 }
 
 .void-agent-history-filter-menu {
@@ -2993,16 +2785,13 @@
 	z-index: 10050;
 	padding: 4px;
 	border-radius: 8px;
-	border: 1px solid var(--vscode-widget-border, rgba(0, 0, 0, 0.12));
-	background-color: #ffffff;
-	background-color: rgb(from var(--vscode-editor-background, #ffffff) r g b / 1);
+	border: 1px solid var(--vscode-widget-border);
+	background-color: rgb(from var(--vscode-editor-background) r g b / 1);
 	background-image: none !important;
 	backdrop-filter: none !important;
 	-webkit-backdrop-filter: none !important;
 	opacity: 1 !important;
-	box-shadow:
-		0 0 0 1px rgba(0, 0, 0, 0.04),
-		0 10px 28px rgba(0, 0, 0, 0.18);
+	box-shadow: 0 4px 16px var(--vscode-widget-shadow);
 	color: var(--vscode-foreground);
 	font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, "Ubuntu", "Droid Sans", sans-serif);
 	font-size: 13px;
@@ -3020,9 +2809,8 @@
 .monaco-workbench.hc-black .void-agent-history-filter-menu,
 .vs-dark .void-agent-history-filter-menu,
 .hc-black .void-agent-history-filter-menu {
-	background-color: #252526;
-	background-color: rgb(from var(--vscode-editor-background, #252526) r g b / 1);
-	border-color: rgba(255, 255, 255, 0.12);
+	background-color: rgb(from var(--vscode-editor-background) r g b / 1);
+	border-color: var(--vscode-widget-border);
 }
 .void-agent-history-filter-menu.void-agent-history-filter-menu--anchored {
 	right: auto;
@@ -3040,7 +2828,7 @@
 	width: 100%;
 	padding: 7px 8px;
 	border: none;
-	border-radius: 5px;
+	border-radius: 4px;
 	background: transparent;
 	color: var(--vscode-foreground);
 	font-family: inherit !important;
@@ -3055,7 +2843,7 @@
 }
 .void-agent-history-filter-item:focus-visible {
 	outline: none;
-	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder, #0078d4);
+	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder);
 }
 .void-agent-history-filter-item-text {
 	display: flex;
@@ -3069,7 +2857,7 @@
 	white-space: nowrap;
 }
 .void-agent-history-filter-item-hint {
-	font-size: 10.5px;
+	font-size: 11px;
 	color: var(--vscode-descriptionForeground, var(--vscode-foreground));
 	opacity: 0.65;
 	white-space: nowrap;
@@ -3078,7 +2866,7 @@
 }
 .void-agent-history-filter-item-check {
 	flex: 0 0 auto;
-	color: var(--vscode-focusBorder, #0078d4);
+	color: var(--vscode-focusBorder);
 }
 .void-agent-history-filter-item.void-selected .void-agent-history-filter-item-label {
 	font-weight: 600;
@@ -3093,7 +2881,7 @@
 	width: 100%;
 	padding: 7px 8px;
 	border: none;
-	border-radius: 5px;
+	border-radius: 4px;
 	background: transparent;
 	color: var(--vscode-foreground);
 	font-family: inherit !important;
@@ -3107,7 +2895,7 @@
 }
 .void-agent-history-organize-row:focus-visible {
 	outline: none;
-	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder, #0078d4);
+	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder);
 }
 .void-agent-history-organize-row:disabled {
 	opacity: 0.45;
@@ -3130,7 +2918,7 @@
 	max-width: 55%;
 	color: var(--vscode-descriptionForeground, var(--vscode-foreground));
 	opacity: 0.85;
-	font-size: 12.5px;
+	font-size: 13px;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -3151,7 +2939,7 @@
 	width: 100%;
 	padding: 7px 8px;
 	border: none;
-	border-radius: 5px;
+	border-radius: 4px;
 	background: transparent;
 	color: var(--vscode-foreground);
 	font-family: inherit !important;
@@ -3164,7 +2952,7 @@
 }
 .void-agent-history-flyout-item:focus-visible {
 	outline: none;
-	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder, #0078d4);
+	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder);
 }
 .void-agent-history-flyout-item-icon {
 	display: inline-flex;
@@ -3209,7 +2997,7 @@
 }
 .void-agent-history-bucket-toggle:focus-visible {
 	outline: none;
-	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder, #0078d4);
+	box-shadow: inset 0 0 0 1px var(--vscode-focusBorder);
 }
 .void-agent-history-bucket-chevron {
 	flex: 0 0 auto;
@@ -3236,8 +3024,8 @@
 	line-height: 1.35;
 	color: var(--vscode-foreground);
 	opacity: 0.9;
-	background: var(--vscode-inputValidation-infoBackground, rgba(0, 120, 212, 0.1));
-	border: 1px solid var(--vscode-inputValidation-infoBorder, rgba(0, 120, 212, 0.25));
+	background: var(--vscode-inputValidation-infoBackground);
+	border: 1px solid var(--vscode-inputValidation-infoBorder);
 }
 .void-agent-history-workspace-badge {
 	flex: 0 0 auto;
@@ -3245,7 +3033,7 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font-size: 10px;
+	font-size: 11px;
 	opacity: 0.55;
 	margin-left: 4px;
 }
@@ -3300,16 +3088,15 @@
 	border-radius: 10px;
 	/* Auxiliary windows may expose translucent vibrancy-backed theme surfaces.
 	   Resolve the color channels at full alpha so chat text never bleeds through. */
-	background-color: #ffffff;
-	background-color: rgb(from var(--vscode-editorWidget-background, #ffffff) r g b / 1);
+	background-color: rgb(from var(--vscode-editorWidget-background) r g b / 1);
 	background-image: none !important;
 	backdrop-filter: none !important;
 	-webkit-backdrop-filter: none !important;
 	opacity: 1 !important;
 	color: var(--vscode-menu-foreground, var(--vscode-foreground));
-	box-shadow: 0 8px 24px color-mix(in srgb, var(--vscode-widget-shadow, #000) 24%, transparent);
+	box-shadow: 0 8px 24px color-mix(in srgb, var(--vscode-widget-shadow) 24%, transparent);
 	font-family: -apple-system, BlinkMacSystemFont, "Segoe WPC", "Segoe UI", system-ui, "Ubuntu", "Droid Sans", sans-serif;
-	font-size: 12.5px;
+	font-size: 13px;
 	font-weight: 500;
 	line-height: 1;
 	-webkit-font-smoothing: antialiased;
@@ -3324,8 +3111,7 @@
 	padding: 0 9px;
 	border: 0;
 	border-radius: 6px;
-	background-color: #ffffff;
-	background-color: rgb(from var(--vscode-editorWidget-background, #ffffff) r g b / 1);
+	background-color: rgb(from var(--vscode-editorWidget-background) r g b / 1);
 	background-image: none;
 	color: inherit;
 	font: inherit;
@@ -3340,8 +3126,7 @@
 }
 
 .orbit-selection-toolbar button:hover {
-	background-color: #e8e8e8;
-	background-color: rgb(from var(--vscode-list-hoverBackground, #e8e8e8) r g b / 1);
+	background-color: rgb(from var(--vscode-list-hoverBackground) r g b / 1);
 	color: var(--vscode-list-hoverForeground, var(--vscode-foreground));
 }
 
@@ -3350,8 +3135,7 @@
 }
 
 .orbit-selection-toolbar button:active {
-	background-color: #dddddd;
-	background-color: rgb(from var(--vscode-toolbar-activeBackground, #dddddd) r g b / 1);
+	background-color: rgb(from var(--vscode-toolbar-activeBackground) r g b / 1);
 }
 
 .orbit-selection-toolbar button:focus-visible {
@@ -3364,11 +3148,10 @@
 	padding: 2px 5px;
 	border: 1px solid var(--vscode-keybindingLabel-border, var(--vscode-panel-border));
 	border-radius: 4px;
-	background-color: #f3f3f3;
-	background-color: rgb(from var(--vscode-keybindingLabel-background, #f3f3f3) r g b / 1);
+	background-color: rgb(from var(--vscode-keybindingLabel-background) r g b / 1);
 	color: var(--vscode-keybindingLabel-foreground, var(--vscode-descriptionForeground));
 	font: inherit;
-	font-size: 10px;
+	font-size: 11px;
 	font-weight: 500;
 	line-height: 12px;
 	text-align: center;
@@ -3384,24 +3167,21 @@
 .monaco-workbench.hc-black .orbit-selection-toolbar,
 .vs-dark .orbit-selection-toolbar,
 .hc-black .orbit-selection-toolbar {
-	background-color: #252526;
-	background-color: rgb(from var(--vscode-editorWidget-background, #252526) r g b / 1);
+	background-color: rgb(from var(--vscode-editorWidget-background) r g b / 1);
 }
 
 .monaco-workbench.vs-dark .orbit-selection-toolbar button,
 .monaco-workbench.hc-black .orbit-selection-toolbar button,
 .vs-dark .orbit-selection-toolbar button,
 .hc-black .orbit-selection-toolbar button {
-	background-color: #252526;
-	background-color: rgb(from var(--vscode-editorWidget-background, #252526) r g b / 1);
+	background-color: rgb(from var(--vscode-editorWidget-background) r g b / 1);
 }
 
 .monaco-workbench.vs-dark .orbit-selection-toolbar button:hover,
 .monaco-workbench.hc-black .orbit-selection-toolbar button:hover,
 .vs-dark .orbit-selection-toolbar button:hover,
 .hc-black .orbit-selection-toolbar button:hover {
-	background-color: #3c3c3c;
-	background-color: rgb(from var(--vscode-list-hoverBackground, #3c3c3c) r g b / 1);
+	background-color: rgb(from var(--vscode-list-hoverBackground) r g b / 1);
 }
 
 @media (forced-colors: active) {

@@ -1,116 +1,33 @@
-/*---------------------------------------------------------------------------------------------
- *  Copyright 2025 Glass Devtools, Inc. All rights reserved.
+/*--------------------------------------------------------------------------------------
+ *  Copyright 2025 Orbit Editor. All rights reserved.
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
- *--------------------------------------------------------------------------------------------*/
+ *--------------------------------------------------------------------------------------*/
 
-import { useCallback, useEffect, useMemo, useRef, useState, RefObject } from 'react';
-import { ChatScrollActions, ChatScrollPolicy, scrollToBottom } from '../utils/scrollUtils.js';
-import { TURN_ANCHOR_TOP_PADDING_PX } from '../utils/turnAnchorSpacer.js';
-
-type UseChatScrollPolicyArgs = {
-	scrollContainerRef: RefObject<HTMLDivElement | null>;
-	userMessageIndices: number[];
-	/** Truthy while a run is active ('LLM' | 'tool' | 'awaiting_user' | 'idle'); pass `!!isRunning`. */
-	isRunning: boolean;
-	threadId: string;
-	previousMessagesLength: number;
-};
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChatScrollActions, ChatScrollPolicy } from '../utils/scrollUtils.js';
 
 /**
- * Drives the chat scroll policy (assistant-ui `turnAnchor="top"` model):
- * - sending a message pins that turn near the top; the answer streams in below it (no jump to bottom);
- * - when the run finishes the turn stays pinned at the top (position preserved);
- * - opening / switching to an idle thread lands at the bottom (latest content).
- *
- * The "pin older user messages to the top while scrolling up" visual is provided by the
- * sticky-header system (`useStickyUserMessages`), not by this hook.
+ * Says what the transcript should scroll to: sending a message moves its turn to the top of the view.
+ * The caller mounts one of these per thread, so a thread switch starts fresh.
  */
-export const useChatScrollPolicy = ({
-	scrollContainerRef,
-	userMessageIndices,
-	isRunning,
-	threadId,
-	previousMessagesLength,
-}: UseChatScrollPolicyArgs): {
-	policy: ChatScrollPolicy;
-	scrollActions: ChatScrollActions;
-} => {
-	const [policy, setPolicy] = useState<ChatScrollPolicy>({ mode: 'bottom-follow' });
+export const useChatScrollPolicy = (userMessageIndices: number[]): { policy: ChatScrollPolicy; scrollActions: ChatScrollActions } => {
+	const [policy, setPolicy] = useState<ChatScrollPolicy>({ anchorIndex: null, seq: 0 });
+	const indicesRef = useRef(userMessageIndices);
+	indicesRef.current = userMessageIndices;
 
-	// Baseline for detecting a *new* user message within the current thread (reset on thread switch
-	// so switching into a thread with fewer messages still anchors its next send).
-	const lastTurnRef = useRef<{ threadId: string; userCount: number }>({
-		threadId,
-		userCount: userMessageIndices.length,
-	});
-	const prevIsRunningRef = useRef(isRunning);
-
-	const anchorToTurn = useCallback((anchorIndex: number) => {
-		setPolicy({ mode: 'turn-anchor', anchorIndex, topOffset: TURN_ANCHOR_TOP_PADDING_PX });
-	}, []);
-
+	// Stable, because every message row receives it: a new identity would render the whole thread again.
 	const scrollActions = useMemo<ChatScrollActions>(() => ({
-		scrollToBottom: () => {
-			setPolicy({ mode: 'bottom-follow' });
-			requestAnimationFrame(() => scrollToBottom(scrollContainerRef));
-		},
-		scrollToTurnAnchor: () => {
-			const lastIdx = userMessageIndices[userMessageIndices.length - 1];
-			if (lastIdx !== undefined) {
-				anchorToTurn(lastIdx);
-			}
-		},
-	}), [scrollContainerRef, userMessageIndices, anchorToTurn]);
+		scrollToBottom: () => setPolicy(prev => ({ ...prev, seq: prev.seq + 1 })),
+		scrollToTurnAnchor: () => setPolicy(prev => ({ anchorIndex: indicesRef.current.at(-1) ?? null, seq: prev.seq + 1 })),
+	}), []);
 
-	// New user message in the current thread → anchor that turn at the top.
+	const previousCountRef = useRef(userMessageIndices.length);
 	useEffect(() => {
-		const count = userMessageIndices.length;
-		const last = lastTurnRef.current;
-		if (last.threadId === threadId && count > last.userCount) {
-			const lastIdx = userMessageIndices[count - 1];
-			if (lastIdx !== undefined) {
-				anchorToTurn(lastIdx);
-			}
+		if (userMessageIndices.length > previousCountRef.current) {
+			scrollActions.scrollToTurnAnchor();
 		}
-		lastTurnRef.current = { threadId, userCount: count };
-	}, [userMessageIndices, threadId, anchorToTurn]);
-
-	// Thread switch: anchor in-progress turns; otherwise land at the bottom of the opened thread.
-	useEffect(() => {
-		lastTurnRef.current = { threadId, userCount: userMessageIndices.length };
-		prevIsRunningRef.current = isRunning;
-		if (isRunning) {
-			const lastIdx = userMessageIndices[userMessageIndices.length - 1];
-			if (lastIdx !== undefined) {
-				anchorToTurn(lastIdx);
-				return;
-			}
-		}
-		setPolicy({ mode: 'bottom-follow' });
-		if (previousMessagesLength > 0) {
-			requestAnimationFrame(() => {
-				scrollToBottom(scrollContainerRef);
-			});
-		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [threadId]);
-
-	// Run finished → freeze in place (keep the turn pinned at the top with its current spacer; no jump).
-	useEffect(() => {
-		const wasRunning = prevIsRunningRef.current;
-		prevIsRunningRef.current = isRunning;
-		if (wasRunning && !isRunning) {
-			setPolicy(prev => {
-				if (prev.mode === 'turn-anchor') {
-					return { mode: 'preserve', anchorIndex: prev.anchorIndex };
-				}
-				if (prev.mode === 'preserve') {
-					return prev;
-				}
-				return { mode: 'preserve', anchorIndex: null };
-			});
-		}
-	}, [isRunning]);
+		previousCountRef.current = userMessageIndices.length;
+	}, [userMessageIndices.length, scrollActions]);
 
 	return { policy, scrollActions };
 };

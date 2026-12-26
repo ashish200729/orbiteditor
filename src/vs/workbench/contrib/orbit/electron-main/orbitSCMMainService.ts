@@ -5,7 +5,7 @@
 
 import { promisify } from 'util'
 import { execFile as _execFile } from 'child_process'
-import { readFile, realpath } from 'fs/promises'
+import { readFile, realpath, stat } from 'fs/promises'
 import { basename, dirname, resolve, relative, isAbsolute, sep } from 'path'
 import { Event } from '../../../../base/common/event.js'
 import { IServerChannel } from '../../../../base/parts/ipc/common/ipc.js'
@@ -17,7 +17,8 @@ import { IApplicationStorageMainService } from '../../../../platform/storage/ele
 import { StorageScope } from '../../../../platform/storage/common/storage.js'
 import { URI } from '../../../../base/common/uri.js'
 import { AGENT_PROJECT_WORKSPACES_STORAGE_KEY } from '../common/storageKeys.js'
-import { parseAgentWorkspaceState } from '../common/agentWorkspaceHelpers.js'
+import { getAuthorizedAgentFolders, parseAgentWorkspaceState } from '../common/agentWorkspaceHelpers.js'
+import { applyAgentWorktree, createAgentWorktree, getAgentWorktreeState, removeAgentWorktree } from './agentWorktreeGit.js'
 
 /**
  * Resolve `file` (arriving raw over IPC) against `root` and verify it stays inside `root`.
@@ -37,25 +38,28 @@ import {
 	GitCommitOptions,
 	GitCompareUrlOptions,
 	GitCheckoutRemoteOptions,
+	GitCommitSummary,
+	GitContextDiff,
+	GitContextDiffSpec,
 	GitDiffOptions,
 	GitFetchOptions,
-	GitFileChange,
 	GitPushOptions,
 	GitRepoStatus,
 	IVoidSCMService,
 } from '../common/orbitSCMTypes.js'
-
-interface NumStat {
-	file: string
-	added: number
-	removed: number
-}
+import { GitNumStat, parseGitNumStat, parseGitStatus } from '../common/gitHelpers.js'
 
 const execFile = promisify(_execFile)
 
 //8000 and 10 were chosen after some experimentation on small-to-moderately sized changes
 const MAX_DIFF_LENGTH = 8000
 const MAX_DIFF_FILES = 10
+/** Largest diff handed to the renderer for a chat attachment. The attachment itself is capped lower. */
+const MAX_CONTEXT_DIFF = 400_000
+const MAX_STAT_LENGTH = 8000
+const MAX_LISTED_FILES = 100
+/** The tree without files. Stands in for HEAD before the first commit. */
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 const MAX_BUFFER = 64 * 1024 * 1024 // 64MB — full-context diffs of large files
 // Bounds every git invocation so a hung credential/GPG/hook prompt or a stalled
 // network push can't wedge the renderer's commit/push button forever.
@@ -70,7 +74,8 @@ interface RunResult { code: number; stdout: string; stderr: string }
  * callers can distinguish "diff found changes" (exit 1) from a real failure.
  */
 const runGit = async (root: string, args: string[], input?: string): Promise<RunResult> => {
-	const fullArgs = ['-c', 'core.quotePath=false', ...args]
+	// --literal-pathspecs: a file may be called `*` or `:(top)`, and must not select other files.
+	const fullArgs = ['--literal-pathspecs', '-c', 'core.quotePath=false', ...args]
 	// GIT_TERMINAL_PROMPT=0 makes a missing-credential push/fetch fail fast
 	// instead of hanging on an interactive prompt nothing can answer; the
 	// timeout is a backstop for stalled networks, GPG, or pre-commit hooks.
@@ -111,23 +116,13 @@ const hasStagedChanges = async (root: string): Promise<boolean> => {
 	return r.stdout.trim().length > 0
 }
 
-const getNumStat = async (root: string, useStagedChanges: boolean): Promise<NumStat[]> => {
-	const args = ['diff', '--numstat']
-	if (useStagedChanges) { args.push('--staged') }
-	const r = await runGit(root, args)
-	return r.stdout
-		.split('\n')
-		.filter(Boolean)
-		.map((line) => {
-			const [added, removed, file] = line.split('\t')
-			return {
-				file,
-				added: parseInt(added, 10) || 0,
-				removed: parseInt(removed, 10) || 0,
-			}
-		})
-		.filter((s) => !!s.file)
-}
+const hasCommits = async (root: string): Promise<boolean> => (await runGit(root, ['rev-parse', '--verify', '-q', 'HEAD'])).code === 0
+
+const getNumStat = async (root: string, useStagedChanges: boolean): Promise<GitNumStat[]> =>
+	parseGitNumStat((await runGit(root, ['diff', '--numstat', '-z', ...(useStagedChanges ? ['--staged'] : [])])).stdout)
+
+const getUntrackedFiles = async (root: string): Promise<string[]> =>
+	(await runGit(root, ['ls-files', '--others', '--exclude-standard', '-z'])).stdout.split('\0').filter(Boolean)
 
 // `file` may be attacker-controlled (a filename inside a cloned repo the user
 // opens) — it MUST reach git as its own argv element, never interpolated into
@@ -146,106 +141,20 @@ const isSafeRefName = (name: string): boolean => /^[^\s\-~^:?*\\[\]][^\s~^:?*\\[
 /** Reject remote names that git would parse as options (e.g. `--upload-pack=…`). */
 const isSafeRemoteName = (name: string): boolean => /^[^\s\-~^:?*\\[\]][^\s~^:?*\\[\]]*$/.test(name)
 
-/** Parse `git status --porcelain=v2 --branch`. */
-const parseStatus = (root: string, out: string): GitRepoStatus => {
-	const status: GitRepoStatus = {
-		root,
-		branch: null,
-		detachedHead: null,
-		upstream: null,
-		ahead: 0,
-		behind: 0,
-		hasRemote: false,
-		files: [],
-	}
-	const lines = out.split('\n')
-	for (const line of lines) {
-		if (!line) { continue }
-		if (line.startsWith('# ')) {
-			const rest = line.slice(2)
-			if (rest.startsWith('branch.head ')) {
-				const head = rest.slice('branch.head '.length).trim()
-				status.branch = head === '(detached)' ? null : head
-			} else if (rest.startsWith('branch.oid ')) {
-				const oid = rest.slice('branch.oid '.length).trim()
-				status.detachedHead = oid === '(initial)' ? null : oid.slice(0, 7)
-			} else if (rest.startsWith('branch.upstream ')) {
-				status.upstream = rest.slice('branch.upstream '.length).trim() || null
-			} else if (rest.startsWith('branch.ab ')) {
-				const ab = rest.slice('branch.ab '.length).trim().split(' ')
-				for (const tok of ab) {
-					if (tok.startsWith('+')) { status.ahead = parseInt(tok.slice(1), 10) || 0 }
-					else if (tok.startsWith('-')) { status.behind = parseInt(tok.slice(1), 10) || 0 }
-				}
-			}
-			continue
-		}
-		const type = line[0]
-		if (type === '1') {
-			// 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
-			const xy = line.slice(2, 4)
-			const parts = line.split(' ')
-			const filePath = parts.slice(8).join(' ')
-			status.files.push(makeChange(xy, filePath))
-		} else if (type === '2') {
-			// 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>\t<origPath>
-			const xy = line.slice(2, 4)
-			const parts = line.split(' ')
-			const pathField = parts.slice(9).join(' ')
-			const [newPath, origPath] = pathField.split('\t')
-			const change = makeChange(xy, newPath)
-			change.origPath = origPath
-			status.files.push(change)
-		} else if (type === 'u') {
-			// u <XY> ... <path>  (unmerged / conflicted)
-			const xy = line.slice(2, 4)
-			const parts = line.split(' ')
-			const filePath = parts.slice(10).join(' ')
-			const change = makeChange(xy, filePath)
-			change.conflicted = true
-			status.files.push(change)
-		} else if (type === '?') {
-			status.files.push({
-				path: line.slice(2),
-				index: '?',
-				worktree: '?',
-				staged: false,
-				unstaged: true,
-				untracked: true,
-				conflicted: false,
-			})
-		}
-		// '!' ignored — skipped
-	}
-	return status
-}
-
-const makeChange = (xy: string, path: string): GitFileChange => {
-	const index = xy[0] ?? ' '
-	const worktree = xy[1] ?? ' '
-	return {
-		path,
-		index,
-		worktree,
-		staged: index !== '.' && index !== ' ' && index !== '?',
-		unstaged: worktree !== '.' && worktree !== ' ',
-		untracked: false,
-		conflicted: false,
-	}
-}
-
 export class VoidSCMService implements IVoidSCMService {
 	readonly _serviceBrand: undefined
 
 	/* ---------------- existing read-only summaries ---------------- */
 
+	// Both describe what a commit would contain: the staged changes, or everything when nothing is staged.
 	async gitStat(path: string): Promise<string> {
 		const useStagedChanges = await hasStagedChanges(path)
-		const args = ['diff', '--stat']
-		if (useStagedChanges) { args.push('--staged') }
-		const r = await runGit(path, args)
+		const r = await runGit(path, ['diff', '--stat', ...(useStagedChanges ? ['--staged'] : [])])
 		if (r.code !== 0) { throw new Error((r.stderr || 'git diff --stat failed').trim()) }
-		return r.stdout.trim()
+		const untracked = useStagedChanges ? [] : await getUntrackedFiles(path)
+		const newFiles = untracked.slice(0, MAX_LISTED_FILES).map(file => ` ${file} (new file)`)
+		if (untracked.length > newFiles.length) { newFiles.push(` ... and ${untracked.length - newFiles.length} more new files`) }
+		return [r.stdout.trimEnd().slice(0, MAX_STAT_LENGTH), ...newFiles].filter(Boolean).join('\n')
 	}
 
 	async gitSampledDiffs(path: string): Promise<string> {
@@ -255,6 +164,10 @@ export class VoidSCMService implements IVoidSCMService {
 			.sort((a, b) => (b.added + b.removed) - (a.added + a.removed))
 			.slice(0, MAX_DIFF_FILES)
 		const diffs = await Promise.all(topFiles.map(async ({ file }) => ({ file, diff: await getSampledDiff(file, path, useStagedChanges) })))
+		if (!useStagedChanges && diffs.length < MAX_DIFF_FILES) {
+			const newFiles = (await getUntrackedFiles(path)).slice(0, MAX_DIFF_FILES - diffs.length)
+			diffs.push(...await Promise.all(newFiles.map(async file => ({ file, diff: (await this.getDiff(path, { file, untracked: true })).slice(0, MAX_DIFF_LENGTH) }))))
+		}
 		return diffs.map(({ file, diff }) => `==== ${file} ====\n${diff}`).join('\n\n')
 	}
 
@@ -265,7 +178,8 @@ export class VoidSCMService implements IVoidSCMService {
 	}
 
 	async gitLog(path: string): Promise<string> {
-		const r = await runGit(path, ['log', '--pretty=format:%h|%s|%ad', '--date=short', '--no-merges', '-n', '5'])
+		if (!(await hasCommits(path))) { return '' }
+		const r = await runGit(path, ['log', '--pretty=format:%h|%s|%ad', '--date=short', '--no-merges', '-n', '10'])
 		if (r.code !== 0) { throw new Error((r.stderr || 'git log failed').trim()) }
 		return r.stdout.trim()
 	}
@@ -280,11 +194,11 @@ export class VoidSCMService implements IVoidSCMService {
 	}
 
 	async getStatus(root: string): Promise<GitRepoStatus> {
-		const r = await runGit(root, ['status', '--porcelain=v2', '--branch'])
+		const r = await runGit(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'])
 		if (r.code !== 0) {
 			throw new Error((r.stderr || 'git status failed').trim())
 		}
-		const status = parseStatus(root, r.stdout)
+		const status = parseGitStatus(root, r.stdout)
 		const remotes = await runGit(root, ['remote'])
 		status.hasRemote = remotes.code === 0 && remotes.stdout.trim().length > 0
 		return status
@@ -296,14 +210,15 @@ export class VoidSCMService implements IVoidSCMService {
 		if (options.untracked) {
 			// Untracked files have no index/HEAD version — diff against /dev/null.
 			// `--no-index` bypasses git's repo-membership check, so validate containment ourselves.
-			const abs = resolveInsideRoot(root, options.file)
-			const r = await runGit(root, ['diff', '--no-color', `--unified=${context}`, ...ws, '--no-index', '--', '/dev/null', abs])
+			resolveInsideRoot(root, options.file)
+			const r = await runGit(root, ['diff', '--no-color', `--unified=${context}`, ...ws, '--no-index', '--', '/dev/null', options.file])
 			// exit 1 = differences found (expected); >1 = error
 			return r.stdout
 		}
 		const args = ['diff', '--no-color', `--unified=${context}`, ...ws]
 		if (options.staged) { args.push('--staged') }
-		args.push('--', options.file)
+		if (options.origPath) { args.push('-M') }
+		args.push('--', ...(options.origPath ? [options.origPath] : []), options.file)
 		const r = await runGit(root, args)
 		return r.stdout
 	}
@@ -321,18 +236,25 @@ export class VoidSCMService implements IVoidSCMService {
 	}
 
 	async getTotals(root: string): Promise<{ added: number; removed: number }> {
-		const r = await runGit(root, ['diff', 'HEAD', '--numstat'])
+		const r = await runGit(root, ['diff', await hasCommits(root) ? 'HEAD' : EMPTY_TREE, '--numstat', '-z'])
 		let added = 0
 		let removed = 0
 		if (r.code === 0) {
-			for (const line of r.stdout.split('\n')) {
-				if (!line) { continue }
-				const [a, d] = line.split('\t')
-				const na = parseInt(a, 10)
-				const nd = parseInt(d, 10)
-				if (!isNaN(na)) { added += na }
-				if (!isNaN(nd)) { removed += nd }
+			for (const file of parseGitNumStat(r.stdout)) {
+				added += file.added
+				removed += file.removed
 			}
+		}
+		// New files are part of the change but not of `git diff`. Bounded: a build output that is not
+		// ignored can hold thousands of them.
+		const untracked = (await runGit(root, ['ls-files', '--others', '--exclude-standard', '-z'])).stdout.split('\0').filter(Boolean).slice(0, 200)
+		for (const file of untracked) {
+			try {
+				const abs = resolveInsideRoot(root, file)
+				if ((await stat(abs)).size > 1_000_000) { continue }
+				const content = await readFile(abs)
+				if (!content.includes(0)) { added += content.toString('latin1').split('\n').length - (content[content.length - 1] === 10 ? 1 : 0) }
+			} catch { /* gone since listing */ }
 		}
 		return { added, removed }
 	}
@@ -383,6 +305,59 @@ export class VoidSCMService implements IVoidSCMService {
 		return r.code === 0 && /^[0-9a-f]{40}$/i.test(commit) ? commit : null
 	}
 
+	/* ---------------- chat context ---------------- */
+
+	async getContextDiff(root: string, spec: GitContextDiffSpec): Promise<GitContextDiff> {
+		const done = (text: string, base: string | null = null): GitContextDiff => ({ text: text.slice(0, MAX_CONTEXT_DIFF), fullLength: text.length, base })
+		if (spec.kind === 'commit') {
+			if (!/^[0-9a-f]{4,40}$/i.test(spec.hash)) { throw new Error('Invalid commit.') }
+			const r = await runGit(root, ['show', '--no-color', '--no-ext-diff', '--stat', '--patch', spec.hash])
+			if (r.code !== 0) { throw new Error(r.stderr.trim() || 'git show failed') }
+			return done(r.stdout.trim())
+		}
+		let from = await this.getHeadCommit(root)
+		let base: string | null = null
+		if (spec.kind === 'branch') {
+			base = await this.resolveBaseBranch(root)
+			if (!base) { return done('') }
+			const r = await runGit(root, ['merge-base', base, 'HEAD'])
+			if (r.code !== 0) { throw new Error(`This branch shares no history with ${base}.`) }
+			from = r.stdout.trim()
+		}
+		const tracked = await runGit(root, ['diff', '--no-color', '--no-ext-diff', ...(from ? [from] : ['--cached'])])
+		if (tracked.code !== 0) { throw new Error(tracked.stderr.trim() || 'git diff failed') }
+		const parts = [tracked.stdout.trimEnd()]
+		let length = parts[0].length
+		const untracked = (await runGit(root, ['ls-files', '--others', '--exclude-standard', '-z'])).stdout.split('\0').filter(Boolean)
+		for (const file of untracked.slice(0, 50)) {
+			if (length > MAX_CONTEXT_DIFF) { break }
+			const diff = (await this.getDiff(root, { file, untracked: true })).trimEnd()
+			parts.push(diff)
+			length += diff.length
+		}
+		if (untracked.length > 50) { parts.push(`# ${untracked.length - 50} more untracked files are not shown`) }
+		return done(parts.filter(Boolean).join('\n'), base)
+	}
+
+	/** The branch this repository merges into: what origin points at, else a local main or master. */
+	private async resolveBaseBranch(root: string): Promise<string | null> {
+		const remoteHead = await runGit(root, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])
+		const candidates = [remoteHead.stdout.trim(), 'origin/main', 'origin/master', 'main', 'master'].filter(Boolean)
+		for (const name of candidates) {
+			if ((await runGit(root, ['rev-parse', '--verify', '--quiet', `${name}^{commit}`])).code === 0) { return name }
+		}
+		return null
+	}
+
+	async getRecentCommits(root: string, limit: number): Promise<GitCommitSummary[]> {
+		const r = await runGit(root, ['log', '-n', String(Math.max(1, Math.min(100, Math.floor(limit) || 1))), '--pretty=format:%h%x1f%s%x1f%an%x1f%ar'])
+		if (r.code !== 0) { return [] } // no commits yet
+		return r.stdout.split('\n').filter(Boolean).map(line => {
+			const [hash, subject, author, when] = line.split('\x1f')
+			return { hash, subject, author, when }
+		})
+	}
+
 	/* ---------------- Changes panel: mutations ---------------- */
 
 	async stage(root: string, files: string[]): Promise<GitCommandResult> {
@@ -392,7 +367,9 @@ export class VoidSCMService implements IVoidSCMService {
 
 	async unstage(root: string, files: string[]): Promise<GitCommandResult> {
 		if (files.length === 0) { return { ok: true, stdout: '' } }
-		return toResult(await runGit(root, ['reset', '-q', 'HEAD', '--', ...files]))
+		return toResult(await runGit(root, await hasCommits(root)
+			? ['reset', '-q', 'HEAD', '--', ...files]
+			: ['rm', '--cached', '-r', '-q', '--', ...files]))
 	}
 
 	async stageAll(root: string): Promise<GitCommandResult> {
@@ -402,7 +379,7 @@ export class VoidSCMService implements IVoidSCMService {
 	async unstageAll(root: string): Promise<GitCommandResult> {
 		// `git reset HEAD` clears the whole index staging area. Avoid a trailing
 		// bare `--` which some git builds treat as an empty pathspec error.
-		return toResult(await runGit(root, ['reset', '-q', 'HEAD']))
+		return toResult(await runGit(root, await hasCommits(root) ? ['reset', '-q', 'HEAD'] : ['rm', '--cached', '-r', '-q', '.']))
 	}
 
 	async discard(root: string, files: string[], untrackedFiles: string[]): Promise<GitCommandResult> {
@@ -410,7 +387,7 @@ export class VoidSCMService implements IVoidSCMService {
 		if (files.length > 0) {
 			// Unstage first (non-destructive/reversible) — needed so the HEAD-membership
 			// check below and the mutating batches after it see accurate tracked state.
-			await runGit(root, ['reset', '-q', 'HEAD', '--', ...files])
+			await this.unstage(root, files)
 			// Split into tracked-in-HEAD vs newly-added *before* mutating anything, so a
 			// staged-new file (no HEAD blob) can't make a single `checkout HEAD --` call
 			// fail for every other file. Each category is then reverted as one batch
@@ -600,15 +577,23 @@ export class VoidSCMService implements IVoidSCMService {
 		const first = remotes.find(name => isSafeRemoteName(name))
 		return first ?? null
 	}
+
+	/* ---------------- worktree agents ---------------- */
+
+	createAgentWorktree(root: string) { return createAgentWorktree(root) }
+	getAgentWorktreeState(worktreeRoot: string, baseCommit: string) { return getAgentWorktreeState(worktreeRoot, baseCommit) }
+	applyAgentWorktree(root: string, worktreePath: string, baseCommit: string) { return applyAgentWorktree(root, worktreePath, baseCommit) }
+	removeAgentWorktree(root: string, worktreePath: string, branch: string, force: boolean) { return removeAgentWorktree(root, worktreePath, branch, force) }
 }
 
 const SCM_IPC_COMMANDS = new Set([
 	'gitStat', 'gitSampledDiffs', 'gitBranch', 'gitLog', 'getRepoRoot', 'getStatus',
 	'getDiff', 'getFileContent', 'getTotals', 'getBranches', 'getRemoteBranches',
-	'getRemoteBranchCommit', 'getHeadCommit', 'stage', 'unstage', 'stageAll',
+	'getRemoteBranchCommit', 'getHeadCommit', 'getContextDiff', 'getRecentCommits', 'stage', 'unstage', 'stageAll',
 	'unstageAll', 'discard', 'applyPatch', 'commit', 'createBranch', 'checkoutBranch',
 	'push', 'fetch', 'checkoutRemoteBranch', 'getPullRequestUrl', 'getCompareUrl',
 	'getRemoteHttpsUrl', 'getRemoteUrl',
+	'createAgentWorktree', 'getAgentWorktreeState', 'applyAgentWorktree', 'removeAgentWorktree',
 ])
 
 /**
@@ -669,22 +654,19 @@ export class OrbitSCMChannel implements IServerChannel {
 			const folders = resolvedWorkspace?.folders.filter(folder => folder.uri.scheme === Schemas.file) ?? []
 			result.push(...await Promise.all(folders.map(folder => realpath(folder.uri.fsPath))))
 		}
-		// A window without an opened IDE workspace can be an Agents window. Scope
-		// it only to the currently active user-selected workspace, never every
-		// historical workspace saved in application storage.
-		if (result.length === 0) {
-			await this.applicationStorageMainService.whenReady
-			const saved = parseAgentWorkspaceState(this.applicationStorageMainService.get(
-				AGENT_PROJECT_WORKSPACES_STORAGE_KEY,
-				StorageScope.APPLICATION,
-			))
-			const active = saved.activeWorkspaceId ? saved.workspaces[saved.activeWorkspaceId] : undefined
-			for (const folder of active?.folders ?? []) {
-				try {
-					const uri = URI.parse(folder.uri)
-					if (uri.scheme === Schemas.file) result.push(await realpath(uri.fsPath))
-				} catch { /* stale saved folder */ }
-			}
+		// The Agents window shares the IDE window's connection but has its own project, which is
+		// usually not the folder the IDE has open. Scope it to the project the user selected there
+		// (and the checkout a worktree came from), never every workspace saved in application storage.
+		await this.applicationStorageMainService.whenReady
+		const saved = parseAgentWorkspaceState(this.applicationStorageMainService.get(
+			AGENT_PROJECT_WORKSPACES_STORAGE_KEY,
+			StorageScope.APPLICATION,
+		))
+		for (const folder of getAuthorizedAgentFolders(saved)) {
+			try {
+				const uri = URI.parse(folder)
+				if (uri.scheme === Schemas.file) result.push(await realpath(uri.fsPath))
+			} catch { /* stale saved folder */ }
 		}
 		const unique = [...new Set(result)]
 		if (unique.length === 0) throw new Error('SCM commands require an authorized local workspace folder.')
@@ -709,7 +691,8 @@ export class OrbitSCMChannel implements IServerChannel {
 		if (!candidate || candidate.includes('\0')) { throw new Error('Invalid SCM repository root.') }
 		const actualCandidate = await realpath(candidate)
 		const folders = await this.workspaceFolders(windowId)
-		if (!folders.some(folder => this.isEqualOrInside(folder, actualCandidate))) {
+		// The other direction covers a project that is a subfolder of its repository.
+		if (!folders.some(folder => this.isEqualOrInside(folder, actualCandidate) || this.isEqualOrInside(actualCandidate, folder))) {
 			throw new Error('SCM repository is outside the calling window workspace.')
 		}
 		const discoveredRoot = await this.service.getRepoRoot(actualCandidate)

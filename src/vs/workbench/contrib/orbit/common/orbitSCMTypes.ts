@@ -56,6 +56,8 @@ export interface GitDiffOptions {
 	contextLines?: number;
 	/** Pass -w to ignore whitespace-only changes. */
 	ignoreWhitespace?: boolean;
+	/** For a rename: the old path, so git reports a rename instead of a new file. */
+	origPath?: string;
 }
 
 export interface GitCommitOptions {
@@ -88,6 +90,29 @@ export interface GitCheckoutRemoteOptions {
 	createWorktreePath?: string;
 }
 
+/** What to attach to a chat message as a diff. */
+export type GitContextDiffSpec =
+	| { kind: 'uncommitted' }
+	/** Everything this branch changes against its base branch, uncommitted work included. */
+	| { kind: 'branch' }
+	| { kind: 'commit'; hash: string };
+
+export interface GitContextDiff {
+	text: string;
+	/** Length before the transfer cap. */
+	fullLength: number;
+	/** The base branch, for `kind: 'branch'`. Null when the repository has none. */
+	base: string | null;
+}
+
+export interface GitCommitSummary {
+	hash: string;
+	subject: string;
+	author: string;
+	/** Relative, e.g. "3 days ago". */
+	when: string;
+}
+
 export interface GitCompareUrlOptions {
 	base: string;
 	head: string;
@@ -101,6 +126,35 @@ export interface GitCommandResult {
 	error?: string;
 }
 
+export type AgentWorktreeCreateResult =
+	| { ok: true; path: string; branch: string; baseBranch: string | null; baseCommit: string }
+	| { ok: false; error: string };
+
+export interface AgentWorktreeState {
+	uncommittedFiles: number;
+	/** Commits made since the worktree was created. */
+	commits: number;
+}
+
+export interface AgentWorktreeApplyResult {
+	ok: boolean;
+	/** Files changed in the local checkout. Empty with `ok` when it already had everything. */
+	files: string[];
+	/** Files both sides changed in the same place. Nothing was applied. */
+	conflicts: string[];
+	error?: string;
+}
+
+export interface AgentWorktreeRemoveResult {
+	/** False without `error` means the worktree holds work that is not on another branch; retry with `force`. */
+	ok: boolean;
+	uncommittedFiles: number;
+	unmergedCommits: number;
+	/** The local checkout already has all of that work (it was applied). */
+	alreadyInLocal?: boolean;
+	error?: string;
+}
+
 export interface IVoidSCMService {
 	readonly _serviceBrand: undefined;
 
@@ -111,7 +165,7 @@ export interface IVoidSCMService {
 	gitSampledDiffs(path: string): Promise<string>
 	/** Get the current git branch. */
 	gitBranch(path: string): Promise<string>
-	/** Get the last 5 commits excluding merges. */
+	/** Get the last 10 commits excluding merges. Empty before the first commit. */
 	gitLog(path: string): Promise<string>
 
 	/* ---- Changes panel: state ---- */
@@ -136,6 +190,9 @@ export interface IVoidSCMService {
 	/** Immutable commit currently recorded for origin/<branch>. */
 	getRemoteBranchCommit(root: string, branch: string): Promise<string | null>
 	getHeadCommit(root: string): Promise<string | null>
+	/** Diff text for attaching to a chat message. */
+	getContextDiff(root: string, spec: GitContextDiffSpec): Promise<GitContextDiff>
+	getRecentCommits(root: string, limit: number): Promise<GitCommitSummary[]>
 
 	/* ---- Changes panel: mutations ---- */
 	stage(root: string, files: string[]): Promise<GitCommandResult>
@@ -176,6 +233,14 @@ export interface IVoidSCMService {
 	 * SSH remotes are returned as-is so callers can reject them for runner v1.
 	 */
 	getRemoteUrl(root: string, remote?: string): Promise<string | null>
+
+	/* ---- Worktree agents ---- */
+	/** Create a worktree on a new `orbit/` branch at HEAD, below `~/.orbit/worktrees`. */
+	createAgentWorktree(root: string): Promise<AgentWorktreeCreateResult>
+	getAgentWorktreeState(worktreeRoot: string, baseCommit: string): Promise<AgentWorktreeState>
+	/** Merge the worktree's commits and uncommitted work into the local checkout as unstaged changes. */
+	applyAgentWorktree(root: string, worktreePath: string, baseCommit: string): Promise<AgentWorktreeApplyResult>
+	removeAgentWorktree(root: string, worktreePath: string, branch: string, force: boolean): Promise<AgentWorktreeRemoveResult>
 }
 
 export const IVoidSCMService = createDecorator<IVoidSCMService>('voidSCMService')

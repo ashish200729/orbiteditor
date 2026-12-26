@@ -1,23 +1,16 @@
-/*---------------------------------------------------------------------------------------------
- *  Copyright 2025 Glass Devtools, Inc. All rights reserved.
+/*--------------------------------------------------------------------------------------
+ *  Copyright 2025 Orbit Editor. All rights reserved.
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
- *--------------------------------------------------------------------------------------------*/
+ *--------------------------------------------------------------------------------------*/
 
 import React from 'react';
-import { FileCode2 } from 'lucide-react';
 import { URI } from '../../../../../../../../../base/common/uri.js';
 import { TextShimmer } from '../../../util/TextShimmer.js';
 import { VsCodeFileIcon } from '../../utils/fileIcons.js';
 import { EditToolDiffStats } from './EditToolDiffStats.js';
 import { EditToolCardHeaderShell } from './EditToolCardHeaderShell.js';
 
-export const EditToolStreamingHeader = ({
-	uri,
-	displayFilename,
-	additions,
-	deletions,
-	showFileIcon,
-}: {
+export const EditToolStreamingHeader = ({ uri, displayFilename, additions, deletions, showFileIcon }: {
 	uri?: URI;
 	displayFilename: string;
 	additions: number;
@@ -25,28 +18,8 @@ export const EditToolStreamingHeader = ({
 	showFileIcon: boolean;
 }) => (
 	<EditToolCardHeaderShell>
-		{showFileIcon ? (
-			<VsCodeFileIcon
-				uri={uri}
-				filename={displayFilename}
-				size={16}
-				className="edit-tool-card-header-icon"
-			/>
-		) : (
-			// Neutral code icon before the file path resolves, so the streaming
-			// header reads as an intentional edit card rather than a bare label.
-			<FileCode2
-				size={16}
-				strokeWidth={2}
-				className="edit-tool-card-header-icon text-void-fg-4/55 flex-shrink-0"
-			/>
-		)}
-		<TextShimmer
-			className="edit-tool-card-header-filename text-void-fg-4/90 text-[12px] font-medium"
-			duration={1.5}
-		>
-			{displayFilename}
-		</TextShimmer>
+		{showFileIcon && <VsCodeFileIcon uri={uri} filename={displayFilename} size={14} />}
+		<span className='@@ot-card-title'><TextShimmer duration={2}>{displayFilename}</TextShimmer></span>
 		<EditToolDiffStats additions={additions} deletions={deletions} />
 	</EditToolCardHeaderShell>
 );

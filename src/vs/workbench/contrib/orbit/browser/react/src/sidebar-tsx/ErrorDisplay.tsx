@@ -3,79 +3,53 @@
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
  *--------------------------------------------------------------------------------------*/
 
-import React, { useState } from 'react';
-import { AlertCircle, ChevronDown, ChevronUp, X } from 'lucide-react';
-import { errorDetails } from '../../../../common/sendLLMMessageTypes.js';
+import React, { useMemo, useState } from 'react';
+import { ChevronRight, CircleAlert, X } from 'lucide-react';
+import { VOID_OPEN_SETTINGS_ACTION_ID } from '../../../orbitSettingsPane.js';
+import { useAccessor } from '../util/services.js';
+import { CopyButton } from '../markdown/ApplyBlockHoverButtons.js';
+import { IconAction } from '../markdown/IconAction.js';
+import { describeChatError } from './utils/chatError.js';
 
-const ACTION_ICON_SIZE = 14;
-
-export const ErrorDisplay = ({
-	message: message_,
-	fullError,
-	onDismiss,
-	showDismiss,
-}: {
-	message: string,
-	fullError: Error | null,
-	onDismiss: (() => void) | null,
-	showDismiss?: boolean,
+/** Why a turn stopped, and the way on: try again, or fix the setting that caused it. */
+export const ErrorDisplay = ({ message, fullError, onDismiss, threadId }: {
+	message: string;
+	fullError: Error | null;
+	onDismiss: () => void;
+	/** The thread to run again. */
+	threadId: string;
 }) => {
-	const [isExpanded, setIsExpanded] = useState(false);
+	const accessor = useAccessor();
+	const [isOpen, setIsOpen] = useState(false);
+	const { title, explanation, details, isSettingsProblem } = useMemo(() => describeChatError(message, fullError), [message, fullError]);
 
-	const details = errorDetails(fullError);
-	const isExpandable = !!details;
-	const message = message_ + '';
+	const openSettings = () => { void accessor.get('ICommandService').executeCommand(VOID_OPEN_SETTINGS_ACTION_ID); };
+	const retry = () => accessor.get('IChatThreadService').retryAfterStreamError(threadId);
 
 	return (
-		<div className="@@sidebar-chat-error" role="alert" aria-live="polite">
-			<div className="flex items-start gap-2.5 p-3 min-w-0">
-				<AlertCircle
-					className="@@sidebar-chat-error-icon mt-px"
-					size={15}
-					strokeWidth={2}
-					aria-hidden
-				/>
-
-				<div className="flex-1 min-w-0">
-					<h3 className="@@sidebar-chat-error-title">Error</h3>
-					<p className="@@sidebar-chat-error-message mt-1">{message}</p>
-				</div>
-
-				<div className="flex shrink-0 items-center gap-0.5 -mr-1 -mt-0.5">
-					{isExpandable && (
-						<button
-							type="button"
-							className="@@sidebar-chat-error-action-btn"
-							onClick={() => setIsExpanded(!isExpanded)}
-							aria-label={isExpanded ? 'Collapse error details' : 'Expand error details'}
-							aria-expanded={isExpanded}
-						>
-							{isExpanded ? (
-								<ChevronUp size={ACTION_ICON_SIZE} strokeWidth={2} />
-							) : (
-								<ChevronDown size={ACTION_ICON_SIZE} strokeWidth={2} />
-							)}
-						</button>
-					)}
-					{showDismiss && onDismiss && (
-						<button
-							type="button"
-							className="@@sidebar-chat-error-action-btn"
-							onClick={onDismiss}
-							aria-label="Dismiss error"
-						>
-							<X size={ACTION_ICON_SIZE} strokeWidth={2} />
+		<div className='@@ot-error' role='alert'>
+			<CircleAlert size={15} strokeWidth={1.75} className='@@ot-error-icon' aria-hidden />
+			<div className='min-w-0 flex-1'>
+				<div className='@@ot-error-title'>{title}</div>
+				<p>{explanation}</p>
+				<div className='@@ot-error-actions'>
+					{isSettingsProblem && <button type='button' className='@@ot-text-action' data-primary='true' onClick={openSettings}>Open settings</button>}
+					<button type='button' className='@@ot-text-action' data-primary={!isSettingsProblem} onClick={retry}>Try again</button>
+					{details && (
+						<button type='button' className='@@ot-text-action' onClick={() => setIsOpen(v => !v)} aria-expanded={isOpen}>
+							<ChevronRight size={12} className='@@ot-row-caret' aria-hidden />
+							Details
 						</button>
 					)}
 				</div>
+				{isOpen && details && (
+					<div className='relative'>
+						<pre className='@@ot-error-details'>{details}</pre>
+						<div className='absolute top-1 right-1'><CopyButton codeStr={details} toolTipName='Copy details' /></div>
+					</div>
+				)}
 			</div>
-
-			{isExpanded && details && (
-				<div className="@@sidebar-chat-error-details px-3 py-2.5 overflow-auto max-h-48">
-					<span className="@@sidebar-chat-error-title text-[10px]">Full error</span>
-					<pre className="@@sidebar-chat-error-details-pre mt-1.5">{details}</pre>
-				</div>
-			)}
+			<IconAction Icon={X} label='Dismiss' onClick={onDismiss} />
 		</div>
 	);
 };

@@ -94,21 +94,21 @@ export const BrowserOpenApprovalPreview = ({
 					style={{
 						width: 28,
 						height: 28,
-						background: 'color-mix(in srgb, var(--vscode-button-background, #3794ff) 18%, transparent)',
-						color: 'var(--vscode-button-background, var(--vscode-textLink-foreground, #3794ff))',
+						background: 'color-mix(in srgb, var(--vscode-button-background) 18%, transparent)',
+						color: 'var(--vscode-button-background, var(--vscode-textLink-foreground))',
 					}}
 				>
 					<Globe size={14} strokeWidth={2} />
 				</span>
 				<div className="flex flex-col gap-0.5 min-w-0">
 				<span
-					className="text-[12.5px] font-medium leading-snug"
+					className="text-sm font-medium leading-snug"
 					style={{ color: toolApprovalTheme.fg }}
 				>
 					{headline}
 				</span>
 				<span
-					className="text-[11.5px] leading-snug"
+					className="text-sm leading-snug"
 					style={{ color: toolApprovalTheme.descFg }}
 				>
 					{subline}

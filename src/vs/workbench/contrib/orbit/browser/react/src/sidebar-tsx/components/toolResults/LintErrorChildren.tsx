@@ -1,29 +1,37 @@
-/*---------------------------------------------------------------------------------------------
- *  Copyright 2025 Glass Devtools, Inc. All rights reserved.
+/*--------------------------------------------------------------------------------------
+ *  Copyright 2025 Orbit Editor. All rights reserved.
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
- *--------------------------------------------------------------------------------------------*/
+ *--------------------------------------------------------------------------------------*/
 
-import React from 'react';
+import React, { useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { URI } from '../../../../../../../../../base/common/uri.js';
 import { LintErrorItem } from '../../../../../../common/toolsServiceTypes.js';
+import { useAccessor } from '../../../util/services.js';
+import { voidOpenFileFn } from '../../utils/fileUtils.js';
 
-export const LintErrorChildren = ({ lintErrors }: { lintErrors: LintErrorItem[] }) => {
+/** The problems an edit left behind, closed until the user asks. Each one opens its line. */
+export const LintErrorChildren = ({ lintErrors, uri }: { lintErrors: LintErrorItem[]; uri: URI | undefined }) => {
+	const accessor = useAccessor();
+	const [isOpen, setIsOpen] = useState(false);
 	return (
-		<div 
-			className="text-[10px] text-void-fg-4 opacity-75 px-1.5 py-1 flex flex-col gap-1.5 overflow-x-auto whitespace-nowrap"
-			style={{
-				borderLeft: '2px solid rgba(var(--vscode-void-fg-4-rgb, 128, 128, 128), 0.3)',
-			}}
-		>
-			{lintErrors.map((error, i) => (
-				<div key={i} className="leading-relaxed">
-					<span className="text-void-fg-4/40 font-medium">
-						Lines {error.startLineNumber}-{error.endLineNumber}:
-					</span>{' '}
-					<span className="text-void-fg-4/75">
-						{error.message}
-					</span>
-				</div>
+		<div className='@@ot-lints'>
+			<button type='button' className='@@ot-row' onClick={() => setIsOpen(v => !v)} aria-expanded={isOpen}>
+				<ChevronRight size={12} className='@@ot-row-caret' aria-hidden />
+				<span>{lintErrors.length} problem{lintErrors.length === 1 ? '' : 's'}</span>
+			</button>
+			{isOpen && lintErrors.map((error, i) => (
+				<button
+					key={i}
+					type='button'
+					className='@@ot-lint'
+					disabled={!uri}
+					onClick={() => { if (uri) { voidOpenFileFn(uri, accessor, [error.startLineNumber, error.endLineNumber]); } }}
+				>
+					<span>{error.startLineNumber}</span>
+					{error.message}
+				</button>
 			))}
 		</div>
-	)
-}
+	);
+};

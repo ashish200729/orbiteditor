@@ -6,27 +6,28 @@
 import React, { Fragment, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 // Services and hooks
-import { useAccessor, useChatThreadsState, useThreadRunningState, useSettingsState, useCommandBarState, useMCPServiceState, useQueuedUserMessages, useIsQueuePaused, useRemoteTasks } from '../util/services.js';
+import { useAccessor, useChatThreadsState, useThreadRunningState, useSettingsState, useMCPServiceState, useRemoteTasks } from '../util/services.js';
 import { parseExecutionTargetId, runnerIdFromExecutionTarget, makeRunnerExecutionTarget } from '../../../../common/runner/runnerTypes.js';
 import { useWorkspaceGitForRunner } from './components/chat/RunnerBranchDropdown.js';
 import { buildRunnerGitSpec } from '../../../../common/runner/gitRemoteHelpers.js';
+import { imageSupportNotice } from '../../../../common/modelCapabilities.js';
 import { explainModelAvailability, JIT_SYNC_RECOVERABLE_CODES } from '../../../../common/runner/runnerProviderIntegration.js';
 import type { ProviderName } from '../../../../common/orbitSettingsTypes.js';
 import { remoteTaskChatMessages, remoteTaskHistoryAnchor, shouldSkipRemoteUserMessage } from '../../../../common/runner/remoteTaskChatMessages.js';
-import { remoteChatStatusLineLabel, remoteTaskUiPhase, remoteTaskUiPhaseLabel, type RemoteSubmitStage } from '../../../../common/runner/remoteTaskUiStatus.js';
+import { remoteChatStatusLineLabel, remoteTaskUiPhase, type RemoteSubmitStage } from '../../../../common/runner/remoteTaskUiStatus.js';
 import { RemoteSubmitAlert } from './components/runner/RemoteSubmitAlert.js';
 import { RemoteSubmitProgress } from './components/runner/RemoteSubmitProgress.js';
 
 // Common imports
-import { URI } from '../../../../../../../base/common/uri.js';
 import { ChatMessage, StagingSelectionItem, TextQuoteAttachment } from '../../../../common/chatThreadServiceTypes.js';
 import { appendTextQuotesToPrompt, quotePreviewTitle, textQuotesEqual } from '../../../../common/textQuoteAttachments.js';
 import { ThreadType } from '../../../chatThreadService.js';
 import { isFeatureNameDisabled } from '../../../../common/orbitSettingsTypes.js';
-import { isABuiltinToolName } from '../../../../common/prompt/prompts.js';
+import { getComposerDraftStore } from '../../../../common/composerDrafts.js';
+import { MAX_QUEUED_USER_MESSAGES } from '../../../../common/messageQueueHelpers.js';
 
 import { TextAreaFns, VoidInputBox2 } from '../util/inputs.js';
-import { focusInConnectedWindow, downscaleImageDataUrl } from '../util/helpers.js';
+import { focusInConnectedWindow, getConnectedDocument, downscaleImageDataUrl } from '../util/helpers.js';
 
 // External components (not extracted)
 import ErrorBoundary from './ErrorBoundary.js';
@@ -35,14 +36,10 @@ import ErrorBoundary from './ErrorBoundary.js';
 
 // Extracted components - Icons
 import { IconX } from './components/icons/IconX.js';
-import { IconLoading } from './components/icons/IconLoading.js';
 
 // Extracted components - Buttons
 import { ButtonAddImage } from './components/buttons/ButtonAddImage.js';
 import { ButtonOpenBrowser } from './components/buttons/ButtonOpenBrowser.js';
-
-// Extracted components - Wrappers
-
 
 // Extracted components - Chat
 import { VoidChatArea } from './components/chat/orbitChatArea.js';
@@ -56,20 +53,13 @@ import { ChatMessagesScrollArea } from './components/chat/ChatMessagesScrollArea
 import { AgentWorkspaceHeader } from '../agent-window-tsx/AgentWorkspaceHeader.js';
 import { AgentChatRunHeader } from '../agent-window-tsx/AgentChatRunHeader.js';
 import { ImageMarkupEditor } from './ImageMarkupEditor.js';
-import {
-	VOID_MESSAGE_QUEUE,
-	VOID_MESSAGE_QUEUE_ACTION,
-	VOID_MESSAGE_QUEUE_CARD,
-	VOID_MESSAGE_QUEUE_COUNT,
-	VOID_MESSAGE_QUEUE_HEADER,
-	VOID_MESSAGE_QUEUE_ITEM,
-	VOID_MESSAGE_QUEUE_LIST,
-	VOID_MESSAGE_QUEUE_POSITION,
-} from './messageQueueCssClasses.js';
+import { MessageQueue } from './components/chat/MessageQueue.js';
+import { EmptyThread } from './components/chat/EmptyThread.js';
+import { nextChatMode } from './components/chat/ChatModeDropdown.js';
+import { attachmentForPaste } from '../util/mentionMenu/mentionSources.js';
 
 // Extracted hooks
 import { useChatScrollPolicy } from './hooks/useChatScrollPolicy.js';
-import { useStickyUserMessages } from './hooks/useStickyUserMessages.js';
 import { TextQuoteCards } from './components/chat/TextQuoteCards.js';
 import { ChatSelectionToolbar } from './components/chat/ChatSelectionToolbar.js';
 
@@ -80,8 +70,6 @@ import { ChatSelectionToolbar } from './components/chat/ChatSelectionToolbar.js'
 
 // Re-export Icons
 export { IconX } from './components/icons/IconX.js';
-export { IconArrowUp } from './components/icons/IconArrowUp.js';
-export { IconSquare } from './components/icons/IconSquare.js';
 export { IconWarning } from './components/icons/IconWarning.js';
 export { IconLoading } from './components/icons/IconLoading.js';
 export { CircleSpinner } from './components/icons/CircleSpinner.js';
@@ -128,6 +116,9 @@ const nextStagedImageId = (): string => {
 	const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
 	return c?.randomUUID?.() ?? `img-${Date.now()}-${(_stagedImageSeq++).toString(36)}`
 }
+
+/** Images of unsent messages, kept while the window is open. They are too large to store with the text. */
+const unsentImages = new Map<string, StagedImage[]>()
 
 const REMOTE_TERMINAL_STATES: ReadonlySet<string> = new Set([
 	'COMPLETED', 'FAILED', 'CANCELLED', 'TIMED_OUT', 'LOST',
@@ -197,12 +188,10 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 	const localMessages = currentThread.messages ?? []
 
 	const selections = currentThread.state.stagingSelections
-	const setSelections = (s: StagingSelectionItem[]) => { chatThreadsService.setThreadState(currentThread.id, { stagingSelections: s }) }
+	const setSelections = useCallback((s: StagingSelectionItem[]) => { chatThreadsService.setThreadState(currentThread.id, { stagingSelections: s }) }, [chatThreadsService, currentThread.id])
 
 	const threadId = currentThread.id
 	const localIsRunning = useThreadRunningState(threadId)
-	const queuedMessages = useQueuedUserMessages(threadId)
-	const isQueuePaused = useIsQueuePaused(threadId)
 
 	// The portal supplies this synchronously so the agent-only workspace header is
 	// present on first paint. Main-window mounts omit it and retain their old UI.
@@ -222,9 +211,12 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 	// ----- SIDEBAR CHAT state (local) -----
 
 	// state of current message
-	const initVal = initialDraftText ?? ''
+	// Side chats live only as long as their tab, which keeps their draft itself.
+	const draftStore = chatSurface === 'agent-side' ? undefined : getComposerDraftStore(accessor.get('IStorageService'))
+	const [savedDraft] = useState(() => draftStore?.get(threadId))
+	const [initVal] = useState(() => initialDraftText ?? savedDraft?.text ?? '')
 	const [instructionsAreEmpty, setInstructionsAreEmpty] = useState(!initVal)
-	const [textQuotes, setTextQuotes] = useState<TextQuoteAttachment[]>(() => initialTextQuotes?.map(quote => ({ ...quote })) ?? [])
+	const [textQuotes, setTextQuotes] = useState<TextQuoteAttachment[]>(() => (initialTextQuotes ?? savedDraft?.textQuotes)?.map(quote => ({ ...quote })) ?? [])
 	const onTextQuotesChangeRef = useRef(onTextQuotesChange)
 	const onDraftTextChangeRef = useRef(onDraftTextChange)
 	const onImagesChangeRef = useRef(onImagesChange)
@@ -234,19 +226,47 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 	useEffect(() => { onImagesChangeRef.current = onImagesChange }, [onImagesChange])
 	useEffect(() => { onSessionDirtyChangeRef.current = onSessionDirtyChange }, [onSessionDirtyChange])
 	useEffect(() => { onTextQuotesChangeRef.current?.(textQuotes) }, [textQuotes])
+
+	// Keep what is typed and attached, so switching chats or reloading the window loses nothing.
+	const draftTextRef = useRef(initVal)
+	const saveDraft = useCallback(() => {
+		draftStore?.set(threadId, { text: draftTextRef.current, selections, textQuotes })
+	}, [draftStore, threadId, selections, textQuotes])
+	const saveDraftRef = useRef(saveDraft)
+	saveDraftRef.current = saveDraft
+	const isDraftRestored = useRef(false)
+	useEffect(() => {
+		if (!isDraftRestored.current) {
+			isDraftRestored.current = true
+			// Chats are stored with long texts cut. The draft has them whole.
+			const saved = savedDraft?.selections ?? []
+			const restored = selections.length === 0 ? saved : selections.map(s =>
+				saved.find(d => d.type === 'Context' && s.type === 'Context' && d.kind === s.kind && d.id === s.id && d.content.length > s.content.length) ?? s)
+			if (restored.length > selections.length || restored.some((s, i) => s !== selections[i])) {
+				setSelections(restored)
+				return
+			}
+		}
+		saveDraft()
+	}, [saveDraft, selections, savedDraft, setSelections])
 	const hasSubmittedRef = useRef(currentThread.messages.some(message => message.role === 'user'))
 	const updateTextQuotes = useCallback((update: (current: TextQuoteAttachment[]) => TextQuoteAttachment[]) => {
 		setTextQuotes(update)
 	}, [])
 
-	const isDisabled = (instructionsAreEmpty && textQuotes.length === 0) || !!isFeatureNameDisabled('Chat', settingsState)
+	const isChatUnavailable = !!isFeatureNameDisabled('Chat', settingsState)
+	const isDisabled = (instructionsAreEmpty && textQuotes.length === 0) || isChatUnavailable
 
 	const sidebarRef = useRef<HTMLDivElement>(null)
 	const scrollContainerRef = useRef<HTMLDivElement | null>(null)
 	// State for images. Each carries a stable id so React keys survive delete+add (index keys
 	// reuse the wrong DOM node, and identical data-URLs would collide if keyed by content).
-	const [images, setImages] = useState<StagedImage[]>(() => initialImages?.map(url => ({ id: nextStagedImageId(), url })) ?? [])
-	useEffect(() => { onImagesChangeRef.current?.(images.map(image => image.url)) }, [images])
+	const [images, setImages] = useState<StagedImage[]>(() => initialImages?.map(url => ({ id: nextStagedImageId(), url })) ?? unsentImages.get(threadId) ?? [])
+	useEffect(() => {
+		onImagesChangeRef.current?.(images.map(image => image.url))
+		if (images.length > 0) unsentImages.set(threadId, images)
+		else unsentImages.delete(threadId)
+	}, [images, threadId])
 	useEffect(() => {
 		onSessionDirtyChangeRef.current?.(!instructionsAreEmpty || textQuotes.length > 0 || images.length > 0 || selections.length > 0)
 	}, [images.length, instructionsAreEmpty, selections.length, textQuotes.length])
@@ -443,22 +463,7 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 	const activeRemotePhase = activeRemoteTask
 		? remoteTaskUiPhase(activeRemoteTask, remoteTaskService.getLiveState(activeRemoteTask.taskId))
 		: 'idle' as const
-	const remotePhaseLabel = (isRemoteRunning && activeRemotePhase !== 'idle')
-		? remoteTaskUiPhaseLabel(activeRemotePhase)
-		: undefined
 	const activeRemoteLive = activeRemoteTask ? remoteTaskService.getLiveState(activeRemoteTask.taskId) : undefined
-	// Surface a failed remote task (terminal FAILED/CANCELLED/TIMED_OUT/LOST) as
-	// "Failed" in the command bar instead of "Done" so the user sees the turn
-	// ended badly even if the inline card is scrolled out of view.
-	// Only when nothing is in-flight: activeRemoteTaskOnThread === isRemoteRunning,
-	// so requiring both was mutually exclusive and always false.
-	const latestTerminalRemote = [...tasksForThread].reverse().find(task =>
-		REMOTE_TERMINAL_STATES.has(task.state)
-	)
-	const remoteFailed = !isRemoteRunning
-		&& !!latestTerminalRemote
-		&& latestTerminalRemote.state !== 'COMPLETED'
-		&& !!latestTerminalRemote.lastError
 	const displayedRunningState = localIsRunning
 		?? (remotePendingApproval ? 'awaiting_user' : (isRemoteRunning ? 'LLM' : undefined))
 	const isComposerRunning = !!localIsRunning || isRemoteRunning
@@ -487,7 +492,7 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 			: images.length > 0
 				? 'Self-hosted Runner does not support image attachments. Remove the image to send, or switch to Local.'
 				: 'Self-hosted Runner does not support context attachments. Remove the selected files/ranges to send, or switch to Local.')
-		: null
+		: imageSupportNotice(images.length, settingsState.modelSelectionOfFeature['Chat'], settingsState.overridesOfModel)
 
 	// Helper function to process image files (used for file input, paste, and drop)
 	const processImageFiles = useCallback((files: FileList | File[] | null | undefined) => {
@@ -523,17 +528,17 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 		}
 	}, [])
 
-	const onSubmit = useCallback(async (_forceSubmit?: string, _images?: string[]) => {
+	const onSubmit = useCallback(async ({ interrupt = false }: { interrupt?: boolean } = {}) => {
 
-		if (isDisabled && !_forceSubmit) return
+		if (isDisabled) return
 		// note: submitting while the agent is running is allowed — the service queues the
 		// message (Cursor-style) and drains it when the current run ends
 
 		const threadId = currentThread.id
 
 		// send message to LLM
-		const userMessage = _forceSubmit || textAreaRef.current?.value || ''
-		const imagesToSend = _images ?? images.map(im => im.url)
+		const userMessage = textAreaRef.current?.value || ''
+		const imagesToSend = images.map(im => im.url)
 
 		// Self-hosted runner: same composer — auto-detect workspace git remote + branch.
 		// `executionTarget` is already thread-aware (stale global Runner cannot hijack local threads).
@@ -682,7 +687,7 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 						provider: modelSelection.providerName,
 						modelId: modelSelection.modelName,
 					},
-					chatMode,
+					chatMode: chatMode === 'debug' ? 'agent' : chatMode, // runners have no Debug mode
 					autoApprove: {
 						edits: !!settingsState.globalSettings.autoApprove?.edits,
 						terminal: !!settingsState.globalSettings.autoApprove?.terminal,
@@ -719,24 +724,24 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 			return
 		}
 
-		// Snapshot the staged selections NOW. Staging is cleared right after submit (below), and while
-		// the agent is running this message may be QUEUED — the queued entry must carry its own context
-		// snapshot rather than falling back to whatever is staged when it later drains.
-		const selectionsSnapshot = chatThreadsService.state.allThreads[threadId]?.state.stagingSelections ?? []
-
 		if (isRemoteRunning) {
 			setRemoteSubmitError('Wait for the current remote task to finish or stop it before starting a local agent on this thread.')
 			return
 		}
 
-		try {
-			await chatThreadsService.addUserMessageAndStreamResponse({ userMessage, _chatSelections: selectionsSnapshot, _images: imagesToSend.length > 0 ? imagesToSend : undefined, _textQuotes: textQuotes, threadId })
-		} catch (e) {
-			console.error('Error while sending message in chat:', e)
-		}
+		// Snapshot the staged selections NOW. Staging is cleared right after submit (below), and while
+		// the agent is running this message may be QUEUED — the queued entry must carry its own context
+		// snapshot rather than falling back to whatever is staged when it later drains.
+		const selectionsSnapshot = chatThreadsService.state.allThreads[threadId]?.state.stagingSelections ?? []
 
-		setSelections([]) // clear staging
-		setImages([]) // clear images
+		const queueLength = chatThreadsService.getQueuedUserMessages(threadId).length
+		const send = chatThreadsService.addUserMessageAndStreamResponse({ userMessage, _chatSelections: selectionsSnapshot, _images: imagesToSend.length > 0 ? imagesToSend : undefined, _textQuotes: textQuotes, threadId })
+		// With a full queue the service refuses the message and says so. Keep the text.
+		if (localIsRunning && queueLength >= MAX_QUEUED_USER_MESSAGES) return
+
+		// Clear before the message is on its way: attached files are read first, and what is typed meanwhile must survive.
+		setSelections([])
+		setImages([])
 		updateTextQuotes(() => [])
 		setEditingImageTarget(null)
 		textAreaFnsRef.current?.setValue('')
@@ -746,7 +751,27 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 			onFirstSubmit?.(quotePreviewTitle(userMessage, textQuotes))
 		}
 
-	}, [chatThreadsService, currentThread.id, isDisabled, textAreaRef, textAreaFnsRef, setSelections, settingsState, images, accessor, workspaceGit, isRemoteRunning, selections.length, localMessages.length, tasksForCurrentRunner, tasksForThread, threadRunnerId, executionTarget, inAgentWindow, mcpToolNameSet, textQuotes, updateTextQuotes, onFirstSubmit])
+		try {
+			await send
+			// The first message moves the box to the bottom of the chat, which drops its focus.
+			const doc = getConnectedDocument(textAreaRef.current)
+			if (!doc.activeElement || doc.activeElement === doc.body) focusInConnectedWindow(textAreaRef.current)
+			if (interrupt) {
+				const queue = chatThreadsService.getQueuedUserMessages(threadId)
+				if (queue.length > queueLength) await chatThreadsService.sendQueuedUserMessageNow(threadId, queue[queue.length - 1].id)
+			}
+		} catch (e) {
+			console.error('Error while sending message in chat:', e)
+			accessor.get('INotificationService').error(`The message could not be sent. ${e instanceof Error ? e.message : String(e)}`)
+			if (!textAreaRef.current?.value) {
+				textAreaFnsRef.current?.setValue(userMessage)
+				setSelections(selectionsSnapshot)
+				setImages(images)
+				updateTextQuotes(() => textQuotes)
+			}
+		}
+
+	}, [chatThreadsService, currentThread.id, isDisabled, localIsRunning, setSelections, settingsState, images, accessor, workspaceGit, isRemoteRunning, selections.length, localMessages.length, tasksForCurrentRunner, tasksForThread, threadRunnerId, executionTarget, inAgentWindow, mcpToolNameSet, textQuotes, updateTextQuotes, onFirstSubmit])
 
 	const onAbort = useCallback(async () => {
 		if (activeRemoteTask && isRemoteRunning) {
@@ -778,15 +803,7 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [messageRolesString]);
 
-	const { stickyOffset, stickyMessageIndex } = useStickyUserMessages(scrollContainerRef, userMessageIndices)
-
-	const { policy, scrollActions } = useChatScrollPolicy({
-		scrollContainerRef,
-		userMessageIndices,
-		isRunning: !!displayedRunningState,
-		threadId,
-		previousMessagesLength: previousMessages.length,
-	})
+	const { policy, scrollActions } = useChatScrollPolicy(userMessageIndices)
 
 	// resolve mount info
 	const isResolved = chatThreadsState.allThreads[threadId]?.state.mountedInfo?.mountedIsResolvedRef.current
@@ -800,8 +817,6 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 	}, [chatThreadsState, threadId, textAreaRef, scrollActions.scrollToBottom, isResolved])
 
 	const streamingChatIdx = previousMessages.length
-	const lastMessage = previousMessages[previousMessages.length - 1]
-	const shouldAddGapForStreaming = lastMessage?.role === 'user'
 
 	const messagesHTML = <ChatMessagesScrollArea
 		key={'messages' + threadId}
@@ -814,23 +829,21 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 			policy,
 			actions: scrollActions,
 		}}
-		stickyOffset={stickyOffset}
-		stickyMessageIndex={stickyMessageIndex}
-		userMessageIndices={userMessageIndices}
 		streamingChatIdx={streamingChatIdx}
-		shouldAddGapForStreaming={shouldAddGapForStreaming}
 		mcpToolNameSet={mcpToolNameSet}
 		readOnlyMessageIndices={readOnlyMessageIndices}
 		threadMessageIndices={threadMessageIndices}
 		remoteTaskFooters={remoteTaskFooters}
 		workspaceRoot={workspaceGit.root}
 		remoteStatusLineLabel={remoteStatusLineLabel}
-		className="flex flex-col justify-start px-4 pb-3 w-full flex-1 min-h-0 overflow-x-hidden overflow-y-auto"
+		className="px-4 w-full flex-1 min-h-0 overflow-x-hidden overflow-y-auto"
 	/>
 
 
 	const onChangeText = useCallback((newStr: string) => {
 		setInstructionsAreEmpty(!newStr)
+		draftTextRef.current = newStr
+		saveDraftRef.current()
 		onDraftTextChangeRef.current?.(newStr)
 	}, [])
 	const addQuoteToComposer = useCallback((quote: TextQuoteAttachment) => {
@@ -840,13 +853,35 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 	const addQuoteToSideChat = useCallback((quote: TextQuoteAttachment) => {
 		agentWindowService.requestWorkspacePanel('sideChat', undefined, { parentThreadId: threadId, initialQuotes: [quote] })
 	}, [agentWindowService, threadId])
+	// Up in an empty box brings back what was sent last, and more presses go further back. Down returns.
+	const recalled = useRef<{ stepsBack: number; text: string } | null>(null)
+	const recallSentMessage = useCallback((direction: 1 | -1): boolean => {
+		const ta = textAreaRef.current
+		if (!ta) return false
+		const isShowingRecalled = recalled.current !== null && ta.value === recalled.current.text
+		if (ta.value && !isShowingRecalled) return false
+		const sent = localMessages.flatMap(m => m.role === 'user' && m.displayContent.trim() ? [m.displayContent] : []).reverse()
+		const stepsBack = (isShowingRecalled ? recalled.current!.stepsBack : -1) + direction
+		if (stepsBack >= sent.length || stepsBack < -1 || (stepsBack === -1 && !isShowingRecalled)) return false
+		const text = stepsBack === -1 ? '' : sent[stepsBack]
+		recalled.current = stepsBack === -1 ? null : { stepsBack, text }
+		textAreaFnsRef.current?.setValue(text)
+		ta.setSelectionRange(text.length, text.length)
+		return true
+	}, [localMessages])
+
 	const onKeyDown = useCallback((e: KeyboardEvent<HTMLTextAreaElement>) => {
-		if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-			onSubmit()
+		if (e.key === 'Enter' && !e.shiftKey) {
+			void onSubmit({ interrupt: e.ctrlKey || e.metaKey })
 		} else if (e.key === 'Escape' && isComposerRunning) {
-			onAbort()
+			void onAbort()
+		} else if (e.key === 'Tab' && e.shiftKey) {
+			e.preventDefault()
+			void voidSettingsService.setGlobalSetting('chatMode', nextChatMode(voidSettingsService.state.globalSettings.chatMode))
+		} else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+			if (recallSentMessage(e.key === 'ArrowUp' ? 1 : -1)) e.preventDefault()
 		}
-	}, [onSubmit, onAbort, isComposerRunning])
+	}, [onSubmit, onAbort, isComposerRunning, recallSentMessage, voidSettingsService])
 
 	// Handle image file selection
 	const handleImageSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
@@ -871,10 +906,15 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 			if (hasImages) {
 				e.preventDefault() // Prevent default paste behavior
 				processImageFiles(files)
+				return
 			}
 		}
-		// Allow normal text paste if no images
-	}, [isRemoteTarget, processImageFiles])
+		const attachment = attachmentForPaste(clipboardData.getData('text/plain'))
+		if (attachment) {
+			e.preventDefault()
+			chatThreadsService.addThreadStagingSelection(threadId, attachment)
+		}
+	}, [isRemoteTarget, processImageFiles, chatThreadsService, threadId])
 
 	// Unified drag and drop handlers for images (reusable across all elements)
 	// Check if the drag contains image files
@@ -913,13 +953,11 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 		}
 
 		const handleDrop = (e: React.DragEvent) => {
-			e.preventDefault()
 			setIsDragOver(false)
-
-			const files = e.dataTransfer.files
-			if (files && files.length > 0) {
-				processImageFiles(files)
-			}
+			// Anything but files, such as dragged text, is left to the browser.
+			if (e.dataTransfer.files.length === 0) return
+			e.preventDefault()
+			processImageFiles(e.dataTransfer.files)
 		}
 
 		return { handleDragEnter, handleDragOver, handleDragLeave, handleDrop }
@@ -990,9 +1028,14 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 		onAbort={onAbort}
 		isStreaming={isComposerRunning}
 		isDisabled={isDisabled || isRemoteRunning || remoteSubmitPending}
+		disabledReason={isChatUnavailable ? 'Choose a model to send messages'
+			: isRemoteRunning ? 'Wait for the remote task to finish'
+				: remoteSubmitPending ? 'Sending…'
+					: images.length > 0 || selections.length > 0 ? 'Add a message to send these attachments' : 'Type a message'}
+		threadId={isRemoteTarget ? undefined : threadId}
+		onInsertText={text => textAreaFnsRef.current?.insertText(text)}
 		hasMessageToSubmit={!instructionsAreEmpty || textQuotes.length > 0}
 		showSelections={true}
-		// showProspectiveSelections={previousMessagesHTML.length === 0}
 		selections={selections}
 		setSelections={setSelections}
 		onClickAnywhere={() => { focusInConnectedWindow(textAreaRef.current) }}
@@ -1023,19 +1066,17 @@ const SidebarChatLoaded = ({ isAgentWindow = false, currentThread, chatSurface, 
 		isDragOver={isRemoteTarget ? false : isDragOver}
 	>
 		<div
-			className='w-full min-h-[40px]'
-			onDragEnter={dragHandlers.handleDragEnter}
-			onDragOver={dragHandlers.handleDragOver}
-			onDragLeave={dragHandlers.handleDragLeave}
-			onDrop={dragHandlers.handleDrop}
+			className='w-full'
 		>
 			<TextQuoteCards quotes={textQuotes} onRemove={id => updateTextQuotes(current => current.filter(quote => quote.id !== id))} />
 			<VoidInputBox2
 				isThreadComposer
 				enableAtToMention
 				enableSlashCommands
-				initValue={initVal}
-className={`min-h-[40px] px-0.5 py-0.5 resize-none placeholder:text-void-fg-4`}
+				// The box is mounted again when a new chat gets its first message. It must come back with the current text.
+				initValue={draftTextRef.current}
+				className='min-h-[40px] px-0.5 py-0.5'
+				ariaLabel='Message'
 				placeholder={isSideChat ? 'Send a follow-up' : 'Plan, Build, / for skills, @ for context'}
 				onChangeText={onChangeText}
 				onKeyDown={onKeyDown}
@@ -1056,10 +1097,6 @@ className={`min-h-[40px] px-0.5 py-0.5 resize-none placeholder:text-void-fg-4`}
 			{images.length > 0 && (
 				<div
 					className='flex flex-wrap gap-1.5 mt-1'
-					onDragEnter={dragHandlers.handleDragEnter}
-					onDragOver={dragHandlers.handleDragOver}
-					onDragLeave={dragHandlers.handleDragLeave}
-					onDrop={dragHandlers.handleDrop}
 				>
 					{images.map((im, index) => (
 						<div key={im.id} className='@@orbit-image-attachment'>
@@ -1122,72 +1159,12 @@ className={`min-h-[40px] px-0.5 py-0.5 resize-none placeholder:text-void-fg-4`}
 	)
 
 
-	const initiallySuggestedPromptsHTML = <div className='flex flex-col gap-2 w-full text-nowrap text-void-fg-0 select-none'>
-		{[
-			'Summarize my codebase',
-			'How do types work in Rust?',
-			'Create a .orbitrules file for me'
-		].map((text, index) => (
-			<button
-				key={index}
-				type='button'
-				className='py-1 px-2 rounded text-sm bg-zinc-700/5 hover:bg-zinc-700/10 dark:bg-zinc-300/5 dark:hover:bg-zinc-300/10 cursor-pointer opacity-80 hover:opacity-100 text-left'
-				onClick={() => onSubmit(text)}
-				aria-label={`Send suggested prompt: ${text}`}
-			>
-				{text}
-			</button>
-		))}
-	</div>
-
-
-
-	const queuedMessagesHTML = queuedMessages.length === 0 ? null : <section className={VOID_MESSAGE_QUEUE} aria-label='Queued messages'>
-		<div className={VOID_MESSAGE_QUEUE_CARD}>
-			<div className={VOID_MESSAGE_QUEUE_HEADER}>
-				{isQueuePaused
-					? <span className='text-void-warning shrink-0 select-none' role='status' aria-live='polite'>Queue paused — last run failed</span>
-					: <span className='shrink-0 select-none font-medium text-void-fg-2'>Up next</span>}
-				<span className={VOID_MESSAGE_QUEUE_COUNT} aria-label={`${queuedMessages.length} queued message${queuedMessages.length === 1 ? '' : 's'}`}>{queuedMessages.length}</span>
-				<div className='flex-1 min-w-2' />
-				{isQueuePaused && <button
-					type='button'
-					className={`${VOID_MESSAGE_QUEUE_ACTION} shrink-0`}
-					onClick={() => chatThreadsService.resumeQueuedUserMessages(threadId)}
-				>Resume</button>}
-				<button
-					type='button'
-					className={`${VOID_MESSAGE_QUEUE_ACTION} shrink-0`}
-					onClick={() => chatThreadsService.clearQueuedUserMessages(threadId)}
-				>Clear all</button>
-			</div>
-			<div role='list' className={VOID_MESSAGE_QUEUE_LIST}>
-				{queuedMessages.map((q, i) => {
-					const attachmentCount = (q._chatSelections?.length ?? 0) + (q._images?.length ?? 0) + (q._textQuotes?.length ?? 0)
-					return (
-						<div key={i} role='listitem' className={VOID_MESSAGE_QUEUE_ITEM}>
-							<span className={`${VOID_MESSAGE_QUEUE_POSITION} select-none`} aria-hidden='true'>{i + 1}</span>
-							<span
-								className='truncate flex-1 min-w-0'
-								data-tooltip-id='void-tooltip'
-								data-tooltip-content={q.userMessage}
-								data-tooltip-place='top'
-							>{q.userMessage}</span>
-							{attachmentCount > 0 && <span className='shrink-0 text-void-fg-4 text-[11px] select-none' title={`${attachmentCount} attachment${attachmentCount === 1 ? '' : 's'}`}>{attachmentCount} file{attachmentCount === 1 ? '' : 's'}</span>}
-							<button
-								type='button'
-								className={`${VOID_MESSAGE_QUEUE_ACTION} shrink-0 opacity-60 hover:opacity-100 transition-opacity`}
-								onClick={() => chatThreadsService.removeQueuedUserMessage(threadId, i)}
-								aria-label='Remove queued message'
-							>
-								<IconX size={12} className='stroke-[2]' />
-							</button>
-						</div>
-					)
-				})}
-			</div>
-		</div>
-	</section>
+	const onUsePrompt = (text: string, attachment: StagingSelectionItem | null) => {
+		if (attachment && !isRemoteTarget) chatThreadsService.addThreadStagingSelection(threadId, attachment)
+		textAreaFnsRef.current?.setValue(text)
+		focusInConnectedWindow(textAreaRef.current)
+		textAreaRef.current?.setSelectionRange(text.length, text.length)
+	}
 
 	const visibleOrphanedTasks = orphanedRemoteTasks.filter(task => !dismissedOrphanTaskIds.has(task.taskId))
 	const anchorMismatchNotice = visibleOrphanedTasks.length > 0 ? (
@@ -1220,16 +1197,10 @@ className={`min-h-[40px] px-0.5 py-0.5 resize-none placeholder:text-void-fg-4`}
 
 	const threadPageInput = <div key={'input' + threadId} className='shrink-0'>
 		{!isSideChat && <div className='px-4'>
-			<CommandBarInChat
-				threadId={threadId}
-				agentRunningState={displayedRunningState}
-				remotePhaseLabel={remotePhaseLabel}
-				remoteFailed={remoteFailed}
-				remotePatchPending={isRemoteRunning}
-			/>
+			<CommandBarInChat />
 		</div>}
 		{anchorMismatchNotice}
-		{!isRemoteTarget && queuedMessagesHTML}
+		{!isRemoteTarget && <MessageQueue threadId={threadId} isRunning={isComposerRunning} onLeave={() => focusInConnectedWindow(textAreaRef.current)} />}
 		{remoteAttachmentNotice && (
 			<RemoteSubmitAlert
 				className='mx-2 mb-1'
@@ -1299,25 +1270,11 @@ className={`min-h-[40px] px-0.5 py-0.5 resize-none placeholder:text-void-fg-4`}
 		</ErrorBoundary>
 
 		{!isSideChat && <ErrorBoundary>
-			<div className='pt-8 mb-2 text-void-fg-0 text-root select-none pointer-events-none'>Suggestions</div>
-			{initiallySuggestedPromptsHTML}
+			<EmptyThread threadId={threadId} inAgentWindow={inAgentWindow} onUsePrompt={onUsePrompt} />
 		</ErrorBoundary>}
 	</div>
 
 
-	// const threadPageContent = <div>
-	// 	{/* Thread content */}
-	// 	<div className='flex flex-col overflow-hidden'>
-	// 		<div className={`overflow-hidden ${previousMessages.length === 0 ? 'h-0 max-h-0 pb-2' : ''}`}>
-	// 			<ErrorBoundary>
-	// 				{messagesHTML}
-	// 			</ErrorBoundary>
-	// 		</div>
-	// 		<ErrorBoundary>
-	// 			{inputForm}
-	// 		</ErrorBoundary>
-	// 	</div>
-	// </div>
 	const threadPageContent = <div
 		ref={sidebarRef}
 		className='w-full h-full flex flex-col overflow-hidden'

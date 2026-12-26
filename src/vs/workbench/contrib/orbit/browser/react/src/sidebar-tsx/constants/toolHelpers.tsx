@@ -4,19 +4,19 @@
  *--------------------------------------------------------------------------------------------*/
 
 import React from 'react';
-import { CircleAlert, AlertTriangle, X } from 'lucide-react';
+import { CircleAlert, Minus } from 'lucide-react';
 import { URI } from '../../../../../../../../base/common/uri.js';
 import { ChatMessage } from '../../../../../common/chatThreadServiceTypes.js';
+import { webPageLabel } from '../../../../../common/webTools.js';
 import { BuiltinToolName, BuiltinToolCallParams } from '../../../../../common/toolsServiceTypes.js';
 import { builtinToolNames, isLLMHiddenBuiltinToolName, resolveBuiltinToolNameLoose } from '../../../../../common/prompt/prompts.js';
 import { RawToolParamsObj } from '../../../../../common/sendLLMMessageTypes.js';
-import { rejectBorder } from '../../../../../common/helpers/colors.js';
 import { useAccessor } from '../../util/services.js';
 import { getBasename, getRelative, getFolderName, pathStringToUri } from '../utils/fileUtils.js';
 import { titleOfBuiltinToolName, titleOfRemovedDirectoryListingToolName, titleOfRemovedBrowserToolName, loadingTitleWrapper, TOOL_STATUS_ICON_SIZE } from './toolTitles.js';
 import { isRemovedDirectoryListingToolName } from './legacyRemovedDirectoryToolRenderers.js';
 import { isRemovedBrowserToolName } from './legacyRemovedBrowserToolRenderers.js';
-import { LEGACY_TOOL_NAME_MAP } from './builtinToolNameToComponent.js';
+import { LEGACY_TOOL_NAME_MAP } from './legacyToolNameMap.js';
 import { removeMCPToolNamePrefix } from '../../../../../common/mcpServiceTypes.js';
 
 export type ToolStatusIconMeta = {
@@ -31,7 +31,7 @@ export const getToolStatusIconMeta = (toolMessage: Pick<ChatMessage & { role: 't
 			return null
 		case 'tool_request':
 			return {
-				icon: <CircleAlert size={TOOL_STATUS_ICON_SIZE} className='text-[#E5C07B] flex-shrink-0' strokeWidth={2} />,
+				icon: <CircleAlert size={TOOL_STATUS_ICON_SIZE} className='flex-shrink-0' style={{ color: 'var(--vscode-charts-yellow)' }} strokeWidth={1.75} />,
 				tooltip: 'Awaiting your approval',
 			}
 		case 'success':
@@ -39,12 +39,12 @@ export const getToolStatusIconMeta = (toolMessage: Pick<ChatMessage & { role: 't
 		case 'tool_error':
 		case 'invalid_params':
 			return {
-				icon: <AlertTriangle size={TOOL_STATUS_ICON_SIZE} className='text-void-fg-4 flex-shrink-0' />,
+				icon: <CircleAlert size={TOOL_STATUS_ICON_SIZE} className='flex-shrink-0' style={{ color: 'var(--vscode-charts-red)' }} strokeWidth={1.75} />,
 				tooltip: 'Error running tool',
 			}
 		case 'rejected':
 			return {
-				icon: <X size={TOOL_STATUS_ICON_SIZE} style={{ color: rejectBorder }} className='flex-shrink-0' />,
+				icon: <Minus size={TOOL_STATUS_ICON_SIZE} className='flex-shrink-0' strokeWidth={1.75} />,
 				tooltip: 'Canceled',
 			}
 		default:
@@ -133,10 +133,9 @@ export const getTitle = (toolMessage: Pick<ChatMessage & { role: 'tool' }, 'name
 }
 
 
-export const toolNameToDesc = (toolName: string, _toolParams: BuiltinToolCallParams[BuiltinToolName] | undefined, accessor: ReturnType<typeof useAccessor>, rawParams?: RawToolParamsObj): {
-	desc1: React.ReactNode,
-	desc1Info?: string,
-} => {
+type ToolDescription = { desc1: React.ReactNode, desc1Info?: string };
+
+export const toolNameToDesc = (toolName: string, _toolParams: BuiltinToolCallParams[BuiltinToolName] | undefined, accessor: ReturnType<typeof useAccessor>, rawParams?: RawToolParamsObj): ToolDescription => {
 
 	if (isRemovedDirectoryListingToolName(toolName)) {
 		const uri = (_toolParams && typeof _toolParams === 'object' && 'uri' in _toolParams && _toolParams.uri instanceof URI)
@@ -168,7 +167,7 @@ export const toolNameToDesc = (toolName: string, _toolParams: BuiltinToolCallPar
 	if (!_toolParams || (typeof _toolParams === 'object' && _toolParams !== null && !(_toolParams instanceof URI) && Object.keys(_toolParams).length === 0)) {
 		// If params is empty, try to extract basic info from rawParams for display
 		if (rawParams) {
-			const x = {
+			const x: Partial<Record<string, () => ToolDescription>> = {
 				'Read': () => {
 					const pathStr = (rawParams.path ?? rawParams.uri) as string | undefined
 					if (pathStr) {
@@ -203,7 +202,7 @@ export const toolNameToDesc = (toolName: string, _toolParams: BuiltinToolCallPar
 					if (pathStr) {
 						try {
 							const uri = URI.parse(pathStr)
-							infoParts.push(getRelative(uri, accessor))
+							infoParts.push(getRelative(uri, accessor) ?? pathStr)
 						} catch {
 							infoParts.push(pathStr)
 						}
@@ -215,7 +214,7 @@ export const toolNameToDesc = (toolName: string, _toolParams: BuiltinToolCallPar
 					if (outputMode && outputMode !== 'content') infoParts.push(`mode: ${outputMode}`)
 					if (caseInsensitive) infoParts.push('case-insensitive')
 					if (multiline) infoParts.push('multiline')
-					if (context !== undefined && context !== null && context !== '') {
+					if (context !== undefined) {
 						infoParts.push(`±${context} context`)
 					} else if (beforeContext || afterContext) {
 						infoParts.push(`-${beforeContext ?? 0}/+${afterContext ?? 0} context`)
@@ -256,6 +255,12 @@ export const toolNameToDesc = (toolName: string, _toolParams: BuiltinToolCallPar
 					}
 					return { desc1: '' }
 				},
+				'Delete': () => {
+					const path = typeof rawParams.path === 'string' ? rawParams.path : ''
+					return { desc1: getBasename(path), desc1Info: path }
+				},
+				'WebFetch': () => ({ desc1: typeof rawParams.url === 'string' ? webPageLabel(rawParams.url) : '' }),
+				'WebSearch': () => ({ desc1: typeof rawParams.query === 'string' ? `"${rawParams.query}"` : '' }),
 				'Shell': () => {
 					const command = rawParams.command as string | undefined
 					return { desc1: command ? `"${command}"` : '' }
@@ -345,7 +350,7 @@ export const toolNameToDesc = (toolName: string, _toolParams: BuiltinToolCallPar
 		return { desc1: '', };
 	}
 
-	const x = {
+	const x: Record<BuiltinToolName, () => ToolDescription> = {
 		'Read': () => {
 			const toolParams = _toolParams as BuiltinToolCallParams['Read']
 			const pathFromRaw = typeof rawParams?.path === 'string' ? rawParams.path
@@ -372,7 +377,7 @@ export const toolNameToDesc = (toolName: string, _toolParams: BuiltinToolCallPar
 		'Grep': () => {
 			const toolParams = _toolParams as BuiltinToolCallParams['Grep']
 			const infoParts: string[] = []
-			infoParts.push(toolParams.path ? getRelative(toolParams.path, accessor) : 'workspace')
+			infoParts.push((toolParams.path && getRelative(toolParams.path, accessor)) || 'workspace')
 			if (toolParams.glob) infoParts.push(`glob: ${toolParams.glob}`)
 			if (toolParams.type) infoParts.push(`type: ${toolParams.type}`)
 			if (toolParams.outputMode !== 'content') infoParts.push(`mode: ${toolParams.outputMode}`)
@@ -412,6 +417,18 @@ export const toolNameToDesc = (toolName: string, _toolParams: BuiltinToolCallPar
 				desc1: getBasename(filePath.fsPath),
 				desc1Info: getRelative(filePath, accessor),
 			}
+		},
+		'Delete': () => {
+			const { path } = _toolParams as BuiltinToolCallParams['Delete']
+			return path ? { desc1: getBasename(path.fsPath), desc1Info: getRelative(path, accessor) } : { desc1: '' }
+		},
+		'WebFetch': () => {
+			const { url } = _toolParams as BuiltinToolCallParams['WebFetch']
+			return { desc1: webPageLabel(url), desc1Info: url }
+		},
+		'WebSearch': () => {
+			const { query } = _toolParams as BuiltinToolCallParams['WebSearch']
+			return { desc1: `"${query}"` }
 		},
 		'Shell': () => {
 			const toolParams = _toolParams as BuiltinToolCallParams['Shell']
@@ -487,7 +504,7 @@ export const toolNameToDesc = (toolName: string, _toolParams: BuiltinToolCallPar
 	}
 
 	try {
-		return x[toolName]?.() || { desc1: '' }
+		return x[toolName as BuiltinToolName]?.() || { desc1: '' }
 	}
 	catch {
 		return { desc1: '' }

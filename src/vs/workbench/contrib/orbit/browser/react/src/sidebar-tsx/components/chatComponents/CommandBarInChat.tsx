@@ -1,321 +1,115 @@
-/*---------------------------------------------------------------------------------------------
- *  Copyright 2025 Glass Devtools, Inc. All rights reserved.
+/*--------------------------------------------------------------------------------------
+ *  Copyright 2025 Orbit Editor. All rights reserved.
  *  Licensed under the Apache License, Version 2.0. See LICENSE.txt for more information.
- *--------------------------------------------------------------------------------------------*/
+ *--------------------------------------------------------------------------------------*/
 
-import React, { useState, useEffect } from 'react';
-import { X, Check } from 'lucide-react';
-import { useAccessor, useChatThreadsState, useChatThreadsStreamState, useCommandBarState } from '../../../util/services.js';
-import { IconShell1, StatusIndicator } from '../../../markdown/ApplyBlockHoverButtons.js';
-import { getBasename, voidOpenFileFn } from '../../utils/fileUtils.js';
-import { commandBarThreadStatus } from '../../../../../../common/runner/remoteTaskUiStatus.js';
+import React, { useEffect, useState } from 'react';
+import { Check, ChevronRight, X } from 'lucide-react';
+import { URI } from '../../../../../../../../../base/common/uri.js';
+import type { ComputedDiff } from '../../../../../../common/editCodeServiceTypes.js';
+import { useAccessor, useCommandBarState } from '../../../util/services.js';
+import { getBasename, getRelative, voidOpenFileFn } from '../../utils/fileUtils.js';
+import { sumDiffLines } from '../../utils/reviewStats.js';
+import { VsCodeFileIcon } from '../../utils/fileIcons.js';
+import { IconAction } from '../../../markdown/IconAction.js';
+import { EditToolDiffStats } from '../editTool/EditToolDiffStats.js';
+import { CollapsibleSection } from '../wrappers/CollapsibleSection.js';
 
-export const CommandBarInChat = ({
-	threadId,
-	agentRunningState,
-	remotePhaseLabel,
-	remoteFailed,
-	remotePatchPending,
-}: {
-	threadId: string
-	/** When set (e.g. self-hosted runner), overrides local stream `isRunning` for the status pill. */
-	agentRunningState?: string | undefined
-	/** Distinct label for remote phases (Connecting/Provisioning/Running). Overrides the generic "Running" title. */
-	remotePhaseLabel?: string | undefined
-	/** When true, the remote task failed closed — show "Failed" instead of "Done". */
-	remoteFailed?: boolean | undefined
-	/** When true, a remote task is running and changes will only arrive as a
-	 * final patch — show "Changes available when complete" instead of the
-	 * misleading "No files with changes" during the run. */
-	remotePatchPending?: boolean | undefined
-}) => {
-	const { stateOfURI: commandBarStateOfURI, sortedURIs: sortedCommandBarURIs } = useCommandBarState()
-	const numFilesChanged = sortedCommandBarURIs.length
+type ReviewFile = { uri: URI; isStreaming: boolean; diffs: ComputedDiff[]; diffIdx: number | null };
 
-	const accessor = useAccessor()
-	const editCodeService = accessor.get('IEditCodeService')
-	const commandService = accessor.get('ICommandService')
-	const chatThreadsState = useChatThreadsState()
-	const commandBarState = useCommandBarState()
-	const chatThreadsStreamState = useChatThreadsStreamState(threadId)
+/** The files the agent changed, above the composer, until each change is kept or undone. */
+export const CommandBarInChat = () => {
+	const accessor = useAccessor();
+	const editCodeService = accessor.get('IEditCodeService');
+	const commandBarService = accessor.get('IVoidCommandBarService');
+	const { stateOfURI, sortedURIs } = useCommandBarState();
+	const [isOpen, setIsOpen] = useState(false);
 
-	// (
-	// 	<IconShell1
-	// 		Icon={CopyIcon}
-	// 		onClick={copyChatToClipboard}
-	// 		data-tooltip-id='void-tooltip'
-	// 		data-tooltip-place='top'
-	// 		data-tooltip-content='Copy chat JSON'
-	// 	/>
-	// )
-
-	const [fileDetailsOpenedState, setFileDetailsOpenedState] = useState<'auto-opened' | 'auto-closed' | 'user-opened' | 'user-closed'>('auto-closed');
-	const isFileDetailsOpened = fileDetailsOpenedState === 'auto-opened' || fileDetailsOpenedState === 'user-opened';
-
+	const files: ReviewFile[] = sortedURIs.map(uri => {
+		const state = stateOfURI[uri.fsPath];
+		const diffs = (state?.sortedDiffIds ?? []).flatMap(id => editCodeService.diffOfId[id] ?? []);
+		return { uri, isStreaming: !!state?.isStreaming, diffs, diffIdx: state?.diffIdx ?? null };
+	});
+	const isStreaming = files.some(file => file.isStreaming);
+	const isEmpty = files.length === 0;
 
 	useEffect(() => {
-		// close the file details if there are no files
-		// this converts 'user-closed' to 'auto-closed'
-		if (numFilesChanged === 0) {
-			setFileDetailsOpenedState('auto-closed')
+		if (isEmpty) {
+			setIsOpen(false);
 		}
-		// Removed auto-open logic - keep collapsed by default
-		// User can manually expand by clicking the button
-	}, [fileDetailsOpenedState, setFileDetailsOpenedState, numFilesChanged])
+	}, [isEmpty]);
 
+	if (isEmpty) {
+		return null;
+	}
 
-	const isFinishedMakingThreadChanges = (
-		// there are changed files
-		commandBarState.sortedURIs.length !== 0
-		// none of the files are streaming
-		&& commandBarState.sortedURIs.every(uri => !commandBarState.stateOfURI[uri.fsPath]?.isStreaming)
-	)
-
-	// ======== status of agent ========
-	// This icon answers the question "is the LLM doing work on this thread?"
-	// orange = Running
-	// yellow = Awaiting approval / waiting for answers
-	// dark   = Done / Draft
-	const effectiveIsRunning = agentRunningState ?? chatThreadsStreamState?.isRunning
-
-	const pendingAskQuestion = (() => {
-		if (effectiveIsRunning !== 'awaiting_user') {
-			return false;
+	const settle = (uris: URI[], behavior: 'accept' | 'reject') => {
+		for (const uri of uris) {
+			editCodeService.acceptOrRejectAllDiffAreas({ uri, removeCtrlKs: true, behavior, _addToHistory: true });
 		}
-		const pendingId = chatThreadsStreamState?.pendingToolRequestId;
-		if (!pendingId) {
-			return false;
-		}
-		const thread = chatThreadsState.allThreads[threadId];
-		const pending = thread?.messages.find(
-			(m) => m.role === 'tool' && m.type === 'tool_request' && m.id === pendingId,
-		);
-		return pending?.name === 'AskQuestion';
-	})();
+	};
 
-	// U2: a thread with a user message but no assistant reply (and not running)
-	// is a Draft, not Done. The "Done" pill is misleading on a half-sent turn.
-	const statusThread = chatThreadsState.allThreads[threadId];
-	const isDraftThread = (() => {
-		if (effectiveIsRunning) {
-			return false;
-		}
-		if (!statusThread) {
-			return false;
-		}
-		const hasUser = statusThread.messages.some(m => m.role === 'user');
-		const hasAssistant = statusThread.messages.some(m => m.role === 'assistant');
-		return hasUser && !hasAssistant;
-	})();
+	/** Opens the next change: the next one in the open file, then the first one of the next file. */
+	const review = () => {
+		const active = files.findIndex(file => file.uri.fsPath === commandBarService.activeURI?.fsPath);
+		const activeFile = files[active];
+		const step = activeFile ? (activeFile.diffIdx ?? -1) + 1 : 0;
+		const isInActive = !!activeFile && step < activeFile.diffs.length;
+		const file = isInActive ? activeFile : files[(active + 1) % files.length];
+		const diffIdx = isInActive ? step : 0;
+		const line = file.diffs[diffIdx]?.startLine;
+		voidOpenFileFn(file.uri, accessor, line ? [line, line] : undefined);
+		commandBarService.setDiffIdx(file.uri, diffIdx);
+	};
 
-const threadStatus = commandBarThreadStatus({
-	effectiveIsRunning,
-	pendingAskQuestion,
-	remotePhaseLabel,
-	remoteFailed,
-	isDraftThread,
-});
-
-
-	const threadStatusHTML = <StatusIndicator className='mx-1' indicatorColor={threadStatus.color} title={threadStatus.title} />
-
-
-	// ======== info about changes ========
-	// num files changed
-	// acceptall + rejectall
-	// popup info about each change (each with num changes + acceptall + rejectall of their own)
-
-	const numFilesChangedStr = numFilesChanged === 0
-		? (remotePatchPending ? 'Changes available when complete' : 'No files with changes')
-		: `${sortedCommandBarURIs.length} file${numFilesChanged === 1 ? '' : 's'} with changes`
-
-
-
-
-	const acceptRejectAllButtons = <div
-		// do this with opacity so that the height remains the same at all times
-		className={`flex items-center gap-0.5
-			${isFinishedMakingThreadChanges ? '' : 'opacity-0 pointer-events-none'}`
-		}
-	>
-		<IconShell1 // RejectAllButtonWrapper
-			// text="Reject All"
-			// className="text-xs"
-			Icon={X}
-			onClick={() => {
-				sortedCommandBarURIs.forEach(uri => {
-					editCodeService.acceptOrRejectAllDiffAreas({
-						uri,
-						removeCtrlKs: true,
-						behavior: "reject",
-						_addToHistory: true,
-					});
-				});
-			}}
-			data-tooltip-id='void-tooltip'
-			data-tooltip-place='top'
-			data-tooltip-content='Reject all'
-		/>
-
-		<IconShell1 // AcceptAllButtonWrapper
-			// text="Accept All"
-			// className="text-xs"
-			Icon={Check}
-			onClick={() => {
-				sortedCommandBarURIs.forEach(uri => {
-					editCodeService.acceptOrRejectAllDiffAreas({
-						uri,
-						removeCtrlKs: true,
-						behavior: "accept",
-						_addToHistory: true,
-					});
-				});
-			}}
-			data-tooltip-id='void-tooltip'
-			data-tooltip-place='top'
-			data-tooltip-content='Accept all'
-		/>
-
-
-
-	</div>
-
-
-	// !select-text cursor-auto
-	const fileDetailsContent = <div className="px-2 gap-1 w-full overflow-y-auto">
-		{sortedCommandBarURIs.map((uri, i) => {
-			const basename = getBasename(uri.fsPath)
-
-			const { sortedDiffIds, isStreaming } = commandBarStateOfURI[uri.fsPath] ?? {}
-			const isFinishedMakingFileChanges = !isStreaming
-
-			const numDiffs = sortedDiffIds?.length || 0
-
-			const fileStatus = (isFinishedMakingFileChanges
-				? { title: 'Done', color: 'dark', } as const
-				: { title: 'Running', color: 'orange', } as const
-			)
-
-			const fileNameHTML = <div
-				className="flex items-center gap-1.5 text-void-fg-3 hover:brightness-125 transition-all duration-200 cursor-pointer"
-				onClick={() => voidOpenFileFn(uri, accessor)}
-			>
-				{/* <FileIcon size={14} className="text-void-fg-3" /> */}
-				<span className="text-void-fg-3">{basename}</span>
-			</div>
-
-
-
-
-			const detailsContent = <div className='flex px-4'>
-				<span className="text-void-fg-3 opacity-80">{numDiffs} diff{numDiffs !== 1 ? 's' : ''}</span>
-			</div>
-
-			const acceptRejectButtons = <div
-				// do this with opacity so that the height remains the same at all times
-				className={`flex items-center gap-0.5
-					${isFinishedMakingFileChanges ? '' : 'opacity-0 pointer-events-none'}
-				`}
-			>
-				{/* <JumpToFileButton
-					uri={uri}
-					data-tooltip-id='void-tooltip'
-					data-tooltip-place='top'
-					data-tooltip-content='Go to file'
-				/> */}
-				<IconShell1 // RejectAllButtonWrapper
-					Icon={X}
-					onClick={() => { editCodeService.acceptOrRejectAllDiffAreas({ uri, removeCtrlKs: true, behavior: "reject", _addToHistory: true, }); }}
-					data-tooltip-id='void-tooltip'
-					data-tooltip-place='top'
-					data-tooltip-content='Reject file'
-
-				/>
-				<IconShell1 // AcceptAllButtonWrapper
-					Icon={Check}
-					onClick={() => { editCodeService.acceptOrRejectAllDiffAreas({ uri, removeCtrlKs: true, behavior: "accept", _addToHistory: true, }); }}
-					data-tooltip-id='void-tooltip'
-					data-tooltip-place='top'
-					data-tooltip-content='Accept file'
-				/>
-
-			</div>
-
-			const fileStatusHTML = <StatusIndicator className='mx-1' indicatorColor={fileStatus.color} title={fileStatus.title} />
-
-			return (
-				// name, details
-				<div key={i} className="flex justify-between items-center">
-					<div className="flex items-center">
-						{fileNameHTML}
-						{detailsContent}
-					</div>
-					<div className="flex items-center gap-2">
-						{acceptRejectButtons}
-						{fileStatusHTML}
-					</div>
-				</div>
-			)
-		})}
-	</div>
-
-	const fileDetailsButton = (
-		<button
-			className={`flex items-center gap-1 rounded ${numFilesChanged === 0 ? 'cursor-pointer' : 'cursor-pointer hover:brightness-125 transition-all duration-200'}`}
-			onClick={() => isFileDetailsOpened ? setFileDetailsOpenedState('user-closed') : setFileDetailsOpenedState('user-opened')}
-			type='button'
-			disabled={numFilesChanged === 0}
-		>
-			<svg
-				className="transition-transform duration-200 size-3.5"
-				style={{
-					transform: isFileDetailsOpened ? 'rotate(0deg)' : 'rotate(180deg)',
-					transition: 'transform 0.2s cubic-bezier(0.25, 0.1, 0.25, 1)'
-				}}
-				xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 15 12 9 6 15"></polyline>
-			</svg>
-			{numFilesChangedStr}
-		</button>
-	)
+	const total = sumDiffLines(files.flatMap(file => file.diffs));
+	const allUris = files.map(file => file.uri);
 
 	return (
-		<>
-			{/* file details */}
-			<div className='px-2'>
-				<div
-					className={`
-						select-none
-						flex w-full rounded-t-lg bg-void-bg-3
-						text-void-fg-3 text-xs text-nowrap
-						${isFileDetailsOpened ? 'border-x border-t border-[var(--void-sidebar-surface-border)]' : ''}
-
-						overflow-hidden transition-all duration-200 ease-in-out
-						${isFileDetailsOpened ? 'max-h-24' : 'max-h-0'}
-					`}
-				>
-					{fileDetailsContent}
-				</div>
+		<section className='@@ot-review' aria-label='Files changed by the agent'>
+			<CollapsibleSection isOpen={isOpen} duration={0.15}>
+				<ul className='@@ot-review-files'>
+					{files.map(({ uri, isStreaming, diffs }) => {
+						const stats = sumDiffLines(diffs);
+						const name = getBasename(uri.fsPath);
+						const relative = getRelative(uri, accessor) ?? '';
+						const folder = relative.slice(0, -name.length).replace(/^[\\/]|[\\/]$/g, '');
+						return (
+							<li key={uri.fsPath} className='@@ot-review-file'>
+								<button
+									type='button'
+									onClick={() => voidOpenFileFn(uri, accessor, diffs[0] ? [diffs[0].startLine, diffs[0].startLine] : undefined)}
+									data-tooltip-id='void-tooltip'
+									data-tooltip-content={relative}
+									data-tooltip-place='top'
+									data-tooltip-delay-show={600}
+								>
+									<VsCodeFileIcon uri={uri} size={14} />
+									<span className='truncate'>{name}</span>
+									{folder && <span className='@@ot-review-folder'>{folder}</span>}
+									<EditToolDiffStats {...stats} />
+								</button>
+								<IconAction Icon={X} label={`Undo changes in ${name}`} disabled={isStreaming} onClick={() => settle([uri], 'reject')} />
+								<IconAction Icon={Check} label={`Keep changes in ${name}`} disabled={isStreaming} onClick={() => settle([uri], 'accept')} />
+							</li>
+						);
+					})}
+				</ul>
+			</CollapsibleSection>
+			<div className='@@ot-review-bar'>
+				<button type='button' className='@@ot-review-title' onClick={() => setIsOpen(v => !v)} aria-expanded={isOpen}>
+					<ChevronRight size={12} className='@@ot-row-caret' aria-hidden />
+					<span className='truncate'>{files.length} file{files.length === 1 ? '' : 's'}<span className='@@ot-review-word'> changed</span></span>
+					<EditToolDiffStats {...total} />
+				</button>
+				{isStreaming
+					? <span className='@@ot-review-status'>Editing…</span>
+					: <>
+						<button type='button' className='@@ot-text-action' onClick={() => settle(allUris, 'reject')}>Undo All</button>
+						<button type='button' className='@@ot-text-action' onClick={() => settle(allUris, 'accept')}>Keep All</button>
+						<button type='button' className='@@ot-text-action' data-primary='true' onClick={review}>Review</button>
+					</>}
 			</div>
-			{/* main content */}
-			<div
-				className={`
-					select-none
-					flex w-full rounded-t-lg bg-void-bg-3
-					text-void-fg-3 text-xs text-nowrap
-					border border-[var(--void-sidebar-surface-border)]
-
-					px-2 py-1
-					justify-between
-				`}
-			>
-				<div className="flex gap-2 items-center">
-					{fileDetailsButton}
-				</div>
-				<div className="flex gap-2 items-center">
-					{acceptRejectAllButtons}
-					{threadStatusHTML}
-				</div>
-			</div>
-		</>
-	)
-}
+		</section>
+	);
+};

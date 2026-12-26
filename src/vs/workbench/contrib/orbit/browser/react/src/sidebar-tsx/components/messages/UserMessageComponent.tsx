@@ -5,7 +5,7 @@
 
 import React, { KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Pencil, X, ChevronUp, ChevronDown } from 'lucide-react';
-import { ChatMessage, StagingSelectionItem, TodoItem } from '../../../../../../common/chatThreadServiceTypes.js';
+import { ChatMessage, StagingSelectionItem } from '../../../../../../common/chatThreadServiceTypes.js';
 import { parseSlashTokenNames } from '../../../../../../common/slashCommands/slashTokens.js';
 import { TodoMessageAttachment } from '../toolResults/todo/TodoMessageAttachment.js';
 import { useAccessor, useRemoteTasks } from '../../../util/services.js';
@@ -17,6 +17,7 @@ import { useConnectedDocument } from '../../contexts/ConnectedWindowContext.js';
 import { SelectedFiles } from '../files/SelectedFiles.js';
 import { IconX } from '../icons/IconX.js';
 import { Checkpoint } from '../chatComponents/Checkpoint.js';
+import { IconAction } from '../../../markdown/IconAction.js';
 import { ChatScrollActions } from '../../utils/scrollUtils.js';
 import { RunnerThreadCloudIcon } from '../runner/RunnerThreadCloudIcon.js';
 import { TextQuoteCards } from '../chat/TextQuoteCards.js';
@@ -32,16 +33,14 @@ const nextEditImageId = (): string => {
 	return c?.randomUUID?.() ?? `img-${Date.now()}-${(_editImageSeq++).toString(36)}`
 }
 
-export const UserMessageComponent = React.memo(({ chatMessage, messageIdx, isCheckpointGhost, currCheckpointIdx, checkpointBeforeIdx, isFirstUserMessage, threadId, scrollActions, threadTodos, isAgentRunning }: {
+export const UserMessageComponent = React.memo(({ chatMessage, messageIdx, isCheckpointGhost, checkpointBeforeIdx, isCheckpointActive, threadId, scrollActions, isAgentRunning }: {
 	chatMessage: ChatMessage & { role: 'user' };
 	messageIdx: number;
-	currCheckpointIdx: number | undefined;
 	checkpointBeforeIdx: number | undefined;
-	isFirstUserMessage: boolean;
+	isCheckpointActive: boolean;
 	threadId: string;
 	isCheckpointGhost: boolean;
 	scrollActions: ChatScrollActions | null;
-	threadTodos?: TodoItem[];
 	isAgentRunning?: boolean;
 }) => {
 
@@ -85,7 +84,6 @@ export const UserMessageComponent = React.memo(({ chatMessage, messageIdx, isChe
 	const isBeingEditedHere = isBeingEdited && (editingWindowId === undefined || editingWindowId === connectedWindowId)
 	const mode: ChatBubbleMode = isBeingEditedHere ? 'edit' : 'display'
 	const [isFocused, setIsFocused] = useState(false)
-	const [isHovered, setIsHovered] = useState(false)
 	const [isDisabled, setIsDisabled] = useState(false)
 	const [textAreaRefState, setTextAreaRef] = useState<HTMLTextAreaElement | null>(null)
 	const textAreaFnsRef = useRef<TextAreaFns | null>(null)
@@ -167,7 +165,6 @@ export const UserMessageComponent = React.memo(({ chatMessage, messageIdx, isChe
 	}
 	const onCloseEdit = () => {
 		setIsFocused(false)
-		setIsHovered(false)
 		setIsBeingEdited(false)
 		chatThreadsService.setThreadFocusedMessageIdx(threadId, undefined)
 		_mustInitialize.current = true
@@ -178,8 +175,6 @@ export const UserMessageComponent = React.memo(({ chatMessage, messageIdx, isChe
 			stagedSlashTokensBeforeEditRef.current = undefined
 		}
 	}
-
-	const EditSymbol = mode === 'display' ? Pencil : X
 
 	// Hooks must not be conditional: define edit image handlers outside mode branches
 	const handleEditImageSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
@@ -264,7 +259,9 @@ export const UserMessageComponent = React.memo(({ chatMessage, messageIdx, isChe
 							e.stopPropagation()
 							setIsExpanded(!isExpanded)
 						}}
-						className='text-[11px] text-void-fg-3 hover:text-void-fg-2 transition-colors mt-0.5 flex items-center gap-0.5 cursor-pointer'
+						type='button'
+						aria-expanded={isExpanded}
+						className='text-xs text-void-fg-4 hover:text-void-fg-1 mt-0.5 flex items-center gap-0.5 cursor-pointer'
 					>
 						{isExpanded ? (
 							<>
@@ -281,9 +278,7 @@ export const UserMessageComponent = React.memo(({ chatMessage, messageIdx, isChe
 			)}
 		</div>
 		{isAgentRunning && (
-			<div className="mt-2 pt-1.5 border-t border-void-border-2 w-full min-w-0 -mx-0.5 px-0.5">
-				<TodoMessageAttachment />
-			</div>
+			<TodoMessageAttachment />
 		)}
 	</>
 }
@@ -348,7 +343,6 @@ export const UserMessageComponent = React.memo(({ chatMessage, messageIdx, isChe
 			isStreaming={false}
 			isDisabled={isDisabled && editTextQuotes.length === 0}
 			showSelections={true}
-			showProspectiveSelections={false}
 			selections={stagingSelections}
 			setSelections={setStagingSelections}
 		>
@@ -416,45 +410,15 @@ export const UserMessageComponent = React.memo(({ chatMessage, messageIdx, isChe
 		</VoidChatArea>
 	}
 
-	const isMsgAfterCheckpoint = currCheckpointIdx !== undefined && currCheckpointIdx === messageIdx - 1
+	// The message right after the restored checkpoint is the one to edit and send again, so it stays usable.
+	const isMessageGhosted = isCheckpointGhost && !isCheckpointActive;
 
-	const isMessageGhosted = isCheckpointGhost && !isMsgAfterCheckpoint;
-
-	return <div
-		data-role="user"
-		className="relative break-words w-full"
-	>
-		{checkpointBeforeIdx !== undefined && (
-			<Checkpoint
-				threadId={threadId}
-				userMessageIdx={messageIdx}
-				checkpointIdx={checkpointBeforeIdx}
-				currCheckpointIdx={currCheckpointIdx}
-				isFirstUserMessage={isFirstUserMessage}
-			/>
-		)}
+	return <div data-role="user" className="@@ot-user">
 		<div
-			// align chatbubble according to role
-			className={`
-        relative break-words
-        ${mode === 'edit' ? 'w-full max-w-full'
-				: mode === 'display' ? 'w-full whitespace-pre-wrap' : ''
-			}
-        ${isMessageGhosted ? 'opacity-50 pointer-events-none' : ''}
-    `}
-			onMouseEnter={() => setIsHovered(true)}
-			onMouseLeave={() => setIsHovered(false)}
-		>
-		<div
-			// style chatbubble according to role
-			className={`
-            text-left rounded-xl max-w-full
-			${mode === 'edit' ? ''
-					: mode === 'display' ? `relative p-2 flex flex-col bg-vscode-input-bg text-void-fg-1 overflow-x-auto ${remoteIsRunning ? 'cursor-default' : 'cursor-pointer'} border border-void-border-2 shadow-sm` : ''
-				}
-        `}
+			className={`${mode === 'display' ? '@@ot-user-bubble' : ''} ${isMessageGhosted ? 'opacity-50' : ''}`}
+			data-editable={mode === 'display' && !remoteIsRunning && !isMessageGhosted}
 			onClick={() => {
-				if (mode !== 'display' || remoteIsRunning) return
+				if (mode !== 'display' || remoteIsRunning || isMessageGhosted) return
 				// Don't hijack a text selection — copying your own message text requires
 				// finishing a selection inside the bubble without entering edit mode.
 				if (connectedDocument.getSelection()?.toString()) return
@@ -469,30 +433,13 @@ export const UserMessageComponent = React.memo(({ chatMessage, messageIdx, isChe
 			)}
 			{chatbubbleContents}
 		</div>
-		<div
-			className="absolute -top-1 -right-1 translate-x-0 -translate-y-0 z-1"
-		// data-tooltip-id='void-tooltip'
-		// data-tooltip-content='Edit message'
-		// data-tooltip-place='left'
-		>
-			<EditSymbol
-				size={18}
-				className={`
-                    cursor-pointer
-                    p-[2px]
-                    bg-void-bg-1 border border-void-border-1 rounded-md
-                    transition-opacity duration-200 ease-in-out
-                    ${isHovered || (isFocused && mode === 'edit') ? 'opacity-100' : 'opacity-0'}
-                `}
-				onClick={() => {
-					if (mode === 'display') {
-						onOpenEdit()
-					} else if (mode === 'edit') {
-						onCloseEdit()
-					}
-				}}
-			/>
-		</div>
+		<div className='@@ot-user-actions' data-visible={isCheckpointActive || (isFocused && mode === 'edit')}>
+			{checkpointBeforeIdx !== undefined && mode === 'display' && (
+				<Checkpoint threadId={threadId} userMessageIdx={messageIdx} isActive={isCheckpointActive} />
+			)}
+			{!remoteIsRunning && !isMessageGhosted && (mode === 'display'
+				? <IconAction Icon={Pencil} size={13} label='Edit message' onClick={onOpenEdit} />
+				: <IconAction Icon={X} size={13} label='Stop editing' hint='Esc' onClick={onCloseEdit} />)}
 		</div>
 	</div>
 
